@@ -26,10 +26,12 @@ export function UpdateNotice(): JSX.Element | null {
   if (!mounted || !update) return null
 
   const handleView = (): void => {
-    openUrl(update.url).catch((error: unknown): void => {
-      logger.error('updates.open_release_failed', { error: describeError(error) })
-    })
-    dismissNotice()
+    // Keep the notice when the page cannot be opened so the user can try again.
+    openUrl(update.url)
+      .then(dismissNotice)
+      .catch((error: unknown): void => {
+        logger.error('updates.open_release_failed', { error: describeError(error) })
+      })
   }
 
   return (
@@ -37,7 +39,7 @@ export function UpdateNotice(): JSX.Element | null {
       role="status"
       data-state={noticeVisible ? 'open' : 'closed'}
       className={cn(
-        'fixed right-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 z-[100] flex items-start gap-3 rounded-md border border-cyan-500/35 bg-popover px-4 py-3 text-popover-foreground shadow-lg duration-200 ease-out sm:right-6 sm:bottom-6 sm:left-auto sm:w-96',
+        'fixed right-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 z-[100] flex items-start gap-3 rounded-md border border-cyan-500/35 bg-popover px-4 py-3 text-popover-foreground shadow-lg duration-200 ease-out sm:right-6 md:bottom-6 sm:left-auto sm:w-96',
         'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-2',
         'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-bottom-2 data-[state=closed]:fill-mode-forwards',
         'motion-reduce:animate-none'

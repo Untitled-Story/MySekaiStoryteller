@@ -20,14 +20,26 @@ export function UpdatesProvider({ children }: { children: ReactNode }): JSX.Elem
   const [update, setUpdate] = useState<AvailableUpdate | null>(null)
   const [noticeVisible, setNoticeVisible] = useState<boolean>(false)
   const startupCheckScheduledRef = useRef<boolean>(false)
+  const startupTimerRef = useRef<number | null>(null)
+  const checkInFlightRef = useRef<boolean>(false)
   const updatesRef = useRef(updates)
 
   useEffect((): void => {
     updatesRef.current = updates
   }, [updates])
 
+  const cancelStartupTimer = useCallback((): void => {
+    if (startupTimerRef.current === null) return
+    window.clearTimeout(startupTimerRef.current)
+    startupTimerRef.current = null
+  }, [])
+
   const runCheck = useCallback(
     async (manual: boolean): Promise<void> => {
+      if (checkInFlightRef.current) return
+      checkInFlightRef.current = true
+      // A manual check supersedes the pending startup check instead of running twice.
+      if (manual) cancelStartupTimer()
       setStatus('checking')
       logger.info('updates.check_started', { manual })
       try {
@@ -42,25 +54,31 @@ export function UpdatesProvider({ children }: { children: ReactNode }): JSX.Elem
       } catch (error: unknown) {
         setStatus('error')
         logger.warn('updates.check_failed', { manual, error: describeError(error) })
+      } finally {
+        checkInFlightRef.current = false
       }
     },
-    [setUpdates]
+    [cancelStartupTimer, setUpdates]
   )
 
   useEffect((): (() => void) | void => {
     if (!loaded || startupCheckScheduledRef.current) return
     startupCheckScheduledRef.current = true
-    const { autoCheck, lastCheckedAt } = updatesRef.current
-    if (!autoCheck || Date.now() - lastCheckedAt < UPDATE_CHECK_INTERVAL_MS) return
-    const timer: number = window.setTimeout(
-      (): void => void runCheck(false),
-      STARTUP_CHECK_DELAY_MS
-    )
+    const isDue = (): boolean => {
+      const { autoCheck, lastCheckedAt } = updatesRef.current
+      return autoCheck && Date.now() - lastCheckedAt >= UPDATE_CHECK_INTERVAL_MS
+    }
+    if (!isDue()) return
+    startupTimerRef.current = window.setTimeout((): void => {
+      startupTimerRef.current = null
+      // The settings may have changed while waiting, for example auto-check turned off.
+      if (isDue()) void runCheck(false)
+    }, STARTUP_CHECK_DELAY_MS)
     return (): void => {
-      window.clearTimeout(timer)
+      cancelStartupTimer()
       startupCheckScheduledRef.current = false
     }
-  }, [loaded, runCheck])
+  }, [cancelStartupTimer, loaded, runCheck])
 
   const checkNow = useCallback((): Promise<void> => runCheck(true), [runCheck])
 

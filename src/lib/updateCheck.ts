@@ -23,7 +23,9 @@ type ParsedVersion = {
   prerelease: string[]
 }
 
-const VERSION_PATTERN: RegExp = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
+// The official SemVer 2.0.0 expression with an optional leading `v`.
+const VERSION_PATTERN: RegExp =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/
 
 function parseVersion(raw: string): ParsedVersion | null {
   const match: RegExpExecArray | null = VERSION_PATTERN.exec(raw.trim())
@@ -92,9 +94,11 @@ export async function fetchAvailableUpdate(
 
   let newest: { release: GithubRelease; version: ParsedVersion } | null = null
   for (const release of releases) {
-    if (release.draft || (release.prerelease && !includePrerelease)) continue
+    if (release.draft) continue
     const version: ParsedVersion | null = parseVersion(release.tag_name)
     if (!version || compareVersions(version, current) <= 0) continue
+    // A release can be mislabelled, so the parsed tag is checked as well as the GitHub flag.
+    if (!includePrerelease && (release.prerelease || version.prerelease.length > 0)) continue
     if (!newest || compareVersions(version, newest.version) > 0) {
       newest = { release, version }
     }
