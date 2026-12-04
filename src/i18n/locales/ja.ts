@@ -191,6 +191,25 @@ export const ja: typeof en = {
     closePlayer: 'プレイヤーを閉じる',
     closePlayerDescription: '現在のプレイヤーウィンドウを閉じます'
   },
+  updates: {
+    available: 'バージョン {{version}} が利用できます',
+    current: '現在のバージョン: {{version}}',
+    view: 'リリースを見る',
+    skip: 'このバージョンをスキップ',
+    later: 'あとで通知',
+    title: 'アップデート',
+    description: 'GitHub に新しいバージョンが公開されたときに通知します。',
+    auto: 'アップデートを自動で確認',
+    autoDescription: 'アプリの起動時に1日1回確認します。',
+    autoAria: 'アップデートの自動確認を切り替え',
+    check: 'アップデートを確認',
+    checkDescription: '現在のバージョン: {{version}}',
+    checking: '確認中…',
+    checkButton: '今すぐ確認',
+    upToDate: '最新バージョンです。',
+    failed: 'アップデートを確認できませんでした。',
+    availableStatus: 'バージョン {{version}} が利用できます。'
+  },
   about: {
     appName: 'MySekaiStoryteller',
     byline: 'by Untitled Story',

@@ -55,6 +55,12 @@ export type InteractionSettings = {
   fullscreenMode: boolean
 }
 
+export type UpdateSettings = {
+  autoCheck: boolean
+  lastCheckedAt: number
+  skippedVersion?: string
+}
+
 export type AppSettings = {
   language: AppLanguage
   appearance: AppearanceSettings
@@ -62,5 +68,6 @@ export type AppSettings = {
   shortcuts: ShortcutSettings
   onboarding: OnboardingSettings
   interaction: InteractionSettings
+  updates: UpdateSettings
   workspaceDir?: string
 }

@@ -10,7 +10,8 @@ import type {
   PlaybackSettings,
   RenderPrecision,
   ShortcutSettings,
-  SystemTheme
+  SystemTheme,
+  UpdateSettings
 } from './types'
 import type { OnboardingSettings } from '@/onboarding/types'
 import { DEFAULT_ONBOARDING, normalizeOnboardingSettings } from '@/onboarding/types'
@@ -28,6 +29,7 @@ export type SettingsHook = {
   shortcuts: ShortcutSettings
   onboarding: OnboardingSettings
   interaction: InteractionSettings
+  updates: UpdateSettings
   workspaceDir: string | null
   setLanguage: (language: AppLanguage) => void
   setFollowSystem: (follow: boolean) => void
@@ -40,6 +42,7 @@ export type SettingsHook = {
   setInteraction: (value: InteractionSettings) => void
   setTouchMode: (value: boolean) => void
   setFullscreenMode: (value: boolean) => void
+  setUpdates: (value: UpdateSettings) => void
   setWorkspaceDir: (dir: string) => void
 }
 
@@ -53,6 +56,11 @@ const DEFAULT_INTERACTION: InteractionSettings = {
   touchMode: false,
   touchModePromptSeen: false,
   fullscreenMode: false
+}
+
+const DEFAULT_UPDATES: UpdateSettings = {
+  autoCheck: true,
+  lastCheckedAt: 0
 }
 
 export function useSettingsState(): SettingsHook {
@@ -72,6 +80,7 @@ export function useSettingsState(): SettingsHook {
   const [shortcuts, setShortcuts] = useState<ShortcutSettings>(defaultShortcutSettings)
   const [onboarding, setOnboarding] = useState<OnboardingSettings>(DEFAULT_ONBOARDING)
   const [interactionState, setInteractionState] = useState<InteractionSettings>(DEFAULT_INTERACTION)
+  const [updates, setUpdates] = useState<UpdateSettings>(DEFAULT_UPDATES)
   const [loaded, setLoaded] = useState(false)
   const [persistenceReady, setPersistenceReady] = useState(false)
 
@@ -116,6 +125,11 @@ export function useSettingsState(): SettingsHook {
           touchModePromptSeen:
             stored.interaction?.touchModePromptSeen ?? DEFAULT_INTERACTION.touchModePromptSeen,
           fullscreenMode: stored.interaction?.fullscreenMode ?? DEFAULT_INTERACTION.fullscreenMode
+        })
+        setUpdates({
+          autoCheck: stored.updates?.autoCheck ?? DEFAULT_UPDATES.autoCheck,
+          lastCheckedAt: stored.updates?.lastCheckedAt ?? DEFAULT_UPDATES.lastCheckedAt,
+          skippedVersion: stored.updates?.skippedVersion
         })
         setWorkspaceDirState(stored.workspaceDir ?? null)
         setPersistenceReady(true)
@@ -188,6 +202,7 @@ export function useSettingsState(): SettingsHook {
       shortcuts,
       onboarding,
       interaction: interactionState,
+      updates,
       workspaceDir: workspaceDir ?? undefined
     }
 
@@ -201,6 +216,7 @@ export function useSettingsState(): SettingsHook {
     shortcuts,
     onboarding,
     interactionState,
+    updates,
     workspaceDir,
     loaded,
     persistenceReady,
@@ -215,6 +231,7 @@ export function useSettingsState(): SettingsHook {
     shortcuts,
     onboarding,
     interaction: interactionState,
+    updates,
     workspaceDir,
     setLanguage,
     setFollowSystem: (follow) =>
@@ -255,6 +272,7 @@ export function useSettingsState(): SettingsHook {
         ...prev,
         fullscreenMode: value
       })),
+    setUpdates,
     setWorkspaceDir: (dir: string): void => {
       // Persist immediately so backend project commands never race with the
       // debounced settings effect (critical on first-run / clear-data mobile).
@@ -270,6 +288,7 @@ export function useSettingsState(): SettingsHook {
         shortcuts,
         onboarding,
         interaction: interactionState,
+        updates,
         workspaceDir: dir
       }
       void saveSettings(payload)

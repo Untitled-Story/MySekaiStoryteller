@@ -22,11 +22,12 @@ import {
   shortcutBindingsConflict,
   shortcutBindingsEqual
 } from '@/settings/shortcuts'
+import { useUpdates } from '@/windows/main/hooks/useUpdates'
 import { SettingRow } from '@/windows/main/components/SettingRow'
 import { getDataFonts, getLogPath } from '@/workspace/api'
 import { open } from '@tauri-apps/plugin-dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
-import { FileArchive, FolderOpen, RotateCcw } from 'lucide-react'
+import { FileArchive, FolderOpen, RefreshCw, RotateCcw } from 'lucide-react'
 import { describeError, logger } from '@/lib/logger'
 import { exportPreparedDiagnosticBundle, type DiagnosticExportResult } from '@/lib/diagnostics'
 import { getRuntimePlatform, isMobileRuntime } from '@/lib/platform'
@@ -43,6 +44,7 @@ export default function SettingsPage(): JSX.Element {
     playback,
     shortcuts,
     interaction,
+    updates,
     workspaceDir,
     setLanguage,
     setFollowSystem,
@@ -53,8 +55,10 @@ export default function SettingsPage(): JSX.Element {
     setShortcuts,
     setTouchMode,
     setFullscreenMode,
+    setUpdates,
     setWorkspaceDir
   } = useSettings()
+  const { status: updateStatus, update, checkNow } = useUpdates()
   const [renderPrecisionText, setRenderPrecisionText] = useState<string>(() =>
     renderPrecisionToText(playback.renderPrecision)
   )
@@ -276,6 +280,58 @@ export default function SettingsPage(): JSX.Element {
                 {diagnosticExportStatus === 'saved'
                   ? t('settings.diagnosticReportSaved')
                   : t('settings.diagnosticReportFailed')}
+              </p>
+            ) : null}
+          </div>
+        </SettingRow>
+      </div>
+
+      <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
+        <h2 className="text-2xl font-semibold leading-tight">{t('updates.title')}</h2>
+        <p className="text-sm text-muted-foreground">{t('updates.description')}</p>
+      </div>
+
+      <div className="w-full max-w-2xl divide-y divide-border">
+        <SettingRow title={t('updates.auto')} description={t('updates.autoDescription')}>
+          <Switch
+            checked={updates.autoCheck}
+            aria-label={t('updates.autoAria')}
+            onCheckedChange={(checked: boolean): void =>
+              setUpdates({ ...updates, autoCheck: checked })
+            }
+          />
+        </SettingRow>
+        <SettingRow
+          title={t('updates.check')}
+          description={t('updates.checkDescription', { version: __APP_VERSION__ })}
+        >
+          <div className="flex flex-col items-end gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={updateStatus === 'checking'}
+              onClick={(): void => void checkNow()}
+            >
+              <RefreshCw
+                className={cn('mr-1.5 h-3.5 w-3.5', updateStatus === 'checking' && 'animate-spin')}
+              />
+              {updateStatus === 'checking' ? t('updates.checking') : t('updates.checkButton')}
+            </Button>
+            {updateStatus === 'upToDate' ||
+            updateStatus === 'error' ||
+            (updateStatus === 'available' && update) ? (
+              <p
+                className={cn(
+                  'max-w-72 text-right text-xs',
+                  updateStatus === 'error' ? 'text-destructive' : 'text-muted-foreground'
+                )}
+                aria-live="polite"
+              >
+                {updateStatus === 'upToDate'
+                  ? t('updates.upToDate')
+                  : updateStatus === 'error'
+                    ? t('updates.failed')
+                    : t('updates.availableStatus', { version: update?.version })}
               </p>
             ) : null}
           </div>

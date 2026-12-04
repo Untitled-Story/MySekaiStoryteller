@@ -195,6 +195,25 @@ export const en: LocaleShape = {
     closePlayer: 'Close player',
     closePlayerDescription: 'Close the current player window'
   },
+  updates: {
+    available: 'Version {{version}} is available',
+    current: 'You are using {{version}}',
+    view: 'View release',
+    skip: 'Skip this version',
+    later: 'Remind me later',
+    title: 'Updates',
+    description: 'Get notified when a new version is published on GitHub.',
+    auto: 'Check for updates automatically',
+    autoDescription: 'Check once a day when the app starts.',
+    autoAria: 'Toggle automatic update checks',
+    check: 'Check for updates',
+    checkDescription: 'Current version: {{version}}',
+    checking: 'Checking…',
+    checkButton: 'Check now',
+    upToDate: 'You are on the latest version.',
+    failed: 'Could not check for updates.',
+    availableStatus: 'Version {{version}} is available.'
+  },
   about: {
     appName: 'MySekaiStoryteller',
     byline: 'by Untitled Story',

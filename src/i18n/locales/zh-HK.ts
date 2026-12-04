@@ -185,6 +185,25 @@ export const zhHK: LocaleShape = {
     closePlayer: '關閉播放器',
     closePlayerDescription: '關閉目前播放器視窗'
   },
+  updates: {
+    available: '新版本 {{version}} 已發佈',
+    current: '目前版本：{{version}}',
+    view: '查看更新',
+    skip: '略過此版本',
+    later: '稍後提醒',
+    title: '更新',
+    description: 'GitHub 發佈新版本時提醒你。',
+    auto: '自動檢查更新',
+    autoDescription: '每天在應用程式啟動時檢查一次。',
+    autoAria: '切換自動檢查更新',
+    check: '檢查更新',
+    checkDescription: '目前版本：{{version}}',
+    checking: '正在檢查…',
+    checkButton: '立即檢查',
+    upToDate: '目前已是最新版本。',
+    failed: '無法檢查更新。',
+    availableStatus: '新版本 {{version}} 已發佈。'
+  },
   about: {
     appName: 'MySekaiStoryteller',
     byline: 'by Untitled Story',

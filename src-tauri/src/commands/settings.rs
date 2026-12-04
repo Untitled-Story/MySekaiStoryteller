@@ -106,6 +106,29 @@ pub struct InteractionSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettings {
+    #[serde(default = "default_auto_check")]
+    pub auto_check: bool,
+    /// Unix timestamp (ms) of the last completed check.
+    #[serde(default)]
+    pub last_checked_at: u64,
+    /// Release tag the user chose not to be reminded about again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_version: Option<String>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto_check: default_auto_check(),
+            last_checked_at: 0,
+            skipped_version: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RenderPrecision {
     Number(f64),
@@ -140,6 +163,8 @@ pub struct AppSettings {
     pub onboarding: OnboardingSettings,
     #[serde(default)]
     pub interaction: InteractionSettings,
+    #[serde(default)]
+    pub updates: UpdateSettings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace_dir: Option<String>,
 }
@@ -197,6 +222,10 @@ impl Default for PlaybackFontSettings {
 }
 
 fn default_follow_system() -> bool {
+    true
+}
+
+fn default_auto_check() -> bool {
     true
 }
 
@@ -349,6 +378,9 @@ mod tests {
         assert_eq!(settings.language, "system");
         assert!(!settings.onboarding.main_tour_completed);
         assert!(!settings.onboarding.editor_tour_completed);
+        assert!(settings.updates.auto_check);
+        assert_eq!(settings.updates.last_checked_at, 0);
+        assert!(settings.updates.skipped_version.is_none());
     }
 
     #[test]

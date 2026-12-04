@@ -11,6 +11,8 @@ import { WorkspaceSetup } from '@/windows/main/components/WorkspaceSetup'
 import { Agentation } from 'agentation'
 import { ProjectImportCoordinator } from '@/windows/main/components/ProjectImportCoordinator'
 import { ProjectsMetadataProvider } from '@/windows/main/providers/ProjectsMetadataProvider'
+import { UpdatesProvider } from '@/windows/main/providers/UpdatesProvider'
+import { UpdateNotice } from '@/windows/main/components/UpdateNotice'
 import { AppNavigator } from '@/windows/shell/AppNavigator'
 import { prefersInAppNavigation } from '@/lib/platform'
 import { useViewportMode, type ViewportMode } from '@/hooks/useViewportMode'
@@ -31,7 +33,9 @@ export default function App(): React.JSX.Element {
   return (
     <SettingsProvider>
       <AppNavigator />
-      <AppContent />
+      <UpdatesProvider>
+        <AppContent />
+      </UpdatesProvider>
       {import.meta.env.DEV && <Agentation />}
     </SettingsProvider>
   )
@@ -127,6 +131,7 @@ function AppContent(): React.JSX.Element {
         </Routes>
       </main>
       <ProjectImportCoordinator />
+      <UpdateNotice />
     </ProjectsMetadataProvider>
   )
 }
