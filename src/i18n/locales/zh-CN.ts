@@ -210,6 +210,25 @@ export const zhCN = {
     closePlayer: '关闭播放器',
     closePlayerDescription: '关闭当前播放器窗口'
   },
+  updates: {
+    available: '新版本 {{version}} 已发布',
+    current: '当前版本：{{version}}',
+    view: '查看更新',
+    skip: '跳过此版本',
+    later: '稍后提醒',
+    title: '更新',
+    description: 'GitHub 发布新版本时提醒你。',
+    auto: '自动检查更新',
+    autoDescription: '每天在应用启动时检查一次。',
+    autoAria: '切换自动检查更新',
+    check: '检查更新',
+    checkDescription: '当前版本：{{version}}',
+    checking: '正在检查…',
+    checkButton: '立即检查',
+    upToDate: '当前已是最新版本。',
+    failed: '无法检查更新。',
+    availableStatus: '新版本 {{version}} 已发布。'
+  },
   about: {
     appName: 'MySekaiStoryteller',
     byline: 'by Untitled Story',
