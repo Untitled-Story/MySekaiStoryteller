@@ -3451,7 +3451,7 @@ impl GpuSceneRenderer {
                     clip_matrix,
                 });
                 scratch.l2d_draw_fs_params.push(Live2dDrawFsParamsGpu {
-                    base_color: [1.0, 1.0, 1.0, info.opacity()],
+                    base_color: [info.opacity(), info.opacity(), info.opacity(), info.opacity()],
                     multiply_color: [mc[0], mc[1], mc[2], 1.0],
                     screen_color: [sc[0], sc[1], sc[2], 1.0],
                     channel_flag,
