@@ -695,11 +695,16 @@ fn validate_staged_project(
             &["png", "jpg", "jpeg", "webp"][..],
         ),
         ("voices", "voices", &["ogg", "mp3", "wav", "m4a"][..]),
+        ("effects", "effects", &["msfx"][..]),
     ] {
-        let entries = assets
-            .get(collection)
-            .and_then(Value::as_object)
-            .ok_or_else(|| format!("assets.{collection} 格式无效"))?;
+        let entries = match assets.get(collection) {
+            Some(value) => value
+                .as_object()
+                .ok_or_else(|| format!("assets.{collection} 格式无效"))?,
+            // Archives made before effect packages existed carry no effects collection.
+            None if collection == "effects" => continue,
+            None => return Err(format!("assets.{collection} 格式无效")),
+        };
         for asset in entries.values() {
             let relative = asset
                 .get("path")
