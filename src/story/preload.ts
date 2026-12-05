@@ -6,6 +6,7 @@ import { loadStaticModel } from '@/lib/staticModel'
 import { isStaticModelEntry } from '@/modelRegistry/isStaticModelEntry'
 import type { ResolvedAsset, StoryModelDisplay, StoryModelInstance } from './types'
 import { resolveModelUrl } from './runtime'
+import { StoryEffectLibrary } from './natsume/library'
 
 export type PreloadStoryModelsOptions = {
   app: Application
@@ -33,6 +34,21 @@ export class StoryModelPreloadError extends Error {
     this.modelUrl = resolved.url
     this.cause = cause
   }
+}
+
+export type PreloadStoryEffectsOptions = {
+  app: Application
+  projectPath: string
+  assets: ProjectAssets
+}
+
+/** The library is owned by the caller until it is handed to `createStoryRuntime`. */
+export function preloadStoryEffects({
+  app,
+  projectPath,
+  assets
+}: PreloadStoryEffectsOptions): Promise<StoryEffectLibrary> {
+  return StoryEffectLibrary.load(app, projectPath, assets)
 }
 
 export async function preloadStoryModels({

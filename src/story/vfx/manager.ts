@@ -22,6 +22,8 @@ export type StoryApplyVisualEffectOptions = {
   target: EffectTargetData
   config?: unknown
   durationMs?: number
+  // When false, `apply` resolves once the effect is attached and the transition plays on its own.
+  blocking?: boolean
 }
 
 type ManagedVisualEffect = {
@@ -55,7 +57,8 @@ export class StoryVisualEffectManager {
     effectName,
     target: targetData,
     config,
-    durationMs = 0
+    durationMs = 0,
+    blocking = true
   }: StoryApplyVisualEffectOptions): Promise<void> {
     if (this.destroyed) return
     await this.remove(effectId, 0)
@@ -88,7 +91,19 @@ export class StoryVisualEffectManager {
       effect.setProgress?.(0)
     }
 
-    await this.animateProgress(managed, 1, durationMs)
+    // The first frame should already show the effect, not an empty container.
+    await Promise.all(
+      effects.map((effect: StoryVisualEffect): Promise<void> | undefined => effect.ready)
+    )
+    if (this.destroyed || this.effects.get(effectId) !== managed) return
+
+    const transition: Promise<void> = this.animateProgress(managed, 1, durationMs)
+    if (blocking) {
+      await transition
+      return
+    }
+    // A cancelled playback aborts the transition; there is nobody left to report that to.
+    transition.catch((): void => undefined)
   }
 
   async remove(effectId: string, durationMs = 0): Promise<void> {

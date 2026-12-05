@@ -5,7 +5,8 @@ import { localAssetUrl, projectAssetUrl } from '@/lib/projectAssetUrl'
 import { createStoryScene } from './scene'
 import { StoryPlaybackClock } from './playbackClock'
 import type { ResolvedAsset, StoryModelInstance, StoryRuntime } from './types'
-import type { StoryVisualEffectRegistry } from './vfx'
+import { createBuiltinVisualEffectRegistry, type StoryVisualEffectRegistry } from './vfx'
+import type { StoryEffectLibrary } from './natsume/library'
 
 export type CreateStoryRuntimeOptions = {
   app: Application
@@ -14,6 +15,8 @@ export type CreateStoryRuntimeOptions = {
   assets: ProjectAssets
   modelRegistry: ModelRegistry
   models?: Iterable<StoryModelInstance>
+  // Owned by the runtime once passed in; destroyed together with it.
+  effects?: StoryEffectLibrary
   visualEffects?: StoryVisualEffectRegistry
   fontFamily?: string
 }
@@ -25,7 +28,8 @@ export function createStoryRuntime({
   assets,
   modelRegistry,
   models = [],
-  visualEffects,
+  effects,
+  visualEffects = createBuiltinVisualEffectRegistry(effects),
   fontFamily
 }: CreateStoryRuntimeOptions): StoryRuntime {
   const modelMap = new Map<string, StoryModelInstance>()
@@ -49,6 +53,7 @@ export function createStoryRuntime({
     visualEffects,
     fontFamily
   })
+  if (effects) scene.pixi.onDispose((): void => effects.destroy())
 
   return {
     app,
