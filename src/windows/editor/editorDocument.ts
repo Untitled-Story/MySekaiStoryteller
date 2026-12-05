@@ -321,12 +321,12 @@ function repairLegacyAssetDefaultsInList(
     const definition = getBuiltinSnippetDefinition(node.type)
     for (const field of definition.fields) {
       if (field.kind !== 'asset' || field.optional) continue
-      const placeholder: string =
-        field.assetKind === 'models'
-          ? 'model'
-          : field.assetKind === 'backgrounds'
-            ? 'background'
-            : 'voice'
+      const placeholder: string = {
+        models: 'model',
+        backgrounds: 'background',
+        voices: 'voice',
+        effects: 'effect'
+      }[field.assetKind]
       const currentValue: unknown = getValueAtPath(repaired, field.path)
       const firstKey: string | undefined = Object.keys(assets[field.assetKind])[0]
       if (currentValue === placeholder && !assets[field.assetKind][placeholder] && firstKey) {
@@ -512,6 +512,14 @@ function nodeReferencesAsset(node: EditorNode, assetKind: StoryAssetKind, key: s
     return node.type === 'Talk' && node.data.voice === key
   }
 
+  if (assetKind === 'effects') {
+    return (
+      node.type === 'ApplyEffect' &&
+      node.data.effect.type === 'Natsume' &&
+      node.data.effect.asset === key
+    )
+  }
+
   if (assetKind !== 'models') return false
 
   switch (node.type) {
@@ -559,6 +567,16 @@ function renameNodeAssetReference(
   }
   if (assetKind === 'voices' && node.type === 'Talk') {
     return node.data.voice === oldKey ? { ...node, data: { ...node.data, voice: newKey } } : node
+  }
+  if (assetKind === 'effects') {
+    return node.type === 'ApplyEffect' &&
+      node.data.effect.type === 'Natsume' &&
+      node.data.effect.asset === oldKey
+      ? {
+          ...node,
+          data: { ...node.data, effect: { ...node.data.effect, asset: newKey } }
+        }
+      : node
   }
   if (assetKind !== 'models') return node
 

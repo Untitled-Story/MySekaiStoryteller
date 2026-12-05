@@ -25,6 +25,7 @@ const FIELD_KEYS: Readonly<Record<string, string>> = {
   时长: 'duration',
   效果配置: 'effectConfiguration',
   过渡时长: 'transitionDuration',
+  等待过渡完成: 'waitForTransition',
   '内部 Effect ID': 'internalEffectId',
   要移除的效果: 'effectToRemove',
   出现位置: 'appearPosition',
@@ -58,7 +59,8 @@ const PLACEHOLDER_KEYS: Readonly<Record<string, string>> = {
 const ASSET_KIND_KEYS: Record<ProjectAssetKind, string> = {
   models: 'assetModels',
   backgrounds: 'assetBackgrounds',
-  voices: 'assetVoices'
+  voices: 'assetVoices',
+  effects: 'assetEffects'
 }
 
 export function localizeSnippetCategory(category: BuiltinSnippetDefinition['category']): string {
@@ -142,7 +144,8 @@ function localizeEffectType(
     CRT: 'effectCrt',
     ColorOverlay: 'effectColorOverlay',
     Hologram: 'effectHologram',
-    TriangleParticles: 'effectTriangleParticles'
+    TriangleParticles: 'effectTriangleParticles',
+    Natsume: 'effectNatsume'
   }
   return i18n.t(`editor.${keys[type] ?? type}`)
 }
