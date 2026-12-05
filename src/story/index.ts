@@ -43,6 +43,7 @@ export {
   TalkSnippetSchema,
   TelopSnippetSchema,
   TriangleParticlesEffectSchema,
+  NatsumeEffectSchema,
   VisualEffectSchema,
   type AssetKeyData,
   type BlurEffectData,
@@ -57,6 +58,7 @@ export {
   type LeafSnippetInput,
   type LayoutModeData,
   type MoveSpeedData,
+  type NatsumeEffectData,
   type OldFilmEffectData,
   type ParallelSnippetData,
   type ParallelSnippetInput,
@@ -104,10 +106,17 @@ export {
   StoryStatePrefixCache
 } from './reduceStory'
 export {
+  preloadStoryEffects,
   preloadStoryModels,
   StoryModelPreloadError,
+  type PreloadStoryEffectsOptions,
   type PreloadStoryModelsOptions
 } from './preload'
+export {
+  DEFAULT_EFFECT_PLACEMENT,
+  StoryEffectLibrary,
+  StoryEffectPreloadError
+} from './natsume/library'
 export {
   applyAndWaitModelFacial,
   applyAndWaitModelMotion,

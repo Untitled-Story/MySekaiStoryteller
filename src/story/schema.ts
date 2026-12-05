@@ -107,6 +107,25 @@ export const TriangleParticlesEffectSchema = z.object({
   type: z.literal('TriangleParticles')
 })
 
+export const NATSUME_PLACEMENT_PRESET_NAMES = ['face', 'body', 'feet'] as const
+
+export const NatsumeEffectSchema = z.object({
+  type: z.literal('Natsume'),
+  // Key of a `.msfx` effect package in the project's effect assets.
+  asset: AssetKeySchema,
+  // Fixes the particle random sequence so that every playback and restore looks the same.
+  seed: FiniteNumberSchema.int().min(0).max(4294967295).default(0),
+  // Where the effect sits on a model and how large it is. Anything left out comes from the
+  // project's default for the package.
+  preset: z.enum(NATSUME_PLACEMENT_PRESET_NAMES).optional(),
+  scale: FiniteNumberSchema.positive().optional(),
+  // Offset from the preset's anchor in pixels at a 1080 px stage height (from the stage centre when
+  // the effect is not applied to a model).
+  offset: z
+    .object({ x: FiniteNumberSchema.default(0), y: FiniteNumberSchema.default(0) })
+    .optional()
+})
+
 export const VisualEffectSchema = z.discriminatedUnion('type', [
   GrayscaleEffectSchema,
   BlurEffectSchema,
@@ -114,7 +133,8 @@ export const VisualEffectSchema = z.discriminatedUnion('type', [
   CrtEffectSchema,
   ColorOverlayEffectSchema,
   HologramEffectSchema,
-  TriangleParticlesEffectSchema
+  TriangleParticlesEffectSchema,
+  NatsumeEffectSchema
 ])
 
 export const ChangeLayoutModeSnippetSchema = SnippetBaseSchema.extend({
@@ -228,7 +248,10 @@ export const ApplyEffectSnippetSchema = SnippetBaseSchema.extend({
     effectId: EffectIdSchema,
     target: EffectTargetSchema,
     effect: VisualEffectSchema,
-    duration: SecondsSchema.default(0.3)
+    duration: SecondsSchema.default(0.3),
+    // Whether the next snippet waits for the transition to finish. Most effects keep running, so
+    // the transition is normally left to play out in the background.
+    blocking: z.boolean().default(false)
   })
 })
 
@@ -275,6 +298,7 @@ export type CrtEffectData = z.output<typeof CrtEffectSchema>
 export type ColorOverlayEffectData = z.output<typeof ColorOverlayEffectSchema>
 export type HologramEffectData = z.output<typeof HologramEffectSchema>
 export type TriangleParticlesEffectData = z.output<typeof TriangleParticlesEffectSchema>
+export type NatsumeEffectData = z.output<typeof NatsumeEffectSchema>
 export type SnippetBaseData = z.output<typeof SnippetBaseSchema>
 export type LeafSnippetData = z.output<typeof LeafSnippetSchema>
 export type LeafSnippetInput = z.input<typeof LeafSnippetSchema>

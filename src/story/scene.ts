@@ -410,7 +410,8 @@ export function createStoryScene({
             effectId,
             target: effectState.target,
             effect: effectState.effect,
-            duration: 0
+            duration: 0,
+            blocking: true
           })
         }
         restoredState = state
@@ -610,7 +611,8 @@ export function createStoryScene({
         effectName: options.effect.type,
         target: options.target,
         config: options.effect,
-        durationMs: secondsToMs(options.duration)
+        durationMs: secondsToMs(options.duration),
+        blocking: options.blocking
       })
     },
     async removeEffect(options: StoryRemoveEffectOptions): Promise<void> {

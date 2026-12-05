@@ -27,6 +27,8 @@ export type StoryVisualEffect = {
   enabled: boolean
   readonly container?: Container
   readonly parentFilters?: readonly Filter[]
+  // Settles once the effect can be drawn, for effects that load asynchronously.
+  readonly ready?: Promise<void>
   setProgress?(progress: number): void
   update(delta: number): void
   destroyEffect(): void

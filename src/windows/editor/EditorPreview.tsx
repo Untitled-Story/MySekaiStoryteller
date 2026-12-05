@@ -14,13 +14,16 @@ import { loadPlaybackFontFamily } from '@/settings/fonts'
 import {
   createStoryRuntime,
   destroyStoryRuntime,
+  preloadStoryEffects,
   preloadStoryModels,
   StoryDispatcher,
+  StoryEffectPreloadError,
   StoryModelPreloadError,
   StoryStatePrefixCache,
   StorySnippetError,
   type StoryData,
   type StoryDispatcherEvent,
+  type StoryEffectLibrary,
   type StoryModelInstance,
   type StoryRuntime
 } from '@/story'
@@ -102,6 +105,7 @@ export function EditorPreview({
     let appInitialized = false
     let runtime: StoryRuntime | null = null
     let preloadedModels: StoryModelInstance[] = []
+    let effectLibrary: StoryEffectLibrary | null = null
     let resourcesDestroyed = false
     let initializationTask: Promise<void> = Promise.resolve()
     const startedAt: number = performance.now()
@@ -115,6 +119,8 @@ export function EditorPreview({
       for (const { model } of models) {
         model.destroy({ children: true })
       }
+      effectLibrary?.destroy()
+      effectLibrary = null
     }
 
     function destroyResources(): void {
@@ -188,6 +194,16 @@ export function EditorPreview({
           modelCount: preloadedModels.length
         })
 
+        effectLibrary = await preloadStoryEffects({
+          app: previewApp,
+          projectPath: input.projectPath,
+          assets: input.assets
+        })
+        if (disposed) {
+          destroyPreloadedModels()
+          return
+        }
+
         runtime = createStoryRuntime({
           app: previewApp,
           dataPath: input.dataPath,
@@ -195,8 +211,11 @@ export function EditorPreview({
           assets: input.assets,
           modelRegistry: input.modelRegistry,
           models: preloadedModels,
+          effects: effectLibrary,
           fontFamily
         })
+        // The runtime owns the library from here on.
+        effectLibrary = null
         setEngine({ app: previewApp, runtime })
         logger.info('editor.preview_engine_ready', {
           projectName: input.projectName,
@@ -522,6 +541,9 @@ export function EditorPreview({
 function describePreviewError(error: unknown): string {
   if (error instanceof StoryModelPreloadError) {
     return i18n.t('editor.modelLoadFailed', { model: error.modelName })
+  }
+  if (error instanceof StoryEffectPreloadError) {
+    return i18n.t('editor.effectLoadFailed', { effect: error.effectName, reason: error.reason })
   }
   if (error instanceof StorySnippetError) {
     const reason: string = error.cause instanceof Error ? `：${error.cause.message}` : ''
