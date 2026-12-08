@@ -329,6 +329,7 @@ export function EditorPreview({
       setMessage(previewTargetNodeId ? t('editor.restoringSelectedState') : t('editor.playing'))
       try {
         if (previewTargetNodeId) {
+          prefixCacheRef.current.update(story as StoryData)
           await dispatcher.runFrom(story as StoryData, previewTargetNodeId, {
             initialState: prefixCacheRef.current.before(previewTargetNodeId),
             ...(pauseAfterPreviewTarget ? { pauseAfterSnippetId: previewTargetNodeId } : {})

@@ -139,7 +139,6 @@ export class ExtensionHost {
   private unlistenStorage: UnlistenFn | null = null
   private moduleLoadNonce = 0
   private dialogNonce = 0
-  private streamNonce = 0
   private activeDialog: ActiveExtensionDialog | null = null
 
   private readonly records = new Map<string, ExtensionRuntimeRecord>()
@@ -192,14 +191,29 @@ export class ExtensionHost {
     await this.sync()
   }
 
-  whenReady(): Promise<void> {
+  whenReady(timeoutMs = 10_000): Promise<void> {
     if (this.initialized) return Promise.resolve()
     if (!this.readyPromise) {
       this.readyPromise = new Promise<void>((resolve): void => {
         this.resolveReady = resolve
       })
     }
-    return this.readyPromise
+    if (timeoutMs <= 0) return this.readyPromise
+    return new Promise<void>((resolve, reject): void => {
+      const timer: number = window.setTimeout((): void => {
+        reject(new Error('Extension host initialization timed out'))
+      }, timeoutMs)
+      this.readyPromise?.then(
+        (): void => {
+          window.clearTimeout(timer)
+          resolve()
+        },
+        (error: unknown): void => {
+          window.clearTimeout(timer)
+          reject(error)
+        }
+      )
+    })
   }
 
   async setWindowTarget(windowTarget: ExtensionWindowTarget): Promise<void> {
@@ -563,13 +577,21 @@ export class ExtensionHost {
         }
       }
 
-      if (this.hostGeneration !== expectedHostGen) {
+      const currentRecord: ExtensionRuntimeRecord | undefined = this.records.get(id)
+      const stillEligible: boolean =
+        this.hostGeneration === expectedHostGen &&
+        (!currentRecord ||
+          (currentRecord.status !== 'disabled' &&
+            currentRecord.installed.enabled &&
+            currentRecord.installed.updatedAt === installed.updatedAt))
+      if (!stillEligible) {
         runDisposersSafely(id, disposers)
         return
       }
 
       this.active.set(id, { installed, disposers, exports: exportsObj })
       this.records.set(id, { installed, status: 'active' })
+      this.invalidateSnapshot()
       logger.info('extensions.activated', {
         extensionId: id,
         version: installed.manifest.version,
@@ -1080,8 +1102,7 @@ export class ExtensionHost {
           if (init?.signal?.aborted) {
             throw new DOMException('Aborted', 'AbortError')
           }
-          this.streamNonce += 1
-          const requestId = `${extensionId}-fetch-${Date.now()}-${this.streamNonce}`
+          const requestId: string = crypto.randomUUID()
           const rawPromise = extensionHttpFetch({
             url,
             method: init?.method,
@@ -1121,8 +1142,7 @@ export class ExtensionHost {
           if (init?.signal?.aborted) {
             throw new DOMException('Aborted', 'AbortError')
           }
-          this.streamNonce += 1
-          const streamId = `${extensionId}-${Date.now()}-${this.streamNonce}`
+          const streamId: string = crypto.randomUUID()
           let unlisten: UnlistenFn | null = null
           let settled = false
 

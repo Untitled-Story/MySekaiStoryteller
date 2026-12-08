@@ -469,7 +469,14 @@ export default function App({
         status: 'ready',
         message: t('player.loadedModels', { count: preloadedModels.length })
       })
-      await extensionHost.whenReady()
+      try {
+        await extensionHost.whenReady()
+      } catch (error: unknown) {
+        logger.warn('player.extensions_ready_timeout', {
+          projectName: currentStoryInput.projectName,
+          error: describeError(error)
+        })
+      }
       if (cancelled) return
       await dispatcher.run(currentStoryInput.story)
       if (!cancelled) {

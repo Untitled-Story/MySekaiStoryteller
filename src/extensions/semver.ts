@@ -8,8 +8,10 @@ export type ParsedSemver = {
 export function parseSemver(raw: string): ParsedSemver | null {
   const trimmed: string = raw.trim().replace(/^v/, '')
   const withoutBuild: string = trimmed.split('+')[0] ?? ''
-  const [corePart, prePart] = withoutBuild.split('-', 2)
-  const segments: string[] = (corePart ?? '').split('.')
+  const dashIdx: number = withoutBuild.indexOf('-')
+  const corePart: string = dashIdx >= 0 ? withoutBuild.slice(0, dashIdx) : withoutBuild
+  const prePart: string = dashIdx >= 0 ? withoutBuild.slice(dashIdx + 1) : ''
+  const segments: string[] = corePart.split('.')
   if (segments.length !== 3) return null
   const major: number = Number(segments[0])
   const minor: number = Number(segments[1])
@@ -77,8 +79,10 @@ type PartialVersion = {
 
 function parsePartialVersion(raw: string): PartialVersion | null {
   const withoutBuild: string = raw.trim().replace(/^v/, '').split('+')[0] ?? ''
-  const [corePart, prePart] = withoutBuild.split('-', 2)
-  const parts: string[] = (corePart ?? '').split('.')
+  const dashIdx: number = withoutBuild.indexOf('-')
+  const corePart: string = dashIdx >= 0 ? withoutBuild.slice(0, dashIdx) : withoutBuild
+  const prePart: string = dashIdx >= 0 ? withoutBuild.slice(dashIdx + 1) : ''
+  const parts: string[] = corePart.split('.')
   if (parts.length < 1 || parts.length > 3) return null
   const major: number = Number(parts[0])
   if (!Number.isInteger(major) || major < 0) return null

@@ -62,27 +62,32 @@ fn replace_file_atomically(temp: &Path, dest: &Path) -> Result<(), String> {
 
 #[derive(Default)]
 pub struct ExtensionHttpRequests {
-    in_flight: Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>,
+    next_token: AtomicU64,
+    in_flight: Mutex<HashMap<String, (u64, tauri::async_runtime::JoinHandle<()>)>>,
 }
 
 impl ExtensionHttpRequests {
-    fn insert(&self, id: String, handle: tauri::async_runtime::JoinHandle<()>) {
+    fn insert(&self, id: String, handle: tauri::async_runtime::JoinHandle<()>) -> u64 {
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut guard) = self.in_flight.lock() {
-            if let Some(previous) = guard.insert(id, handle) {
+            if let Some((_, previous)) = guard.insert(id, (token, handle)) {
                 previous.abort();
             }
         }
+        token
     }
 
-    fn remove(&self, id: &str) {
+    fn remove(&self, id: &str, token: u64) {
         if let Ok(mut guard) = self.in_flight.lock() {
-            guard.remove(id);
+            if guard.get(id).is_some_and(|(stored, _)| *stored == token) {
+                guard.remove(id);
+            }
         }
     }
 
     fn abort(&self, id: &str) -> bool {
         if let Ok(mut guard) = self.in_flight.lock() {
-            if let Some(handle) = guard.remove(id) {
+            if let Some((_, handle)) = guard.remove(id) {
                 handle.abort();
                 return true;
             }
@@ -328,7 +333,7 @@ fn validate_storage_scope(project_name: &str) -> Result<String, String> {
     if project_name.trim().is_empty() || project_name.len() > 255 {
         return Err("无效的项目名称".into());
     }
-    if project_name.contains('/') || project_name.contains('\\') || project_name.contains("..") {
+    if project_name.contains('/') || project_name.contains('\\') {
         return Err("项目名称包含非法路径字符".into());
     }
     let hash = format!("{:x}", Sha256::digest(project_name.as_bytes()));
@@ -547,8 +552,10 @@ fn install_package_into_root(
     let backup_dir = root.join(format!(".backup-{}-{}", id, next_temp_suffix()));
     let had_existing = final_dir.exists();
     if had_existing {
-        fs::rename(&final_dir, &backup_dir)
-            .map_err(|error| format!("备份旧版扩展失败: {error}"))?;
+        if let Err(error) = fs::rename(&final_dir, &backup_dir) {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(format!("备份旧版扩展失败: {error}"));
+        }
     }
 
     if let Err(error) = fs::rename(&staging_dir, &final_dir) {
@@ -655,8 +662,11 @@ fn set_enabled_in_root(
     let updated = record.clone();
 
     if enabled {
-        // Validate manifest before persisting enabled = true.
+        // Validate manifest and entry file before persisting enabled = true.
         let installed = build_installed_extension(root, &updated)?;
+        if !Path::new(&installed.entry_path).is_file() {
+            return Err(format!("扩展缺少入口文件: {}", installed.manifest.entry));
+        }
         write_registry(root, &registry)?;
         return Ok(Some(installed));
     }
@@ -795,7 +805,7 @@ pub fn inspect_extension_package(
     let registry = read_registry(&root)?;
     let existing = registry.extensions.get(&validated.manifest.id);
     let installed_version = existing.and_then(|record| {
-        read_installed_manifest(&root.join(&record.id))
+        read_installed_manifest(&resolve_extension_dir(&root, record))
             .ok()
             .map(|manifest| manifest.version)
     });
@@ -1082,10 +1092,16 @@ pub async fn extension_http_fetch(
         .unwrap_or(DEFAULT_HTTP_TIMEOUT_MS)
         .clamp(1_000, MAX_HTTP_TIMEOUT_MS);
 
-    let request_id = request
-        .request_id
-        .clone()
-        .filter(|id| !id.trim().is_empty() && id.len() <= 128);
+    let request_id = match request.request_id {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.len() > 128 {
+                return Err("无效的 requestId".into());
+            }
+            Some(trimmed.to_string())
+        }
+        None => None,
+    };
     let headers_map = request.headers;
     let body_opt = request.body;
 
@@ -1143,17 +1159,17 @@ pub async fn extension_http_fetch(
         let _ = tx.send(result).await;
     });
 
-    if let Some(ref id) = request_id {
-        state.insert(id.clone(), handle);
-    }
+    let request_token = request_id
+        .as_ref()
+        .map(|id| state.insert(id.clone(), handle));
 
     let result = match rx.recv().await {
         Some(res) => res,
         None => Err("请求已取消".into()),
     };
 
-    if let Some(ref id) = request_id {
-        state.remove(id);
+    if let (Some(id), Some(token)) = (request_id.as_deref(), request_token) {
+        state.remove(id, token);
     }
 
     result
@@ -1329,12 +1345,12 @@ pub async fn extension_http_fetch_stream(
         let _ = tx.send(result).await;
     });
 
-    state.insert(stream_id.clone(), handle);
+    let stream_token = state.insert(stream_id.clone(), handle);
     let result = match rx.recv().await {
         Some(res) => res,
         None => Err("请求已取消".into()),
     };
-    state.remove(&stream_id);
+    state.remove(&stream_id, stream_token);
     result
 }
 

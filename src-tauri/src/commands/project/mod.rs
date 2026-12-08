@@ -159,7 +159,9 @@ fn read_metadata(project_path: &Path) -> Option<ProjectMetadata> {
     serde_json::from_str(&raw).ok()
 }
 
-fn validate_project_requires(requires: &[ProjectExtensionRequirement]) -> Result<(), String> {
+pub(super) fn validate_project_requires(
+    requires: &[ProjectExtensionRequirement],
+) -> Result<(), String> {
     for req in requires {
         super::extensions::validate_extension_id(&req.id)?;
         if req.range.trim().is_empty() || req.range.len() > 128 {
@@ -170,7 +172,6 @@ fn validate_project_requires(requires: &[ProjectExtensionRequirement]) -> Result
 }
 
 fn write_metadata(project_path: &Path, metadata: &ProjectMetadata) -> Result<(), String> {
-    validate_project_requires(&metadata.requires)?;
     let meta_path = project_path.join("metadata.json");
     let json = serde_json::to_string_pretty(metadata).map_err(|e| e.to_string())?;
     fs::write(&meta_path, json).map_err(|e| e.to_string())
