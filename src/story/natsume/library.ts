@@ -8,6 +8,7 @@ import type {
   NatsumeRuntime
 } from '@untitled-story/natsume'
 import type { EffectAsset, EffectPlacement, ProjectAssets } from '@/project/assets'
+import { describeError, logger } from '@/lib/logger'
 import { projectAssetUrl } from '@/lib/projectAssetUrl'
 import { readMsfx, type MsfxManifest } from './msfx'
 import {
@@ -91,11 +92,12 @@ export class StoryEffectLibrary {
   private constructor(
     private readonly natsume: NatsumeModule | null,
     private readonly runtime: NatsumeRuntime | null,
-    private readonly effects: ReadonlyMap<string, LoadedEffect>
+    private readonly effects: ReadonlyMap<string, LoadedEffect>,
+    private readonly failures: ReadonlyMap<string, StoryEffectPreloadError>
   ) {}
 
   static empty(): StoryEffectLibrary {
-    return new StoryEffectLibrary(null, null, new Map())
+    return new StoryEffectLibrary(null, null, new Map(), new Map())
   }
 
   static async load(
@@ -115,17 +117,26 @@ export class StoryEffectLibrary {
     registerSekaiScripts(runtime)
 
     const effects = new Map<string, LoadedEffect>()
-    const library = new StoryEffectLibrary(natsume, runtime, effects)
-    try {
-      await Promise.all(
-        entries.map(async ([key, asset]: [string, EffectAsset]): Promise<void> => {
+    const failures = new Map<string, StoryEffectPreloadError>()
+    const library = new StoryEffectLibrary(natsume, runtime, effects, failures)
+    await Promise.all(
+      entries.map(async ([key, asset]: [string, EffectAsset]): Promise<void> => {
+        try {
           effects.set(key, await library.loadEffect(key, asset, projectPath, app))
-        })
-      )
-    } catch (error: unknown) {
-      library.destroy()
-      throw error
-    }
+        } catch (error: unknown) {
+          const preloadError: StoryEffectPreloadError =
+            error instanceof StoryEffectPreloadError
+              ? error
+              : new StoryEffectPreloadError(key, asset, error)
+          failures.set(key, preloadError)
+          logger.warn('story.effect_preload_failed', {
+            effectKey: key,
+            effectName: preloadError.effectName,
+            error: describeError(preloadError)
+          })
+        }
+      })
+    )
     return library
   }
 
@@ -211,8 +222,10 @@ export class StoryEffectLibrary {
 
   private requireEffect(key: string): LoadedEffect {
     const effect: LoadedEffect | undefined = this.effects.get(key)
-    if (!effect) throw new Error(`特效资源不存在: ${key}`)
-    return effect
+    if (effect) return effect
+    const failure: StoryEffectPreloadError | undefined = this.failures.get(key)
+    if (failure) throw failure
+    throw new Error(`特效资源不存在: ${key}`)
   }
 
   private requireRuntime(): { natsume: NatsumeModule; runtime: NatsumeRuntime } {

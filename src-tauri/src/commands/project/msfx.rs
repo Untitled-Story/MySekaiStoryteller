@@ -49,11 +49,21 @@ pub fn validate_msfx_file(path: &Path) -> Result<(), String> {
     let noap_file = noap
         .get("file")
         .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
         .ok_or_else(|| "特效包清单缺少 noap.file".to_string())?;
     let expected_hash = noap
         .get("sha256")
         .and_then(Value::as_str)
-        .ok_or_else(|| "特效包清单缺少 noap.sha256".to_string())?;
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| "特效包清单缺少有效的 noap.sha256".to_string())?;
+    if let Some(entry_id) = noap.get("entryId") {
+        if entry_id.as_u64().is_none() {
+            return Err("特效包清单的 noap.entryId 必须为非负整数".into());
+        }
+    }
+    if let Some(host) = manifest.get("host") {
+        validate_manifest_host(host)?;
+    }
 
     let noap_bytes = read_entry(&mut archive, noap_file, MAX_NOAP_BYTES)?;
     let actual_hash = format!("{:x}", Sha256::digest(&noap_bytes));
@@ -61,6 +71,78 @@ pub fn validate_msfx_file(path: &Path) -> Result<(), String> {
         return Err("特效包中的 .noap 与清单记录的校验值不一致".into());
     }
     Ok(())
+}
+
+fn validate_manifest_host(host: &Value) -> Result<(), String> {
+    let host = host
+        .as_object()
+        .ok_or_else(|| "特效包清单的 host 必须为对象".to_string())?;
+
+    for field in ["pixelsPerUnit", "rootScale", "scale"] {
+        if let Some(value) = host.get(field) {
+            if !value
+                .as_f64()
+                .is_some_and(|number| number.is_finite() && number > 0.0)
+            {
+                return Err(format!("特效包清单的 host.{field} 必须为正数"));
+            }
+        }
+    }
+
+    if let Some(offset) = host.get("offset") {
+        let offset = offset
+            .as_object()
+            .ok_or_else(|| "特效包清单的 host.offset 必须为对象".to_string())?;
+        for axis in ["x", "y"] {
+            if let Some(value) = offset.get(axis) {
+                if !value.as_f64().is_some_and(f64::is_finite) {
+                    return Err(format!("特效包清单的 host.offset.{axis} 必须为有限数字"));
+                }
+            }
+        }
+    }
+
+    if let Some(overlay) = host.get("overlay") {
+        if !overlay.is_boolean() {
+            return Err("特效包清单的 host.overlay 必须为布尔值".into());
+        }
+    }
+
+    if let Some(sorting_layers) = host.get("sortingLayers") {
+        let sorting_layers = sorting_layers
+            .as_object()
+            .ok_or_else(|| "特效包清单的 host.sortingLayers 必须为对象".to_string())?;
+        for (layer_id, rank) in sorting_layers {
+            if !is_integer_key(layer_id) {
+                return Err(format!(
+                    "特效包清单的 host.sortingLayers 键无效: {layer_id}"
+                ));
+            }
+            if !rank.as_f64().is_some_and(f64::is_finite) {
+                return Err(format!(
+                    "特效包清单的 host.sortingLayers[{layer_id}] 必须为有限数字"
+                ));
+            }
+        }
+    }
+
+    if let Some(align) = host.get("align") {
+        let align = align
+            .as_array()
+            .ok_or_else(|| "特效包清单的 host.align 必须为数组".to_string())?;
+        for pattern in align {
+            if !pattern.as_str().is_some_and(|value| !value.is_empty()) {
+                return Err("特效包清单的 host.align 项必须为非空字符串".into());
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn is_integer_key(value: &str) -> bool {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn read_entry(archive: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Vec<u8>, String> {
@@ -158,5 +240,58 @@ mod tests {
         let path = temp_package("plain");
         std::fs::write(&path, b"not a zip").expect("write plain file");
         assert!(validate_msfx_file(&path).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_runtime_manifest_fields() {
+        let noap = b"noap-bytes";
+        let hash = format!("{:x}", Sha256::digest(noap));
+        let invalid_manifests = [
+            format!(
+                r#"{{"format":"msfx/1","noap":{{"file":"effect.noap","sha256":"{hash}","entryId":-1}}}}"#
+            ),
+            format!(
+                r#"{{"format":"msfx/1","noap":{{"file":"effect.noap","sha256":"{hash}"}},"host":{{"scale":-1}}}}"#
+            ),
+            format!(
+                r#"{{"format":"msfx/1","noap":{{"file":"effect.noap","sha256":"{hash}"}},"host":{{"align":[""]}}}}"#
+            ),
+            format!(
+                r#"{{"format":"msfx/1","noap":{{"file":"effect.noap","sha256":"{hash}"}},"host":{{"sortingLayers":{{"bad":1}}}}}}"#
+            ),
+        ];
+
+        for (index, manifest) in invalid_manifests.iter().enumerate() {
+            let path = temp_package(&format!("invalid-manifest-{index}"));
+            write_package(
+                &path,
+                &[
+                    (MANIFEST_NAME, manifest.as_bytes()),
+                    ("effect.noap", noap),
+                ],
+            );
+            assert!(
+                validate_msfx_file(&path).is_err(),
+                "expected manifest {index} to fail validation"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_valid_runtime_manifest_fields() {
+        let noap = b"noap-bytes";
+        let hash = format!("{:x}", Sha256::digest(noap));
+        let manifest = format!(
+            r#"{{"format":"msfx/1","noap":{{"file":"effect.noap","sha256":"{hash}","entryId":0}},"host":{{"pixelsPerUnit":150,"rootScale":0.01,"scale":1.5,"offset":{{"x":10,"y":-20}},"overlay":false,"sortingLayers":{{"-348333445":1}},"align":["root/*"]}}}}"#
+        );
+        let path = temp_package("valid-manifest");
+        write_package(
+            &path,
+            &[
+                (MANIFEST_NAME, manifest.as_bytes()),
+                ("effect.noap", noap),
+            ],
+        );
+        assert_eq!(validate_msfx_file(&path), Ok(()));
     }
 }

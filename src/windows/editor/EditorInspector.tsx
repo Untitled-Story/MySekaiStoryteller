@@ -1409,6 +1409,7 @@ function NumberInput({
   onBlur: () => void
 }): JSX.Element {
   const editingRef = useRef<boolean>(false)
+  const dirtyRef = useRef<boolean>(false)
   const [draft, setDraft] = useState<string>((): string => numberToInputText(value))
 
   useEffect((): void => {
@@ -1426,6 +1427,12 @@ function NumberInput({
 
   function commitDraft(): void {
     editingRef.current = false
+    if (!dirtyRef.current) {
+      setDraft(numberToInputText(value))
+      onBlur()
+      return
+    }
+    dirtyRef.current = false
     const nextValue: number = Number(draft)
     if (!draft.trim() || !Number.isFinite(nextValue)) {
       setDraft(numberToInputText(value))
@@ -1450,9 +1457,11 @@ function NumberInput({
         className={cn('h-9 text-sm', suffix && 'pr-9')}
         onFocus={(): void => {
           editingRef.current = true
+          dirtyRef.current = false
         }}
         onChange={(event: ChangeEvent<HTMLInputElement>): void => {
           const nextDraft: string = event.currentTarget.value
+          dirtyRef.current = true
           setDraft(nextDraft)
           if (!nextDraft.trim()) return
 

@@ -119,6 +119,7 @@ export type StoryApplyEffectOptions = {
   effect: VisualEffectData
   duration: number
   blocking: boolean
+  signal?: AbortSignal
 }
 
 export type StoryRemoveEffectOptions = {

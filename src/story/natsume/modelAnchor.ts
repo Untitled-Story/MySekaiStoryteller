@@ -1,3 +1,4 @@
+import { StaticModelSprite } from '@/lib/staticModel'
 import type { StoryModelDisplay } from '@/story/types'
 
 type DrawableBoundsSource = {
@@ -14,8 +15,31 @@ const FALLBACK_FACE_FRACTION: number = 0.295
 
 export type ModelAnchor = 'face' | 'head' | 'feet'
 
-/** The vertical position of an anchor in the model's canvas, in canvas pixels from the top. */
-export function modelAnchorCanvasY(model: StoryModelDisplay, anchor: ModelAnchor): number {
+/** The anchor point in the model's own local coordinate space. */
+export function modelAnchorLocalPoint(
+  model: StoryModelDisplay,
+  anchor: ModelAnchor
+): { x: number; y: number } {
+  if (model instanceof StaticModelSprite) {
+    const x: number = (0.5 - model.anchor.x) * model.internalModel.width
+    if (anchor === 'face') {
+      return {
+        x,
+        y: (FALLBACK_FACE_FRACTION - model.anchor.y) * model.internalModel.height
+      }
+    }
+    // Taken while nothing else is attached to the sprite, so only the sprite itself is measured.
+    const bounds = model.getLocalBounds()
+    return { x, y: anchor === 'head' ? bounds.minY : bounds.maxY }
+  }
+
+  return {
+    x: model.internalModel.width / 2,
+    y: live2DAnchorCanvasY(model, anchor)
+  }
+}
+
+function live2DAnchorCanvasY(model: StoryModelDisplay, anchor: ModelAnchor): number {
   if (anchor === 'face') return faceCanvasY(model)
   // Taken while nothing else is attached to the model, so only the drawn model is measured.
   const bounds = model.getLocalBounds()

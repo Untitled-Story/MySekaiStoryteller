@@ -441,6 +441,11 @@ export default function App({
 
     startStory().catch((error: unknown) => {
       if (cancelled) return
+      if (!runtime) {
+        destroyPreloadedModels()
+        detachMountedCanvas()
+        destroyInitializedApp()
+      }
       console.error('Story playback failed', error)
       logger.error('player.runtime_failed', {
         projectName: currentStoryInput.projectName,

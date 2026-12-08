@@ -56,15 +56,19 @@ export type MsfxPackage = {
 }
 
 export function readMsfx(bytes: Uint8Array): MsfxPackage {
-  const files: Record<string, Uint8Array> = unzipSync(bytes)
-  const manifestBytes: Uint8Array | undefined = files[MSFX_MANIFEST_FILE]
+  const manifestBytes: Uint8Array | undefined = unzipSync(bytes, {
+    filter: (file): boolean => file.name === MSFX_MANIFEST_FILE
+  })[MSFX_MANIFEST_FILE]
   if (!manifestBytes) throw new Error('特效包缺少 manifest.json')
 
   const manifest: MsfxManifest = MsfxManifestSchema.parse(
     JSON.parse(new TextDecoder().decode(manifestBytes))
   )
-  const noap: Uint8Array | undefined = files[manifest.noap.file]
-  if (!noap) throw new Error(`特效包缺少 ${manifest.noap.file}`)
+  const noapFile: string = manifest.noap.file
+  const noap: Uint8Array | undefined = unzipSync(bytes, {
+    filter: (file): boolean => file.name === noapFile
+  })[noapFile]
+  if (!noap) throw new Error(`特效包缺少 ${noapFile}`)
 
   return { manifest, noap }
 }

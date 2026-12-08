@@ -724,8 +724,12 @@ fn validate_staged_project(
                 return Err(format!("项目资源路径不受管理: {relative}"));
             }
             let path = validate_archive_path(relative)?;
-            if !project.join(path).is_file() {
+            let staged_file = project.join(path);
+            if !staged_file.is_file() {
                 return Err(format!("归档缺少项目资源: {relative}"));
+            }
+            if collection == "effects" {
+                super::msfx::validate_msfx_file(&staged_file)?;
             }
         }
     }

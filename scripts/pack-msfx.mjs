@@ -60,6 +60,7 @@ function parseArguments(argv) {
         break
       }
       case '--align':
+        if (value.length === 0) throw new Error('--align must not be empty')
         options.align.push(value)
         break
       case '--sorting-layer': {
@@ -81,14 +82,20 @@ function parseArguments(argv) {
   if (positional.length !== 2) {
     throw new Error('Usage: node scripts/pack-msfx.mjs <input.noap> <output.msfx> [options]')
   }
-  if (options.ppu !== undefined && !(options.ppu > 0)) throw new Error('--ppu must be positive')
-  if (options.rootScale !== undefined && !(options.rootScale > 0)) {
-    throw new Error('--root-scale must be positive')
+  if (options.ppu !== undefined && (!Number.isFinite(options.ppu) || options.ppu <= 0)) {
+    throw new Error('--ppu must be a positive finite number')
   }
-  if (options.scale !== undefined && !(options.scale > 0))
-    throw new Error('--scale must be positive')
-  if (options.entry !== undefined && !Number.isInteger(options.entry)) {
-    throw new Error('--entry must be an integer')
+  if (
+    options.rootScale !== undefined &&
+    (!Number.isFinite(options.rootScale) || options.rootScale <= 0)
+  ) {
+    throw new Error('--root-scale must be a positive finite number')
+  }
+  if (options.scale !== undefined && (!Number.isFinite(options.scale) || options.scale <= 0)) {
+    throw new Error('--scale must be a positive finite number')
+  }
+  if (options.entry !== undefined && (!Number.isInteger(options.entry) || options.entry < 0)) {
+    throw new Error('--entry must be a non-negative integer')
   }
   return { input: positional[0], output: positional[1], options }
 }

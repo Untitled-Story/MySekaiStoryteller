@@ -8,7 +8,7 @@ import type {
   StoryVisualEffectContext,
   StoryVisualEffectTarget
 } from '@/story/vfx/types'
-import { modelAnchorCanvasY } from './modelAnchor'
+import { modelAnchorLocalPoint } from './modelAnchor'
 import { NATSUME_PLACEMENT_PRESETS, type PlacementPreset } from './placementPresets'
 import {
   REFERENCE_STAGE_HEIGHT,
@@ -42,7 +42,7 @@ class NatsumeVisualEffect implements StoryVisualEffect {
   private destroyed: boolean = false
   private laidOutUnit: number = 0
   // Measured before the effect is attached to the model.
-  private readonly anchorY: number | null
+  private readonly modelAnchor: { x: number; y: number } | null
   private readonly preset: PlacementPreset
 
   constructor(
@@ -57,9 +57,9 @@ class NatsumeVisualEffect implements StoryVisualEffect {
         config.preset ?? library.hostPlacement(config.asset).defaults.preset
       ]
     const model = target.model?.model
-    this.anchorY =
-      target.type === 'Model' && model ? modelAnchorCanvasY(model, this.preset.anchor) : null
-    if (target.type === 'Model') {
+    this.modelAnchor =
+      target.type === 'Model' && model ? modelAnchorLocalPoint(model, this.preset.anchor) : null
+    if (target.type === 'Model' || target.type === 'Stage') {
       this.visual = new Container()
       effectsLayer.addChild(this.visual)
     } else {
@@ -89,7 +89,7 @@ class NatsumeVisualEffect implements StoryVisualEffect {
     this.instance?.destroy()
     this.instance = null
     this.visual.destroy({ children: true })
-    this.container.destroy({ children: true })
+    if (this.visual !== this.container) this.container.destroy({ children: true })
   }
 
   private async start(): Promise<void> {
@@ -103,6 +103,7 @@ class NatsumeVisualEffect implements StoryVisualEffect {
         return
       }
       this.instance = instance
+      this.library.resizeInstance(instance, this.stageSize())
       this.baseMatrix = instance.displayMatrix
       this.visual.addChild(instance.container)
       this.layout()
@@ -113,18 +114,26 @@ class NatsumeVisualEffect implements StoryVisualEffect {
           instance.playParticleSystem(system.id, { withChildren: false })
       }
     } catch (error: unknown) {
+      if (this.destroyed) return
       console.error('Natsume effect failed', error)
       logger.error('story.natsume_effect_failed', {
         effect: this.config.asset,
         error: describeError(error)
       })
+      throw error
     }
   }
 
   // Keeps the effect where its marker is on the model, and as visible as the model is. The effects
   // layer is not transformed, so the marker's global transform is the effect's local one.
   private syncVisual(): void {
-    if (this.target.type !== 'Model') {
+    if (this.target.type === 'Screen') {
+      this.visual.alpha = this.progress
+      return
+    }
+    if (this.target.type === 'Stage') {
+      this.visual.position.copyFrom(this.container.position)
+      this.visual.visible = this.container.parent === this.target.container
       this.visual.alpha = this.progress
       return
     }
@@ -173,10 +182,7 @@ class NatsumeVisualEffect implements StoryVisualEffect {
 
   // Where the effect's origin sits: the stage centre, or the preset's anchor on the model.
   private anchorPoint(): { x: number; y: number } {
-    const model = this.target.model?.model
-    if (model && this.anchorY !== null) {
-      return { x: model.internalModel.width / 2, y: this.anchorY }
-    }
+    if (this.modelAnchor !== null) return this.modelAnchor
     return { x: this.app.screen.width / 2, y: this.app.screen.height / 2 }
   }
 
@@ -187,7 +193,7 @@ class NatsumeVisualEffect implements StoryVisualEffect {
     this.laidOutUnit = unit
     const anchor: { x: number; y: number } = this.anchorPoint()
     // Presets only describe where an effect sits on a model.
-    const preset: PlacementPreset | null = this.anchorY !== null ? this.preset : null
+    const preset: PlacementPreset | null = this.modelAnchor !== null ? this.preset : null
     const adjustment = this.config.offset ?? placement.defaults.offset
     const offsetX: number = placement.offset.x + adjustment.x + (preset?.offset.x ?? 0)
     const offsetY: number = placement.offset.y + adjustment.y + (preset?.offset.y ?? 0)

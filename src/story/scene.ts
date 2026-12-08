@@ -236,12 +236,16 @@ export function createStoryScene({
   let restoredState: StorySceneState | null = createInitialStorySceneState()
   const positionedModelKeys = new Set<string>()
   let previousStageSize: [number, number] = getStageSize(app)
-  const animateLinear = (animation: (progress: number) => void, timeMs: number): Promise<void> => {
+  const animateLinear = (
+    animation: (progress: number) => void,
+    timeMs: number,
+    signal?: AbortSignal
+  ): Promise<void> => {
     if (fastForwarding) {
       animation(1)
       return Promise.resolve()
     }
-    return clock.animate(animation, timeMs)
+    return clock.animate(animation, timeMs, signal)
   }
   const delayMs = (timeMs: number): Promise<void> =>
     fastForwarding ? Promise.resolve() : clock.delay(timeMs)
@@ -612,7 +616,8 @@ export function createStoryScene({
         target: options.target,
         config: options.effect,
         durationMs: secondsToMs(options.duration),
-        blocking: options.blocking
+        blocking: options.blocking,
+        signal: options.signal
       })
     },
     async removeEffect(options: StoryRemoveEffectOptions): Promise<void> {
