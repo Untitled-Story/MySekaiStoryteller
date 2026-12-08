@@ -161,6 +161,8 @@ pub struct AppSettings {
     pub interaction: InteractionSettings,
     #[serde(default)]
     pub updates: UpdateSettings,
+    #[serde(default)]
+    pub developer_mode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace_dir: Option<String>,
 }

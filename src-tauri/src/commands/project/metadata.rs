@@ -4,8 +4,8 @@ use tauri::AppHandle;
 
 use super::{
     now_millis, project_path, projects_dir, read_metadata, validate_project_name,
-    validate_project_reference, write_default_project_files, write_metadata, AssetsSummary,
-    ProjectMetadata,
+    validate_project_reference, validate_project_requires, write_default_project_files,
+    write_metadata, AssetsSummary, ProjectMetadata,
 };
 
 #[tauri::command]
@@ -52,6 +52,7 @@ pub fn set_project_metadata(
     project_name: String,
     metadata: ProjectMetadata,
 ) -> Result<(), String> {
+    validate_project_requires(&metadata.requires)?;
     let project_path = project_path(&app, &project_name)?;
     write_metadata(&project_path, &metadata)
 }
@@ -95,6 +96,7 @@ pub fn create_project(app: AppHandle, project_name: String) -> Result<(), String
             backgrounds: 0,
             voices: 0,
         }),
+        requires: Vec::new(),
     };
     write_metadata(&project_path, &metadata)?;
     write_default_project_files(&project_path)?;

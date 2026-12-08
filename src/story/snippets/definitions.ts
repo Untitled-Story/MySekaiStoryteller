@@ -22,12 +22,15 @@ import TalkSnippet from './builtin/TalkSnippet'
 import TelopSnippet from './builtin/TelopSnippet'
 import ApplyEffectSnippet from './builtin/ApplyEffectSnippet'
 import RemoveEffectSnippet from './builtin/RemoveEffectSnippet'
+import ExtensionSnippet from './builtin/ExtensionSnippet'
+import { formatExtensionSnippetKey, getExtensionSnippetHandler } from '@/story/extensionHooks'
 import type { StorySnippetReducer } from '@/story/state'
 import {
   reduceApplyEffect,
   reduceChangeBackgroundImage,
   reduceChangeLayoutMode,
   reduceDoParam,
+  reduceExtensionSnippet,
   reduceHideTalk,
   reduceLayoutAppear,
   reduceLayoutClear,
@@ -519,6 +522,35 @@ export const builtinSnippetDefinitions = [
       snippet.type === 'RemoveEffect' ? `${snippet.data.effectId} · ${snippet.data.duration}s` : '',
     reduce: reduceRemoveEffect,
     runtime: { type: 'RemoveEffect', constructor: RemoveEffectSnippet }
+  },
+  {
+    type: 'ext',
+    label: 'Extension',
+    category: '控制',
+    description: '由扩展提供的自定义剧情片段',
+    fields: [],
+    create: (id: string): SnippetData => ({
+      id,
+      type: 'ext',
+      delay: 0,
+      extension: '',
+      name: '',
+      data: {}
+    }),
+    summary: (snippet: SnippetData): string => {
+      if (snippet.type !== 'ext') return ''
+      const handler = getExtensionSnippetHandler(snippet.extension, snippet.name)
+      if (handler?.summary) {
+        try {
+          return handler.summary(snippet)
+        } catch {
+          // Fall back to qualified name if extension summary throws.
+        }
+      }
+      return formatExtensionSnippetKey(snippet.extension, snippet.name)
+    },
+    reduce: reduceExtensionSnippet,
+    runtime: { type: 'ext', constructor: ExtensionSnippet }
   }
 ] as const satisfies readonly BuiltinSnippetDefinition[]
 
@@ -637,7 +669,8 @@ function effectLabel(type: VisualEffectData['type']): string {
     ColorOverlay: '纯色覆盖',
     Hologram: '全息投影',
     TriangleParticles: '三角粒子',
-    Natsume: '特效包'
+    Natsume: '特效包',
+    Ext: '扩展特效'
   }[type]
 }
 

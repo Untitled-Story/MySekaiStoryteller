@@ -8,6 +8,7 @@ import type {
   StorySnippetReducer
 } from '../state'
 import { createInitialStoryModelSceneState } from '../state'
+import { getExtensionSnippetHandler } from '../extensionHooks'
 
 export const reduceChangeLayoutMode: StorySnippetReducer = (
   state: StorySceneState,
@@ -194,6 +195,21 @@ export const reduceRemoveEffect: StorySnippetReducer = (
   const effects: StorySceneState['effects'] = { ...state.effects }
   delete effects[snippet.data.effectId]
   return { ...state, effects }
+}
+
+export const reduceExtensionSnippet: StorySnippetReducer = (
+  state: StorySceneState,
+  snippet: SnippetData,
+  context: StorySnippetReduceContext
+): StorySceneState => {
+  if (snippet.type !== 'ext') return state
+  const handler = getExtensionSnippetHandler(snippet.extension, snippet.name)
+  if (!handler?.reduce) return state
+  try {
+    return handler.reduce(state, snippet, context)
+  } catch {
+    return state
+  }
 }
 
 function updateModel(

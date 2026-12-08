@@ -26,6 +26,13 @@ pub struct AssetsSummary {
     pub voices: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectExtensionRequirement {
+    pub id: String,
+    pub range: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectMetadata {
@@ -35,6 +42,8 @@ pub struct ProjectMetadata {
     pub pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assets_summary: Option<AssetsSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ProjectExtensionRequirement>,
 }
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -148,6 +157,18 @@ fn read_metadata(project_path: &Path) -> Option<ProjectMetadata> {
     let meta_path = project_path.join("metadata.json");
     let raw = fs::read_to_string(&meta_path).ok()?;
     serde_json::from_str(&raw).ok()
+}
+
+pub(super) fn validate_project_requires(
+    requires: &[ProjectExtensionRequirement],
+) -> Result<(), String> {
+    for req in requires {
+        super::extensions::validate_extension_id(&req.id)?;
+        if req.range.trim().is_empty() || req.range.len() > 128 {
+            return Err(format!("项目扩展依赖版本范围无效: {}", req.id));
+        }
+    }
+    Ok(())
 }
 
 fn write_metadata(project_path: &Path, metadata: &ProjectMetadata) -> Result<(), String> {

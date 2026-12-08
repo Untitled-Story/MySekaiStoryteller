@@ -53,6 +53,7 @@ export const en: LocaleShape = {
     home: 'Home',
     projects: 'Projects',
     models: 'Models',
+    extensions: 'Extensions',
     settings: 'Settings',
     about: 'About',
     mainNavigation: 'Main navigation',
@@ -224,7 +225,12 @@ export const en: LocaleShape = {
     exitFullscreen: 'Exit fullscreen',
     exitFullscreenDescription: 'Return to windowed mode',
     closePlayer: 'Close player',
-    closePlayerDescription: 'Close the current player window'
+    closePlayerDescription: 'Close the current player window',
+    developer: 'Developer',
+    developerDescription: 'Options for extension development and local debugging',
+    developerMode: 'Developer mode',
+    developerModeDescription:
+      'Show the Load Dev Folder action on the Extensions page to load unpacked local directories'
   },
   updates: {
     available: 'Version {{version}} is available',
@@ -568,7 +574,8 @@ export const en: LocaleShape = {
     ScreenFadeOut: 'Fade the stage to a color',
     ScreenFadeIn: 'Restore the stage after a fade',
     ApplyEffect: 'Apply a visual effect to a model, the stage, or the whole screen',
-    RemoveEffect: 'Remove an applied visual effect'
+    RemoveEffect: 'Remove an applied visual effect',
+    ext: 'Custom story snippet provided by an extension'
   },
   snippetFields: {
     layoutMode: 'Layout',
@@ -623,5 +630,63 @@ export const en: LocaleShape = {
     exportFailed: 'Could not export the diagnostic bundle.',
     privacyNotice:
       'Logs may contain local file paths and project names. Project files are not included.'
+  },
+  extensions: {
+    navGroupLabel: 'Extensions',
+    pageNotFound: 'Extension page not found. Make sure the extension is enabled.',
+    missingSnippetPlaceholder: '{{name}} (extension missing)',
+    missingSnippetTitle: 'Missing extension for this snippet',
+    missingSnippetDescription:
+      'This snippet belongs to an extension that is not installed or enabled. You can keep editing the project; its raw data is preserved intact.',
+    extensionIdLabel: 'Extension ID',
+    snippetNameLabel: 'Snippet Name',
+    preservedDataLabel: 'Preserved Data',
+    missingProjectRequirements:
+      'This project requires missing or incompatible extensions: {{list}}',
+    pageTitle: 'Extensions',
+    pageSubtitle: 'Install and manage .mssx extension packages',
+    count: '{{count}} installed',
+    enableAction: 'Enable',
+    disableAction: 'Disable',
+    installPackage: 'Install .mssx',
+    loadDevFolder: 'Load Dev Folder',
+    reload: 'Reload',
+    emptyTitle: 'No extensions installed',
+    emptyDescription: 'Install a .mssx package or link a local development folder to get started.',
+    statusActive: 'Active',
+    statusDisabled: 'Disabled',
+    statusError: 'Error',
+    statusInactive: 'Inactive in this window',
+    devBadge: 'DEV',
+    authorLabel: 'Author',
+    unknownAuthor: 'Unknown author',
+    sourceLabel: 'Source',
+    sha256Label: 'SHA-256',
+    versionLabel: 'Version',
+    windowsLabel: 'Targets',
+    uninstall: 'Uninstall',
+    trustDialogTitle: 'Install extension?',
+    trustDialogUpdateTitle: 'Update extension?',
+    trustDialogWarning:
+      'This extension runs with full access inside the app (including reading/modifying your projects, UI, and local data). Only install extensions from sources you trust.',
+    trustDialogConfirm: 'Trust & Install',
+    trustDialogUpdateConfirm: 'Trust & Update',
+    uninstallTitle: 'Uninstall extension',
+    uninstallDescription:
+      'Uninstall "{{name}}"? All contributions registered by this extension will be removed immediately.',
+    uninstallDevNote:
+      'This is a linked development folder. Uninstalling only unregisters it and will not delete your source directory.',
+    installSuccess: 'Installed "{{name}}"',
+    uninstallSuccess: 'Uninstalled "{{name}}"',
+    reloadSuccess: 'Reloaded extensions',
+    openFileFilter: 'Extension package (.mssx)',
+    commandPaletteTitle: 'Extension Commands',
+    commandPalettePlaceholder: 'Search extension commands…',
+    commandPaletteEmpty: 'No matching commands',
+    settingsAction: 'Settings',
+    settingsTitle: '{{name}} · Settings',
+    settingsSaved: 'Extension settings saved',
+    snippetCategory: 'Extension Snippets',
+    vfxGroupLabel: 'Extension Effects'
   }
 }

@@ -4,6 +4,7 @@ import { Route, Routes, useLocation } from 'react-router'
 import HomePage from '@/windows/main/pages/HomePage'
 import ProjectsPage from '@/windows/main/pages/ProjectsPage'
 import ModelsPage from '@/windows/main/pages/ModelsPage'
+import ExtensionsPage from '@/windows/main/pages/ExtensionsPage'
 import SettingsPage from '@/windows/main/pages/SettingsPage'
 import AboutPage from '@/windows/main/pages/AboutPage'
 import { SettingsProvider } from '@/settings/SettingsProvider'
@@ -15,6 +16,7 @@ import { ProjectsMetadataProvider } from '@/windows/main/providers/ProjectsMetad
 import { UpdatesProvider } from '@/windows/main/providers/UpdatesProvider'
 import { UpdateNotice } from '@/windows/main/components/UpdateNotice'
 import { AppNavigator } from '@/windows/shell/AppNavigator'
+import { ExtensionPageView, extensionHost, type ExtensionWindowTarget } from '@/extensions'
 import { prefersInAppNavigation } from '@/lib/platform'
 import { useViewportMode, type ViewportMode } from '@/hooks/useViewportMode'
 import { cn } from '@/lib/style'
@@ -51,6 +53,16 @@ function AppContent(): React.JSX.Element {
   const inAppNavigation: boolean = prefersInAppNavigation()
   const isImmersiveRoute: boolean =
     location.pathname.startsWith('/editor/') || location.pathname.startsWith('/player/')
+
+  useEffect(() => {
+    if (!inAppNavigation) return
+    const target: ExtensionWindowTarget = location.pathname.startsWith('/editor/')
+      ? 'editor'
+      : location.pathname.startsWith('/player/')
+        ? 'player'
+        : 'main'
+    void extensionHost.setWindowTarget(target)
+  }, [inAppNavigation, location.pathname])
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -96,7 +108,7 @@ function AppContent(): React.JSX.Element {
       <LeftSidebar mode={showSidebarRail ? 'rail' : showCollapsedSidebar ? 'drawer' : 'bottom'} />
       <main
         className={cn(
-          'fixed overflow-hidden overscroll-none',
+          'fixed overflow-hidden overscroll-none bg-background',
           showSidebarRail && 'top-0 right-0 bottom-0 left-65',
           showCollapsedSidebar &&
             'left-0 right-0 bottom-0 top-[calc(3rem+env(safe-area-inset-top))]',
@@ -104,33 +116,40 @@ function AppContent(): React.JSX.Element {
             'left-0 right-0 top-0 pt-[env(safe-area-inset-top)] bottom-[calc(4.25rem+env(safe-area-inset-bottom))]'
         )}
       >
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/models" element={<ModelsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/about" element={<AboutPage />} />
-          {inAppNavigation ? (
-            <>
-              <Route
-                path="/editor/:projectName"
-                element={
-                  <Suspense fallback={<RouteFallback label={t('mobile.editor')} />}>
-                    <MobileEditorPage />
-                  </Suspense>
-                }
-              />
-              <Route
-                path="/player/:projectName"
-                element={
-                  <Suspense fallback={<RouteFallback label={t('mobile.player')} />}>
-                    <MobilePlayerPage />
-                  </Suspense>
-                }
-              />
-            </>
-          ) : null}
-        </Routes>
+        <div
+          key={location.pathname}
+          className="h-full w-full animate-in fade-in-0 duration-150 ease-out motion-reduce:animate-none"
+        >
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/projects" element={<ProjectsPage />} />
+            <Route path="/models" element={<ModelsPage />} />
+            <Route path="/extensions" element={<ExtensionsPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/about" element={<AboutPage />} />
+            <Route path="/ext/:extensionId/:pageName" element={<ExtensionPageView />} />
+            {inAppNavigation ? (
+              <>
+                <Route
+                  path="/editor/:projectName"
+                  element={
+                    <Suspense fallback={<RouteFallback label={t('mobile.editor')} />}>
+                      <MobileEditorPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/player/:projectName"
+                  element={
+                    <Suspense fallback={<RouteFallback label={t('mobile.player')} />}>
+                      <MobilePlayerPage />
+                    </Suspense>
+                  }
+                />
+              </>
+            ) : null}
+          </Routes>
+        </div>
       </main>
       <ProjectImportCoordinator />
       <UpdateNotice />

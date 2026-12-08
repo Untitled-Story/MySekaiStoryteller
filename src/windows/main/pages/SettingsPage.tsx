@@ -45,6 +45,7 @@ export default function SettingsPage(): JSX.Element {
     shortcuts,
     interaction,
     updates,
+    developerMode,
     workspaceDir,
     setLanguage,
     setFollowSystem,
@@ -55,6 +56,7 @@ export default function SettingsPage(): JSX.Element {
     setShortcuts,
     setFullscreenMode,
     setUpdates,
+    setDeveloperMode,
     setWorkspaceDir
   } = useSettings()
   const { status: updateStatus, update, checkNow } = useUpdates()
@@ -506,6 +508,24 @@ export default function SettingsPage(): JSX.Element {
           />
         </>
       ) : null}
+
+      <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
+        <h2 className="text-2xl leading-tight font-semibold">{t('settings.developer')}</h2>
+        <p className="text-sm text-muted-foreground">{t('settings.developerDescription')}</p>
+      </div>
+
+      <div className="w-full max-w-2xl space-y-6">
+        <SettingRow
+          title={t('settings.developerMode')}
+          description={t('settings.developerModeDescription')}
+        >
+          <Switch
+            checked={developerMode}
+            aria-label={t('settings.developerMode')}
+            onCheckedChange={setDeveloperMode}
+          />
+        </SettingRow>
+      </div>
     </div>
   )
 }

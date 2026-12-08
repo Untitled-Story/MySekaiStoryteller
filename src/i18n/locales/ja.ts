@@ -48,6 +48,7 @@ export const ja: typeof en = {
     home: 'ホーム',
     projects: 'プロジェクト',
     models: 'モデル',
+    extensions: '拡張機能',
     settings: '設定',
     about: 'このアプリについて',
     mainNavigation: 'メインナビゲーション',
@@ -219,7 +220,12 @@ export const ja: typeof en = {
     exitFullscreen: 'フルスクリーンを終了',
     exitFullscreenDescription: 'ウィンドウ表示に戻します',
     closePlayer: 'プレイヤーを閉じる',
-    closePlayerDescription: '現在のプレイヤーウィンドウを閉じます'
+    closePlayerDescription: '現在のプレイヤーウィンドウを閉じます',
+    developer: '開発者',
+    developerDescription: '拡張機能の開発およびローカルデバッグ向けのオプション',
+    developerMode: '開発者モード',
+    developerModeDescription:
+      '有効にすると「拡張機能」ページでローカル開発フォルダを直接読み込めます'
   },
   updates: {
     available: 'バージョン {{version}} が利用できます',
@@ -564,7 +570,8 @@ export const ja: typeof en = {
     ScreenFadeOut: '画面を指定色へフェードアウトします',
     ScreenFadeIn: 'フェード後の画面を復元します',
     ApplyEffect: 'モデル、ステージ、または画面全体に視覚効果を適用します',
-    RemoveEffect: '適用済みの視覚効果を削除します'
+    RemoveEffect: '適用済みの視覚効果を削除します',
+    ext: '拡張機能によって提供されるカスタムスニペット'
   },
   snippetFields: {
     layoutMode: 'レイアウト',
@@ -619,5 +626,63 @@ export const ja: typeof en = {
     exportFailed: '診断パッケージをエクスポートできませんでした。',
     privacyNotice:
       'ログにはローカルファイルのパスやプロジェクト名が含まれる場合があります。プロジェクトファイルは含まれません。'
+  },
+  extensions: {
+    navGroupLabel: '拡張ページ',
+    pageNotFound: '拡張ページが見つかりません。拡張機能が有効になっているか確認してください。',
+    missingSnippetPlaceholder: '{{name}}（拡張機能なし）',
+    missingSnippetTitle: 'このスニペットの拡張機能が見つかりません',
+    missingSnippetDescription:
+      'このスニペットは未インストールまたは無効な拡張機能によって提供されています。プロジェクトの編集は継続でき、元のデータはそのまま保持されます。',
+    extensionIdLabel: '拡張機能 ID',
+    snippetNameLabel: 'スニペット名',
+    preservedDataLabel: '保持されたデータ',
+    missingProjectRequirements: 'このプロジェクトで必要な拡張機能が不足または非互換です: {{list}}',
+    pageTitle: '拡張機能',
+    pageSubtitle: '.mssx 拡張機能パッケージのインストールと管理',
+    count: '{{count}} 件インストール済み',
+    enableAction: '有効化',
+    disableAction: '無効化',
+    installPackage: '.mssx をインストール',
+    loadDevFolder: '開発フォルダを読み込む',
+    reload: '再読み込み',
+    emptyTitle: '拡張機能はまだインストールされていません',
+    emptyDescription:
+      '.mssx パッケージをインストールするか、ローカル開発フォルダを読み込んでください。',
+    statusActive: '有効',
+    statusDisabled: '無効',
+    statusError: 'エラー',
+    statusInactive: 'このウィンドウでは非アクティブ',
+    devBadge: 'DEV',
+    authorLabel: '作者',
+    unknownAuthor: '不明な作者',
+    sourceLabel: 'ソース',
+    sha256Label: 'SHA-256',
+    versionLabel: 'バージョン',
+    windowsLabel: '対象ウィンドウ',
+    uninstall: 'アンインストール',
+    trustDialogTitle: '拡張機能をインストールしますか？',
+    trustDialogUpdateTitle: '拡張機能を更新しますか？',
+    trustDialogWarning:
+      'この拡張機能はアプリ内で完全なアクセス権限（プロジェクト、UI、ローカルデータの読み書きを含む）を持って実行されます。信頼できる提供元の拡張機能のみをインストールしてください。',
+    trustDialogConfirm: '信頼してインストール',
+    trustDialogUpdateConfirm: '信頼して更新',
+    uninstallTitle: '拡張機能をアンインストール',
+    uninstallDescription:
+      '「{{name}}」をアンインストールしますか？この拡張機能が登録した機能は直ちに削除されます。',
+    uninstallDevNote:
+      'これはローカル開発フォルダのリンクです。アンインストールしてもソースフォルダ自体は削除されません。',
+    installSuccess: '「{{name}}」をインストールしました',
+    uninstallSuccess: '「{{name}}」をアンインストールしました',
+    reloadSuccess: '拡張機能を再読み込みしました',
+    openFileFilter: '拡張機能パッケージ (.mssx)',
+    commandPaletteTitle: '拡張コマンドパレット',
+    commandPalettePlaceholder: '拡張コマンドを検索…',
+    commandPaletteEmpty: '一致するコマンドがありません',
+    settingsAction: '設定',
+    settingsTitle: '{{name}} · 設定',
+    settingsSaved: '拡張機能の設定を保存しました',
+    snippetCategory: '拡張スニペット',
+    vfxGroupLabel: '拡張エフェクト'
   }
 }

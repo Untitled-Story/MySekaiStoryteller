@@ -110,6 +110,10 @@ export class StoryVisualEffectRegistry {
     return this.factories.get(name)
   }
 
+  has(name: string): boolean {
+    return this.factories.has(name) || this.presets.has(name)
+  }
+
   entries(): StoryVisualEffectFactoryRegistration[] {
     return [...this.factories.values()]
   }
