@@ -122,7 +122,7 @@ export const NatsumeEffectSchema = z.object({
   // Offset from the preset's anchor in pixels at a 1080 px stage height (from the stage centre when
   // the effect is not applied to a model).
   offset: z
-    .object({ x: FiniteNumberSchema.default(0), y: FiniteNumberSchema.default(0) })
+    .object({ x: FiniteNumberSchema.optional(), y: FiniteNumberSchema.optional() })
     .optional()
 })
 
@@ -256,9 +256,10 @@ export const ApplyEffectSnippetSchema = SnippetBaseSchema.extend({
     target: EffectTargetSchema,
     effect: VisualEffectSchema,
     duration: SecondsSchema.default(0.3),
-    // Whether the next snippet waits for the transition to finish. Most effects keep running, so
-    // the transition is normally left to play out in the background.
-    blocking: z.boolean().default(false)
+    // Whether the next snippet waits for the transition to finish. Legacy stories without this
+    // field waited for the transition, so schema parsing defaults to true while newly created
+    // snippets in the editor set blocking: false.
+    blocking: z.boolean().default(true)
   })
 })
 

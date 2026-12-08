@@ -10,6 +10,7 @@ const MANIFEST_NAME: &str = "manifest.json";
 const MAX_ENTRIES: usize = 16;
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_NOAP_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_TOTAL_UNPACKED_BYTES: u64 = MAX_MANIFEST_BYTES + MAX_NOAP_BYTES;
 
 /// Checks the container of an `.msfx` effect package without interpreting its effect data.
 ///
@@ -22,6 +23,7 @@ pub fn validate_msfx_file(path: &Path) -> Result<(), String> {
     if archive.len() > MAX_ENTRIES {
         return Err("特效包包含的文件过多".into());
     }
+    let mut total_unpacked: u64 = 0;
     for index in 0..archive.len() {
         let entry = archive
             .by_index(index)
@@ -29,6 +31,10 @@ pub fn validate_msfx_file(path: &Path) -> Result<(), String> {
         let name = entry.name();
         if name.contains('/') || name.contains('\\') || name.contains("..") {
             return Err(format!("特效包包含不受支持的路径: {name}"));
+        }
+        total_unpacked = total_unpacked.saturating_add(entry.size());
+        if total_unpacked > MAX_TOTAL_UNPACKED_BYTES {
+            return Err("特效包解压后总大小超过上限".into());
         }
     }
 

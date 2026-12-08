@@ -50,23 +50,35 @@ export function satisfiesSemverRange(version: string, range: string): boolean {
   const parsed: ParsedSemver | null = parseSemver(version)
   if (!parsed) return false
   const normalizedRange: string = range.trim()
-  if (!normalizedRange || normalizedRange === '*') return true
+  if (!normalizedRange || normalizedRange === '*') {
+    return parsed.prerelease.length === 0
+  }
 
   const branches: string[] = normalizedRange.split('||').map((part: string): string => part.trim())
   return branches.some((branch: string): boolean => {
     if (!branch) return false
     const comparators: string[] = branch.split(/\s+/).filter(Boolean)
-    return comparators.every((comparator: string): boolean => matchComparator(parsed, comparator))
+    if (!comparators.every((comparator: string): boolean => matchComparator(parsed, comparator))) {
+      return false
+    }
+    if (parsed.prerelease.length === 0) return true
+    return comparators.some((comparator: string): boolean =>
+      comparatorAllowsPrerelease(parsed, comparator)
+    )
   })
 }
 
-function parsePartialVersion(raw: string): {
+type PartialVersion = {
   major: number
   minor: number | null
   patch: number | null
-} | null {
-  const cleaned: string = raw.trim().replace(/^v/, '').split('+')[0]?.split('-')[0] ?? ''
-  const parts: string[] = cleaned.split('.')
+  prerelease: readonly string[]
+}
+
+function parsePartialVersion(raw: string): PartialVersion | null {
+  const withoutBuild: string = raw.trim().replace(/^v/, '').split('+')[0] ?? ''
+  const [corePart, prePart] = withoutBuild.split('-', 2)
+  const parts: string[] = (corePart ?? '').split('.')
   if (parts.length < 1 || parts.length > 3) return null
   const major: number = Number(parts[0])
   if (!Number.isInteger(major) || major < 0) return null
@@ -76,7 +88,28 @@ function parsePartialVersion(raw: string): {
     parts[2] !== undefined && parts[2] !== 'x' && parts[2] !== '*' ? Number(parts[2]) : null
   if (minor !== null && (!Number.isInteger(minor) || minor < 0)) return null
   if (patch !== null && (!Number.isInteger(patch) || patch < 0)) return null
-  return { major, minor, patch }
+  const prerelease: readonly string[] = prePart ? prePart.split('.').filter(Boolean) : []
+  return { major, minor, patch, prerelease }
+}
+
+function extractComparatorPartial(comparator: string): PartialVersion | null {
+  if (comparator === '*' || comparator === 'x') return null
+  if (comparator.startsWith('^') || comparator.startsWith('~')) {
+    return parsePartialVersion(comparator.slice(1))
+  }
+  const opMatch: RegExpMatchArray | null = comparator.match(/^(>=|<=|>|<|=)?(.+)$/)
+  if (!opMatch) return null
+  return parsePartialVersion(opMatch[2])
+}
+
+function comparatorAllowsPrerelease(version: ParsedSemver, comparator: string): boolean {
+  const partial: PartialVersion | null = extractComparatorPartial(comparator)
+  if (!partial || partial.prerelease.length === 0) return false
+  return (
+    partial.major === version.major &&
+    (partial.minor ?? 0) === version.minor &&
+    (partial.patch ?? 0) === version.patch
+  )
 }
 
 function matchComparator(version: ParsedSemver, comparator: string): boolean {
@@ -89,7 +122,7 @@ function matchComparator(version: ParsedSemver, comparator: string): boolean {
       major: partial.major,
       minor: partial.minor ?? 0,
       patch: partial.patch ?? 0,
-      prerelease: []
+      prerelease: partial.prerelease
     }
     const upper: ParsedSemver =
       partial.major > 0
@@ -109,7 +142,7 @@ function matchComparator(version: ParsedSemver, comparator: string): boolean {
       major: partial.major,
       minor: partial.minor ?? 0,
       patch: partial.patch ?? 0,
-      prerelease: []
+      prerelease: partial.prerelease
     }
     const upper: ParsedSemver =
       partial.minor !== null
@@ -127,7 +160,7 @@ function matchComparator(version: ParsedSemver, comparator: string): boolean {
     major: partial.major,
     minor: partial.minor ?? 0,
     patch: partial.patch ?? 0,
-    prerelease: []
+    prerelease: partial.prerelease
   }
 
   if (op === '=') {

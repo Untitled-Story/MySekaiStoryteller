@@ -1294,7 +1294,10 @@ function resolveEffectPlacement(
   return {
     preset: effect.preset ?? saved.preset,
     scale: effect.scale ?? saved.scale,
-    offset: effect.offset ?? saved.offset
+    offset: {
+      x: effect.offset?.x ?? saved.offset.x,
+      y: effect.offset?.y ?? saved.offset.y
+    }
   }
 }
 
@@ -1844,9 +1847,12 @@ function ExtensionSnippetInspector({
   const handler = getExtensionSnippetHandler(node.extension, node.name)
   const customMountRef = useRef<HTMLDivElement | null>(null)
   const updateDataRef = useRef<(nextData: unknown) => void>(onUpdateData)
-  useEffect((): void => {
+  const nodeRef = useRef<Extract<EditorNode, { type: 'ext' }>>(node)
+
+  useLayoutEffect((): void => {
     updateDataRef.current = onUpdateData
-  }, [onUpdateData])
+    nodeRef.current = node
+  }, [onUpdateData, node])
 
   useLayoutEffect((): (() => void) => {
     const container: HTMLDivElement | null = customMountRef.current
@@ -1854,7 +1860,7 @@ function ExtensionSnippetInspector({
     let cleanup: (() => void) | void
     try {
       cleanup = handler.mountInspector(container, {
-        snippet: node,
+        snippet: nodeRef.current,
         updateData: (nextData: unknown): void => updateDataRef.current(nextData)
       })
     } catch {
@@ -1868,7 +1874,7 @@ function ExtensionSnippetInspector({
       }
       container.replaceChildren()
     }
-  }, [handler, node])
+  }, [handler, node.id])
 
   const formattedData: string = useMemo((): string => {
     try {

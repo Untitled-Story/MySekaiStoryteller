@@ -156,15 +156,31 @@ export type ExtensionSettingFieldOption = {
   readonly label: string
 }
 
-export type ExtensionSettingField = {
+type ExtensionSettingFieldBase = {
   readonly key: string
   readonly label: string
   readonly description?: string
   readonly placeholder?: string
-  readonly type: 'string' | 'password' | 'number' | 'boolean' | 'select'
-  readonly options?: readonly ExtensionSettingFieldOption[]
-  readonly defaultValue: string | number | boolean
 }
+
+export type ExtensionSettingField =
+  | (ExtensionSettingFieldBase & {
+      readonly type: 'string' | 'password'
+      readonly defaultValue: string
+    })
+  | (ExtensionSettingFieldBase & {
+      readonly type: 'select'
+      readonly options?: readonly ExtensionSettingFieldOption[]
+      readonly defaultValue: string
+    })
+  | (ExtensionSettingFieldBase & {
+      readonly type: 'number'
+      readonly defaultValue: number
+    })
+  | (ExtensionSettingFieldBase & {
+      readonly type: 'boolean'
+      readonly defaultValue: boolean
+    })
 
 export type ExtensionSettingsDefinition = {
   readonly description?: string

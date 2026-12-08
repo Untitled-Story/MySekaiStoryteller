@@ -32,7 +32,6 @@ function ExtensionDialogRenderer({
   dialog: ActiveExtensionDialog | null
 }): JSX.Element {
   const host = useExtensionHost()
-  const containerRef = useRef<HTMLDivElement | null>(null)
   const sizeClass: string =
     dialog?.options.size === 'lg'
       ? 'sm:max-w-4xl'
@@ -40,9 +39,40 @@ function ExtensionDialogRenderer({
         ? 'sm:max-w-md'
         : 'sm:max-w-2xl'
 
+  return (
+    <Dialog
+      open={dialog !== null}
+      onOpenChange={(open: boolean): void => {
+        if (!open) host.closeActiveDialog()
+      }}
+    >
+      <DialogContent
+        className={cn('flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0', sizeClass)}
+      >
+        {dialog ? (
+          <>
+            <DialogHeader className="shrink-0 border-b px-6 py-4">
+              <DialogTitle>{dialog.options.title}</DialogTitle>
+              {dialog.options.description ? (
+                <DialogDescription>{dialog.options.description}</DialogDescription>
+              ) : (
+                <DialogDescription className="sr-only">{dialog.options.title}</DialogDescription>
+              )}
+            </DialogHeader>
+            <ExtensionDialogBody key={dialog.id} dialog={dialog} />
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ExtensionDialogBody({ dialog }: { dialog: ActiveExtensionDialog }): JSX.Element {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+
   useLayoutEffect((): (() => void) => {
     const container: HTMLDivElement | null = containerRef.current
-    if (!container || !dialog) return (): void => undefined
+    if (!container) return (): void => undefined
 
     let cleanup: DisposeFn | void
     try {
@@ -68,35 +98,12 @@ function ExtensionDialogRenderer({
   }, [dialog])
 
   return (
-    <Dialog
-      open={dialog !== null}
-      onOpenChange={(open: boolean): void => {
-        if (!open) host.closeActiveDialog()
-      }}
-    >
-      <DialogContent
-        className={cn('flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0', sizeClass)}
-      >
-        {dialog ? (
-          <>
-            <DialogHeader className="shrink-0 border-b px-6 py-4">
-              <DialogTitle>{dialog.options.title}</DialogTitle>
-              {dialog.options.description ? (
-                <DialogDescription>{dialog.options.description}</DialogDescription>
-              ) : (
-                <DialogDescription className="sr-only">{dialog.options.title}</DialogDescription>
-              )}
-            </DialogHeader>
-            <div
-              ref={containerRef}
-              data-ext-dialog={dialog.id}
-              data-ext-id={dialog.extensionId}
-              className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
-            />
-          </>
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    <div
+      ref={containerRef}
+      data-ext-dialog={dialog.id}
+      data-ext-id={dialog.extensionId}
+      className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+    />
   )
 }
 

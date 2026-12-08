@@ -16,7 +16,7 @@ import { ProjectsMetadataProvider } from '@/windows/main/providers/ProjectsMetad
 import { UpdatesProvider } from '@/windows/main/providers/UpdatesProvider'
 import { UpdateNotice } from '@/windows/main/components/UpdateNotice'
 import { AppNavigator } from '@/windows/shell/AppNavigator'
-import { ExtensionPageView } from '@/extensions'
+import { ExtensionPageView, extensionHost, type ExtensionWindowTarget } from '@/extensions'
 import { prefersInAppNavigation } from '@/lib/platform'
 import { useViewportMode, type ViewportMode } from '@/hooks/useViewportMode'
 import { cn } from '@/lib/style'
@@ -53,6 +53,16 @@ function AppContent(): React.JSX.Element {
   const inAppNavigation: boolean = prefersInAppNavigation()
   const isImmersiveRoute: boolean =
     location.pathname.startsWith('/editor/') || location.pathname.startsWith('/player/')
+
+  useEffect(() => {
+    if (!inAppNavigation) return
+    const target: ExtensionWindowTarget = location.pathname.startsWith('/editor/')
+      ? 'editor'
+      : location.pathname.startsWith('/player/')
+        ? 'player'
+        : 'main'
+    void extensionHost.setWindowTarget(target)
+  }, [inAppNavigation, location.pathname])
 
   useEffect(() => {
     if (typeof document === 'undefined') {

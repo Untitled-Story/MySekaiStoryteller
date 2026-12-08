@@ -20,12 +20,13 @@ import {
   EXTENSIONS_CHANGED_EVENT,
   EXTENSION_HTTP_STREAM_EVENT,
   EXTENSION_STORAGE_CHANGED_EVENT,
+  abortExtensionHttpRequest,
   extensionHttpFetch,
   extensionHttpFetchStream,
   getExtensionStorage,
   importProjectAssetBytes,
   listExtensions,
-  setExtensionStorage,
+  patchExtensionStorage,
   type ExtensionHttpStreamPayload
 } from './api'
 import { satisfiesSemverRange } from './semver'
@@ -44,6 +45,7 @@ import {
   type ExtensionPlaybackState,
   type ExtensionProjectSnapshot,
   type ExtensionRuntimeRecord,
+  type ExtensionSettingField,
   type ExtensionSettingsDefinition,
   type ExtensionSlotDefinition,
   type ExtensionSlotId,
@@ -126,6 +128,11 @@ export function qualifyExtensionName(extensionId: string, localName: string): st
 export class ExtensionHost {
   private windowTarget: ExtensionWindowTarget = 'main'
   private initialized = false
+  private readyPromise: Promise<void> | null = null
+  private resolveReady: (() => void) | null = null
+  private hostGeneration = 0
+  private syncGeneration = 0
+  private projectSessionId = 0
   private syncInFlight: Promise<void> | null = null
   private syncQueued = false
   private unlistenBackend: UnlistenFn | null = null
@@ -137,6 +144,7 @@ export class ExtensionHost {
 
   private readonly records = new Map<string, ExtensionRuntimeRecord>()
   private readonly active = new Map<string, ActiveExtensionInstance>()
+  private readonly activating = new Set<string>()
   private readonly commands = new Map<string, RegisteredCommand>()
   private readonly pages = new Map<string, RegisteredPage>()
   private readonly slots = new Map<string, RegisteredSlot>()
@@ -184,7 +192,26 @@ export class ExtensionHost {
     await this.sync()
   }
 
+  whenReady(): Promise<void> {
+    if (this.initialized) return Promise.resolve()
+    if (!this.readyPromise) {
+      this.readyPromise = new Promise<void>((resolve): void => {
+        this.resolveReady = resolve
+      })
+    }
+    return this.readyPromise
+  }
+
+  async setWindowTarget(windowTarget: ExtensionWindowTarget): Promise<void> {
+    if (this.windowTarget === windowTarget) return
+    this.windowTarget = windowTarget
+    this.hostGeneration += 1
+    this.invalidateSnapshot()
+    await this.sync()
+  }
+
   stop(): void {
+    this.hostGeneration += 1
     this.unlistenBackend?.()
     this.unlistenBackend = null
     this.unlistenStorage?.()
@@ -193,8 +220,11 @@ export class ExtensionHost {
     for (const id of [...this.active.keys()].reverse()) {
       this.deactivateExtension(id)
     }
+    this.activating.clear()
     this.records.clear()
     this.initialized = false
+    this.readyPromise = null
+    this.resolveReady = null
     this.invalidateSnapshot()
   }
 
@@ -279,6 +309,9 @@ export class ExtensionHost {
 
   setProjectContext(project: ExtensionProjectSnapshot | null): void {
     const previousName: string | null = this.currentProject?.name ?? null
+    if (previousName !== (project?.name ?? null)) {
+      this.projectSessionId += 1
+    }
     this.currentProject = project
     if (previousName && previousName !== project?.name) {
       this.emit('project:close', { projectName: previousName })
@@ -353,16 +386,32 @@ export class ExtensionHost {
     return missing
   }
 
+  private markInitialized(): void {
+    this.initialized = true
+    if (this.resolveReady) {
+      const resolve = this.resolveReady
+      this.resolveReady = null
+      resolve()
+    }
+  }
+
   private async runSync(): Promise<void> {
+    const runHostGen: number = this.hostGeneration
+    const runSyncGen: number = ++this.syncGeneration
+
     let installedList: InstalledExtension[] = []
     try {
       installedList = await listExtensions()
     } catch (error: unknown) {
       logger.warn('extensions.list_failed', { error: describeError(error) })
-      this.initialized = true
-      this.invalidateSnapshot()
+      if (this.hostGeneration === runHostGen) {
+        this.markInitialized()
+        this.invalidateSnapshot()
+      }
       return
     }
+
+    if (this.hostGeneration !== runHostGen) return
 
     const installedById = new Map<string, InstalledExtension>()
     for (const ext of installedList) {
@@ -383,6 +432,18 @@ export class ExtensionHost {
       }
     }
 
+    // Cascade-deactivate any remaining active extensions whose dependencies are now missing or incompatible.
+    let cascaded = true
+    while (cascaded) {
+      cascaded = false
+      for (const [id, instance] of [...this.active.entries()].reverse()) {
+        if (this.verifyDependencies(instance.installed) !== null) {
+          this.deactivateExtension(id)
+          cascaded = true
+        }
+      }
+    }
+
     this.records.clear()
     const candidates: InstalledExtension[] = []
     for (const ext of installedList) {
@@ -398,34 +459,61 @@ export class ExtensionHost {
     }
 
     const ordered: InstalledExtension[] = sortByDependencies(candidates)
+    const candidateById = new Map<string, InstalledExtension>(
+      ordered.map((ext: InstalledExtension): [string, InstalledExtension] => [ext.manifest.id, ext])
+    )
+    const neededEagerly = new Set<string>()
+    const markDepsEager = (ext: InstalledExtension): void => {
+      for (const rawReq of ext.manifest.require) {
+        const atIdx: number = rawReq.indexOf('@')
+        if (atIdx <= 0) continue
+        const depId: string = rawReq.slice(0, atIdx)
+        if (neededEagerly.has(depId)) continue
+        neededEagerly.add(depId)
+        const depExt: InstalledExtension | undefined = candidateById.get(depId)
+        if (depExt) markDepsEager(depExt)
+      }
+    }
+    for (const ext of ordered) {
+      if (ext.manifest.runAt !== 'idle') {
+        markDepsEager(ext)
+      }
+    }
+
     const idleQueue: InstalledExtension[] = []
 
     for (const ext of ordered) {
+      if (this.hostGeneration !== runHostGen) return
       if (this.active.has(ext.manifest.id)) {
         this.records.set(ext.manifest.id, { installed: ext, status: 'active' })
         continue
       }
-      if (ext.manifest.runAt === 'idle') {
+      if (ext.manifest.runAt === 'idle' && !neededEagerly.has(ext.manifest.id)) {
         this.records.set(ext.manifest.id, { installed: ext, status: 'inactive' })
         idleQueue.push(ext)
       } else {
-        await this.activateExtension(ext)
+        await this.activateExtension(ext, runHostGen)
       }
     }
 
-    this.initialized = true
+    if (this.hostGeneration !== runHostGen) return
+
+    this.markInitialized()
     this.invalidateSnapshot()
     this.emit('extensions:change', { extensions: this.getSnapshot().extensions })
 
     if (idleQueue.length > 0) {
       scheduleIdle((): void => {
         void (async (): Promise<void> => {
+          if (this.hostGeneration !== runHostGen || this.syncGeneration !== runSyncGen) return
           for (const ext of idleQueue) {
+            if (this.hostGeneration !== runHostGen || this.syncGeneration !== runSyncGen) return
             const current: ExtensionRuntimeRecord | undefined = this.records.get(ext.manifest.id)
             if (!current || current.installed.updatedAt !== ext.updatedAt || !ext.enabled) continue
-            if (this.active.has(ext.manifest.id)) continue
-            await this.activateExtension(ext)
+            if (this.active.has(ext.manifest.id) || this.activating.has(ext.manifest.id)) continue
+            await this.activateExtension(ext, runHostGen)
           }
+          if (this.hostGeneration !== runHostGen || this.syncGeneration !== runSyncGen) return
           this.invalidateSnapshot()
           this.emit('extensions:change', { extensions: this.getSnapshot().extensions })
         })()
@@ -433,8 +521,13 @@ export class ExtensionHost {
     }
   }
 
-  private async activateExtension(installed: InstalledExtension): Promise<void> {
+  private async activateExtension(
+    installed: InstalledExtension,
+    expectedHostGen: number
+  ): Promise<void> {
     const id: string = installed.manifest.id
+    if (this.active.has(id) || this.activating.has(id)) return
+
     const depError: string | null = this.verifyDependencies(installed)
     if (depError) {
       logger.warn('extensions.dependency_error', { extensionId: id, error: depError })
@@ -442,6 +535,7 @@ export class ExtensionHost {
       return
     }
 
+    this.activating.add(id)
     const disposers: DisposeFn[] = []
     const api: ExtensionApi = this.createApiFor(installed, disposers)
 
@@ -449,6 +543,10 @@ export class ExtensionHost {
       this.moduleLoadNonce += 1
       const entryUrl = `${localAssetUrl(installed.rootPath, installed.manifest.entry)}?v=${installed.updatedAt}-${this.moduleLoadNonce}`
       const mod = (await import(/* @vite-ignore */ entryUrl)) as ExtensionModule
+      if (this.hostGeneration !== expectedHostGen) {
+        runDisposersSafely(id, disposers)
+        return
+      }
       const activateFn = mod.default ?? mod.activate
       if (typeof activateFn !== 'function') {
         throw new Error('Extension entry must export a default or named `activate(api)` function')
@@ -463,6 +561,11 @@ export class ExtensionHost {
         if (typeof returned.dispose === 'function') {
           disposers.push(returned.dispose)
         }
+      }
+
+      if (this.hostGeneration !== expectedHostGen) {
+        runDisposersSafely(id, disposers)
+        return
       }
 
       this.active.set(id, { installed, disposers, exports: exportsObj })
@@ -480,7 +583,11 @@ export class ExtensionHost {
         error: describeError(error)
       })
       runDisposersSafely(id, disposers)
-      this.records.set(id, { installed, status: 'error', error: message })
+      if (this.hostGeneration === expectedHostGen) {
+        this.records.set(id, { installed, status: 'error', error: message })
+      }
+    } finally {
+      this.activating.delete(id)
     }
   }
 
@@ -537,6 +644,7 @@ export class ExtensionHost {
     const addProjectRequirement = async (range?: string): Promise<boolean> => {
       const project: ExtensionProjectSnapshot | null = this.currentProject
       if (!project) return false
+      const session: number = this.projectSessionId
       const targetRange: string = range?.trim() || `^${installed.manifest.version}`
       const existing: readonly ProjectExtensionRequirement[] = project.metadata.requires ?? []
       if (
@@ -556,7 +664,9 @@ export class ExtensionHost {
         requires: nextRequires
       }
       await setProjectMetadata(project.name, nextMetadata)
-      this.currentProject = { ...project, metadata: nextMetadata }
+      if (this.projectSessionId === session && this.currentProject?.name === project.name) {
+        this.currentProject = { ...this.currentProject, metadata: nextMetadata }
+      }
       return true
     }
 
@@ -751,16 +861,40 @@ export class ExtensionHost {
       },
       read: {
         getProject: (): ExtensionProjectSnapshot | null => this.currentProject,
-        getStory: (): IdentifiedStoryData | null => this.editorBridge?.getStory() ?? null,
-        getSelection: () => this.editorBridge?.getSelection() ?? { snippetId: null, snippet: null },
+        getStory: (): IdentifiedStoryData | null => {
+          const story: IdentifiedStoryData | null = this.editorBridge?.getStory() ?? null
+          return story ? structuredClone(story) : null
+        },
+        getSelection: (): {
+          readonly snippetId: string | null
+          readonly snippet: IdentifiedSnippetData | null
+        } => {
+          const sel = this.editorBridge?.getSelection() ?? { snippetId: null, snippet: null }
+          return {
+            snippetId: sel.snippetId,
+            snippet: sel.snippet ? structuredClone(sel.snippet) : null
+          }
+        },
         getPlaybackState: (): ExtensionPlaybackState => this.currentPlayback
       },
       editor: {
         get isAvailable(): boolean {
           return this.getStory() !== null
         },
-        getStory: (): IdentifiedStoryData | null => this.editorBridge?.getStory() ?? null,
-        getSelection: () => this.editorBridge?.getSelection() ?? { snippetId: null, snippet: null },
+        getStory: (): IdentifiedStoryData | null => {
+          const story: IdentifiedStoryData | null = this.editorBridge?.getStory() ?? null
+          return story ? structuredClone(story) : null
+        },
+        getSelection: (): {
+          readonly snippetId: string | null
+          readonly snippet: IdentifiedSnippetData | null
+        } => {
+          const sel = this.editorBridge?.getSelection() ?? { snippetId: null, snippet: null }
+          return {
+            snippetId: sel.snippetId,
+            snippet: sel.snippet ? structuredClone(sel.snippet) : null
+          }
+        },
         batch: (mutate: (draft: StoryEditBuilder) => void): boolean => {
           const bridge: ExtensionEditorBridge | null = this.editorBridge
           const current: IdentifiedStoryData | null = bridge?.getStory() ?? null
@@ -800,6 +934,7 @@ export class ExtensionHost {
         removeRequirement: async (): Promise<boolean> => {
           const project: ExtensionProjectSnapshot | null = this.currentProject
           if (!project) return false
+          const session: number = this.projectSessionId
           const existing: readonly ProjectExtensionRequirement[] = project.metadata.requires ?? []
           const filtered: ProjectExtensionRequirement[] = existing.filter(
             (item: ProjectExtensionRequirement): boolean => item.id !== extensionId
@@ -810,7 +945,9 @@ export class ExtensionHost {
             requires: filtered.length > 0 ? filtered : undefined
           }
           await setProjectMetadata(project.name, nextMetadata)
-          this.currentProject = { ...project, metadata: nextMetadata }
+          if (this.projectSessionId === session && this.currentProject?.name === project.name) {
+            this.currentProject = { ...this.currentProject, metadata: nextMetadata }
+          }
           return true
         },
         importAsset: async (
@@ -819,8 +956,11 @@ export class ExtensionHost {
         ): Promise<{ readonly key: string; readonly assets: ProjectAssets }> => {
           const project: ExtensionProjectSnapshot | null = this.currentProject
           if (!project) throw new Error('No active project available')
+          const session: number = this.projectSessionId
           const result = await importProjectAsset(project.name, kind, sourcePath)
-          this.currentProject = { ...project, assets: result.assets }
+          if (this.projectSessionId === session && this.currentProject?.name === project.name) {
+            this.currentProject = { ...this.currentProject, assets: result.assets }
+          }
           return { key: result.key, assets: result.assets }
         },
         importAssetBytes: async (
@@ -830,8 +970,11 @@ export class ExtensionHost {
         ): Promise<{ readonly key: string; readonly assets: ProjectAssets }> => {
           const project: ExtensionProjectSnapshot | null = this.currentProject
           if (!project) throw new Error('No active project available')
+          const session: number = this.projectSessionId
           const result = await importProjectAssetBytes(project.name, kind, fileName, bytes)
-          this.currentProject = { ...project, assets: result.assets }
+          if (this.projectSessionId === session && this.currentProject?.name === project.name) {
+            this.currentProject = { ...this.currentProject, assets: result.assets }
+          }
           return result
         }
       },
@@ -864,11 +1007,16 @@ export class ExtensionHost {
       },
       settings: {
         get: async <TValue = unknown>(key: string): Promise<TValue | undefined> => {
-          const stored = await extensionStore.get<TValue>(`${SETTINGS_STORAGE_PREFIX}${key}`)
-          if (stored !== undefined) return stored
-          const field = this.settingsSchemas
+          const stored = await extensionStore.get<unknown>(`${SETTINGS_STORAGE_PREFIX}${key}`)
+          const field: ExtensionSettingField | undefined = this.settingsSchemas
             .get(extensionId)
-            ?.fields.find((item) => item.key === key)
+            ?.fields.find((item: ExtensionSettingField): boolean => item.key === key)
+          if (stored !== undefined) {
+            if (!field || isValidSettingValue(field, stored)) {
+              return stored as TValue
+            }
+            return field.defaultValue as TValue
+          }
           return field?.defaultValue as TValue | undefined
         },
         set: async (key: string, value: unknown): Promise<void> => {
@@ -878,14 +1026,20 @@ export class ExtensionHost {
           const all: Record<string, unknown> = await extensionStore.getAll()
           const result: Record<string, unknown> = {}
           const schema = this.settingsSchemas.get(extensionId)
+          const fieldByKey = new Map<string, ExtensionSettingField>()
           if (schema) {
             for (const field of schema.fields) {
+              fieldByKey.set(field.key, field)
               result[field.key] = field.defaultValue
             }
           }
           for (const [k, v] of Object.entries(all)) {
             if (k.startsWith(SETTINGS_STORAGE_PREFIX)) {
-              result[k.slice(SETTINGS_STORAGE_PREFIX.length)] = v
+              const settingKey: string = k.slice(SETTINGS_STORAGE_PREFIX.length)
+              const field: ExtensionSettingField | undefined = fieldByKey.get(settingKey)
+              if (!field || isValidSettingValue(field, v)) {
+                result[settingKey] = v
+              }
             }
           }
           return result
@@ -926,16 +1080,20 @@ export class ExtensionHost {
           if (init?.signal?.aborted) {
             throw new DOMException('Aborted', 'AbortError')
           }
+          this.streamNonce += 1
+          const requestId = `${extensionId}-fetch-${Date.now()}-${this.streamNonce}`
           const rawPromise = extensionHttpFetch({
             url,
             method: init?.method,
             headers: init?.headers,
             body: init?.body,
-            timeoutMs: init?.timeoutMs
+            timeoutMs: init?.timeoutMs,
+            requestId
           })
           const raw = init?.signal
             ? await new Promise<Awaited<typeof rawPromise>>((resolve, reject): void => {
                 const onAbort = (): void => {
+                  void abortExtensionHttpRequest(requestId).catch((): void => undefined)
                   reject(new DOMException('Aborted', 'AbortError'))
                 }
                 init.signal?.addEventListener('abort', onAbort, { once: true })
@@ -980,6 +1138,7 @@ export class ExtensionHost {
             }
 
             const onAbort = (): void => {
+              void abortExtensionHttpRequest(streamId).catch((): void => undefined)
               finish(new DOMException('Aborted', 'AbortError'))
             }
             init?.signal?.addEventListener('abort', onAbort, { once: true })
@@ -1065,6 +1224,25 @@ export class ExtensionHost {
   }
 }
 
+function isValidSettingValue(field: ExtensionSettingField, value: unknown): boolean {
+  switch (field.type) {
+    case 'string':
+    case 'password':
+      return typeof value === 'string'
+    case 'select':
+      return (
+        typeof value === 'string' &&
+        (!field.options ||
+          field.options.length === 0 ||
+          field.options.some((option): boolean => option.value === value))
+      )
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value)
+    case 'boolean':
+      return typeof value === 'boolean'
+  }
+}
+
 function createStorageStore(extensionId: string, projectName?: string): ExtensionKeyValueStore {
   return {
     async get<TValue = unknown>(key: string): Promise<TValue | undefined> {
@@ -1072,15 +1250,10 @@ function createStorageStore(extensionId: string, projectName?: string): Extensio
       return data[key] as TValue | undefined
     },
     async set(key: string, value: unknown): Promise<void> {
-      const data = await getExtensionStorage(extensionId, projectName)
-      data[key] = value
-      await setExtensionStorage(extensionId, data, projectName)
+      await patchExtensionStorage(extensionId, { [key]: value }, [], projectName)
     },
     async delete(key: string): Promise<void> {
-      const data = await getExtensionStorage(extensionId, projectName)
-      if (!(key in data)) return
-      delete data[key]
-      await setExtensionStorage(extensionId, data, projectName)
+      await patchExtensionStorage(extensionId, {}, [key], projectName)
     },
     async keys(): Promise<string[]> {
       const data = await getExtensionStorage(extensionId, projectName)
@@ -1092,11 +1265,52 @@ function createStorageStore(extensionId: string, projectName?: string): Extensio
   }
 }
 
+function collectSnippetIds(snippets: readonly IdentifiedSnippetData[], target: Set<string>): void {
+  for (const snippet of snippets) {
+    target.add(snippet.id)
+    if (snippet.type === 'Parallel') {
+      collectSnippetIds(snippet.snippets, target)
+    }
+  }
+}
+
+function deduplicateSnippetTree(
+  snippet: IdentifiedSnippetData,
+  usedIds: Set<string>
+): IdentifiedSnippetData {
+  let id: string = snippet.id
+  while (usedIds.has(id)) {
+    id = crypto.randomUUID()
+  }
+  usedIds.add(id)
+  if (snippet.type === 'Parallel') {
+    return {
+      ...snippet,
+      id,
+      snippets: snippet.snippets.map(
+        (child: IdentifiedSnippetData): IdentifiedSnippetData =>
+          deduplicateSnippetTree(child, usedIds)
+      )
+    }
+  }
+  return id === snippet.id ? snippet : { ...snippet, id }
+}
+
 function createStoryEditBuilder(
   initial: IdentifiedStoryData
 ): StoryEditBuilder & { dirty: boolean } {
   let current: IdentifiedStoryData = structuredClone(initial)
   let dirty = false
+
+  const normalizeUniqueSnippet = (snippet: SnippetInput): IdentifiedSnippetData => {
+    const usedIds = new Set<string>()
+    collectSnippetIds(current.snippets, usedIds)
+    const normalized: IdentifiedSnippetData = normalizeStoryIds({
+      version: 1,
+      snippets: [snippet]
+    }).snippets[0]
+    return deduplicateSnippetTree(normalized, usedIds)
+  }
 
   return {
     get story(): IdentifiedStoryData {
@@ -1106,13 +1320,13 @@ function createStoryEditBuilder(
       return dirty
     },
     append(snippet: SnippetInput): string {
-      const normalized = normalizeStoryIds({ version: 1, snippets: [snippet] }).snippets[0]
+      const normalized: IdentifiedSnippetData = normalizeUniqueSnippet(snippet)
       current = { ...current, snippets: [...current.snippets, normalized] }
       dirty = true
       return normalized.id
     },
     insertAt(index: number, snippet: SnippetInput): string {
-      const normalized = normalizeStoryIds({ version: 1, snippets: [snippet] }).snippets[0]
+      const normalized: IdentifiedSnippetData = normalizeUniqueSnippet(snippet)
       const clamped: number = Math.max(0, Math.min(index, current.snippets.length))
       const next: IdentifiedSnippetData[] = [...current.snippets]
       next.splice(clamped, 0, normalized)

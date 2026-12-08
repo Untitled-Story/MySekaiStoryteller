@@ -3,8 +3,10 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use zip::ZipArchive;
@@ -20,10 +22,74 @@ const STORAGE_DIR_NAME: &str = "storage";
 const MANIFEST_FILE_NAME: &str = "manifest.json";
 const DEFAULT_ENTRY_FILE: &str = "main.js";
 const MAX_ARCHIVE_ENTRIES: usize = 512;
+const MAX_ARCHIVE_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_SINGLE_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TOTAL_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_STORAGE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+static STORAGE_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn storage_lock() -> &'static Mutex<()> {
+    STORAGE_MUTEX.get_or_init(|| Mutex::new(()))
+}
+
+fn next_temp_suffix() -> String {
+    let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{}-{seq}", std::process::id(), now_millis())
+}
+
+fn replace_file_atomically(temp: &Path, dest: &Path) -> Result<(), String> {
+    match fs::rename(temp, dest) {
+        Ok(()) => Ok(()),
+        Err(first_error) => {
+            #[cfg(windows)]
+            {
+                if dest.exists() {
+                    let _ = fs::remove_file(dest);
+                    if fs::rename(temp, dest).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+            let _ = fs::remove_file(temp);
+            Err(first_error.to_string())
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ExtensionHttpRequests {
+    in_flight: Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>,
+}
+
+impl ExtensionHttpRequests {
+    fn insert(&self, id: String, handle: tauri::async_runtime::JoinHandle<()>) {
+        if let Ok(mut guard) = self.in_flight.lock() {
+            if let Some(previous) = guard.insert(id, handle) {
+                previous.abort();
+            }
+        }
+    }
+
+    fn remove(&self, id: &str) {
+        if let Ok(mut guard) = self.in_flight.lock() {
+            guard.remove(id);
+        }
+    }
+
+    fn abort(&self, id: &str) -> bool {
+        if let Ok(mut guard) = self.in_flight.lock() {
+            if let Some(handle) = guard.remove(id) {
+                handle.abort();
+                return true;
+            }
+        }
+        false
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -185,14 +251,12 @@ fn read_registry(root: &Path) -> Result<ExtensionRegistryFile, String> {
 fn write_registry(root: &Path, registry: &ExtensionRegistryFile) -> Result<(), String> {
     fs::create_dir_all(root).map_err(|error| format!("创建扩展目录失败: {error}"))?;
     let path = registry_path(root);
-    let temp = root.join(format!("{REGISTRY_FILE_NAME}.{}.tmp", now_millis()));
+    let temp = root.join(format!("{REGISTRY_FILE_NAME}.{}.tmp", next_temp_suffix()));
     let content =
         serde_json::to_string_pretty(registry).map_err(|error| format!("序列化注册表失败: {error}"))?;
     fs::write(&temp, content).map_err(|error| format!("写入扩展注册表失败: {error}"))?;
-    if path.exists() {
-        let _ = fs::remove_file(&path);
-    }
-    fs::rename(&temp, &path).map_err(|error| format!("替换扩展注册表失败: {error}"))
+    replace_file_atomically(&temp, &path)
+        .map_err(|error| format!("替换扩展注册表失败: {error}"))
 }
 
 pub fn validate_extension_id(id: &str) -> Result<(), String> {
@@ -303,12 +367,24 @@ fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), String> {
 }
 
 fn validate_mssx_package(path: &Path) -> Result<ValidatedPackage, String> {
-    let raw_archive_bytes = fs::read(path).map_err(|error| format!("读取扩展包失败: {error}"))?;
+    let file = File::open(path).map_err(|error| format!("打开扩展包失败: {error}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("读取扩展包元数据失败: {error}"))?;
+    if metadata.len() > MAX_ARCHIVE_FILE_BYTES {
+        return Err("扩展包文件大小超过上限".into());
+    }
+    let mut raw_archive_bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_ARCHIVE_FILE_BYTES + 1)
+        .read_to_end(&mut raw_archive_bytes)
+        .map_err(|error| format!("读取扩展包失败: {error}"))?;
+    if raw_archive_bytes.len() as u64 > MAX_ARCHIVE_FILE_BYTES {
+        return Err("扩展包文件大小超过上限".into());
+    }
     let package_sha256 = format!("{:x}", Sha256::digest(&raw_archive_bytes));
 
-    let file = File::open(path).map_err(|error| format!("打开扩展包失败: {error}"))?;
-    let mut archive =
-        ZipArchive::new(file).map_err(|_| "所选文件不是有效的 .mssx 压缩包".to_string())?;
+    let mut archive = ZipArchive::new(Cursor::new(&raw_archive_bytes))
+        .map_err(|_| "所选文件不是有效的 .mssx 压缩包".to_string())?;
     if archive.len() > MAX_ARCHIVE_ENTRIES {
         return Err("扩展包包含的文件过多".into());
     }
@@ -436,11 +512,17 @@ fn build_installed_extension(
 fn install_package_into_root(
     root: &Path,
     source_path: &Path,
+    expected_sha256: Option<&str>,
 ) -> Result<InstalledExtension, String> {
     let validated = validate_mssx_package(source_path)?;
+    if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+        if !validated.package_sha256.eq_ignore_ascii_case(expected) {
+            return Err("扩展包内容在校验后发生变化，请重新选择安装包".into());
+        }
+    }
     let id = validated.manifest.id.clone();
 
-    let staging_dir = root.join(format!(".staging-{}-{}", id, now_millis()));
+    let staging_dir = root.join(format!(".staging-{}-{}", id, next_temp_suffix()));
     fs::create_dir_all(&staging_dir).map_err(|error| format!("创建临时安装目录失败: {error}"))?;
 
     let write_result: Result<(), String> = (|| {
@@ -462,7 +544,7 @@ fn install_package_into_root(
     }
 
     let final_dir = root.join(&id);
-    let backup_dir = root.join(format!(".backup-{}-{}", id, now_millis()));
+    let backup_dir = root.join(format!(".backup-{}-{}", id, next_temp_suffix()));
     let had_existing = final_dir.exists();
     if had_existing {
         fs::rename(&final_dir, &backup_dir)
@@ -477,24 +559,39 @@ fn install_package_into_root(
         return Err(format!("安装扩展目录失败: {error}"));
     }
 
-    if had_existing {
-        let _ = fs::remove_dir_all(&backup_dir);
-    }
+    let registry_result: Result<ExtensionRegistryRecord, String> = (|| {
+        let mut registry = read_registry(root)?;
+        let now = now_millis();
+        let existing = registry.extensions.get(&id).cloned();
+        let record = ExtensionRegistryRecord {
+            id: id.clone(),
+            enabled: existing.as_ref().map(|r| r.enabled).unwrap_or(true),
+            installed_at: existing.as_ref().map(|r| r.installed_at).unwrap_or(now),
+            updated_at: now,
+            source: Some(source_path.to_string_lossy().to_string()),
+            sha256: Some(validated.package_sha256),
+            dev_path: None,
+        };
+        registry.extensions.insert(id.clone(), record.clone());
+        write_registry(root, &registry)?;
+        Ok(record)
+    })();
 
-    let mut registry = read_registry(root)?;
-    let now = now_millis();
-    let existing = registry.extensions.get(&id).cloned();
-    let record = ExtensionRegistryRecord {
-        id: id.clone(),
-        enabled: existing.as_ref().map(|r| r.enabled).unwrap_or(true),
-        installed_at: existing.as_ref().map(|r| r.installed_at).unwrap_or(now),
-        updated_at: now,
-        source: Some(source_path.to_string_lossy().to_string()),
-        sha256: Some(validated.package_sha256),
-        dev_path: None,
+    let record = match registry_result {
+        Ok(record) => {
+            if had_existing {
+                let _ = fs::remove_dir_all(&backup_dir);
+            }
+            record
+        }
+        Err(error) => {
+            let _ = fs::remove_dir_all(&final_dir);
+            if had_existing {
+                let _ = fs::rename(&backup_dir, &final_dir);
+            }
+            return Err(error);
+        }
     };
-    registry.extensions.insert(id, record.clone());
-    write_registry(root, &registry)?;
 
     build_installed_extension(root, &record)
 }
@@ -546,7 +643,7 @@ fn set_enabled_in_root(
     root: &Path,
     extension_id: &str,
     enabled: bool,
-) -> Result<InstalledExtension, String> {
+) -> Result<Option<InstalledExtension>, String> {
     validate_extension_id(extension_id)?;
     let mut registry = read_registry(root)?;
     let record = registry
@@ -556,8 +653,26 @@ fn set_enabled_in_root(
     record.enabled = enabled;
     record.updated_at = now_millis();
     let updated = record.clone();
+
+    if enabled {
+        // Validate manifest before persisting enabled = true.
+        let installed = build_installed_extension(root, &updated)?;
+        write_registry(root, &registry)?;
+        return Ok(Some(installed));
+    }
+
     write_registry(root, &registry)?;
-    build_installed_extension(root, &updated)
+    match build_installed_extension(root, &updated) {
+        Ok(installed) => Ok(Some(installed)),
+        Err(error) => {
+            log::warn!(
+                target: "backend::extensions",
+                "disabled extension with unreadable manifest id={} error={error}",
+                extension_id
+            );
+            Ok(None)
+        }
+    }
 }
 
 fn uninstall_from_root(root: &Path, extension_id: &str) -> Result<(), String> {
@@ -592,7 +707,7 @@ fn storage_file_path(
     Ok(dir.join(file_name))
 }
 
-fn read_storage_from_root(
+fn read_storage_unlocked(
     root: &Path,
     extension_id: &str,
     project_name: Option<&str>,
@@ -607,7 +722,7 @@ fn read_storage_from_root(
     Ok(value.as_object().cloned().unwrap_or_default())
 }
 
-fn write_storage_in_root(
+fn write_storage_unlocked(
     root: &Path,
     extension_id: &str,
     data: &Map<String, Value>,
@@ -619,12 +734,54 @@ fn write_storage_in_root(
         return Err("扩展存储数据超过 4MB 上限".into());
     }
     let path = storage_file_path(root, extension_id, project_name)?;
-    let temp = path.with_extension(format!("json.{}.tmp", now_millis()));
+    let temp = path.with_extension(format!("json.{}.tmp", next_temp_suffix()));
     fs::write(&temp, serialized).map_err(|error| format!("写入扩展存储失败: {error}"))?;
-    if path.exists() {
-        let _ = fs::remove_file(&path);
+    replace_file_atomically(&temp, &path)
+        .map_err(|error| format!("替换扩展存储失败: {error}"))
+}
+
+fn read_storage_from_root(
+    root: &Path,
+    extension_id: &str,
+    project_name: Option<&str>,
+) -> Result<Map<String, Value>, String> {
+    let _guard = storage_lock()
+        .lock()
+        .map_err(|_| "获取扩展存储锁失败".to_string())?;
+    read_storage_unlocked(root, extension_id, project_name)
+}
+
+fn write_storage_in_root(
+    root: &Path,
+    extension_id: &str,
+    data: &Map<String, Value>,
+    project_name: Option<&str>,
+) -> Result<(), String> {
+    let _guard = storage_lock()
+        .lock()
+        .map_err(|_| "获取扩展存储锁失败".to_string())?;
+    write_storage_unlocked(root, extension_id, data, project_name)
+}
+
+fn patch_storage_in_root(
+    root: &Path,
+    extension_id: &str,
+    updates: &Map<String, Value>,
+    deletes: &[String],
+    project_name: Option<&str>,
+) -> Result<Map<String, Value>, String> {
+    let _guard = storage_lock()
+        .lock()
+        .map_err(|_| "获取扩展存储锁失败".to_string())?;
+    let mut data = read_storage_unlocked(root, extension_id, project_name)?;
+    for key in deletes {
+        data.remove(key);
     }
-    fs::rename(&temp, &path).map_err(|error| format!("替换扩展存储失败: {error}"))
+    for (key, value) in updates {
+        data.insert(key.clone(), value.clone());
+    }
+    write_storage_unlocked(root, extension_id, &data, project_name)?;
+    Ok(data)
 }
 
 #[tauri::command]
@@ -720,9 +877,11 @@ pub fn reload_extensions(app: AppHandle) -> Result<(), String> {
 pub fn install_extension_package(
     app: AppHandle,
     source_path: String,
+    expected_sha256: Option<String>,
 ) -> Result<InstalledExtension, String> {
     let root = extensions_root_dir(&app)?;
-    let installed = install_package_into_root(&root, Path::new(&source_path))?;
+    let installed =
+        install_package_into_root(&root, Path::new(&source_path), expected_sha256.as_deref())?;
     let _ = app.emit(EXTENSIONS_CHANGED_EVENT, ());
     log::info!(
         target: "backend::extensions",
@@ -744,7 +903,7 @@ pub fn set_extension_enabled(
     app: AppHandle,
     extension_id: String,
     enabled: bool,
-) -> Result<InstalledExtension, String> {
+) -> Result<Option<InstalledExtension>, String> {
     let root = extensions_root_dir(&app)?;
     let updated = set_enabled_in_root(&root, &extension_id, enabled)?;
     let _ = app.emit(EXTENSIONS_CHANGED_EVENT, ());
@@ -807,6 +966,27 @@ pub fn set_extension_storage(
     Ok(())
 }
 
+#[tauri::command]
+pub fn patch_extension_storage(
+    app: AppHandle,
+    extension_id: String,
+    updates: Map<String, Value>,
+    deletes: Vec<String>,
+    project_name: Option<String>,
+) -> Result<Map<String, Value>, String> {
+    let root = extensions_root_dir(&app)?;
+    let updated =
+        patch_storage_in_root(&root, &extension_id, &updates, &deletes, project_name.as_deref())?;
+    let _ = app.emit(
+        EXTENSION_STORAGE_CHANGED_EVENT,
+        ExtensionStorageChangedPayload {
+            extension_id,
+            project_name,
+        },
+    );
+    Ok(updated)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionHttpRequest {
@@ -819,6 +999,8 @@ pub struct ExtensionHttpRequest {
     pub body: Option<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -833,11 +1015,55 @@ pub struct ExtensionHttpResponse {
 const DEFAULT_HTTP_TIMEOUT_MS: u64 = 120_000;
 const MAX_HTTP_TIMEOUT_MS: u64 = 300_000;
 
+fn decode_utf8_stream_chunk(pending: &mut Vec<u8>, incoming: &[u8]) -> String {
+    pending.extend_from_slice(incoming);
+    let mut output = String::new();
+    loop {
+        match std::str::from_utf8(pending) {
+            Ok(valid) => {
+                output.push_str(valid);
+                pending.clear();
+                break;
+            }
+            Err(error) => {
+                let valid_up_to = error.valid_up_to();
+                if valid_up_to > 0 {
+                    if let Ok(prefix) = std::str::from_utf8(&pending[..valid_up_to]) {
+                        output.push_str(prefix);
+                    }
+                }
+                if let Some(invalid_len) = error.error_len() {
+                    output.push('\u{FFFD}');
+                    pending.drain(..valid_up_to + invalid_len);
+                } else {
+                    pending.drain(..valid_up_to);
+                    break;
+                }
+            }
+        }
+    }
+    output
+}
+
+#[tauri::command]
+pub fn abort_extension_http_request(
+    state: tauri::State<'_, ExtensionHttpRequests>,
+    request_id: String,
+) -> Result<(), String> {
+    let trimmed = request_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return Err("无效的 requestId".into());
+    }
+    state.abort(trimmed);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn extension_http_fetch(
+    state: tauri::State<'_, ExtensionHttpRequests>,
     request: ExtensionHttpRequest,
 ) -> Result<ExtensionHttpResponse, String> {
-    let url = request.url.trim();
+    let url = request.url.trim().to_string();
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("仅支持 http:// 或 https:// 请求地址".into());
     }
@@ -856,43 +1082,81 @@ pub async fn extension_http_fetch(
         .unwrap_or(DEFAULT_HTTP_TIMEOUT_MS)
         .clamp(1_000, MAX_HTTP_TIMEOUT_MS);
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(timeout_ms))
-        .build()
-        .map_err(|error| format!("初始化 HTTP 客户端失败: {error}"))?;
+    let request_id = request
+        .request_id
+        .clone()
+        .filter(|id| !id.trim().is_empty() && id.len() <= 128);
+    let headers_map = request.headers;
+    let body_opt = request.body;
 
-    let mut builder = client.request(method, url);
-    for (key, value) in &request.headers {
-        builder = builder.header(key.as_str(), value.as_str());
-    }
-    if let Some(body) = request.body {
-        builder = builder.body(body);
-    }
+    let (tx, mut rx) = tauri::async_runtime::channel::<Result<ExtensionHttpResponse, String>>(1);
+    let handle = tauri::async_runtime::spawn(async move {
+        let result = async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_millis(timeout_ms))
+                .build()
+                .map_err(|error| format!("初始化 HTTP 客户端失败: {error}"))?;
 
-    let response = builder
-        .send()
-        .await
-        .map_err(|error| format!("网络请求失败: {error}"))?;
+            let mut builder = client.request(method, &url);
+            for (key, value) in &headers_map {
+                builder = builder.header(key.as_str(), value.as_str());
+            }
+            if let Some(body) = body_opt {
+                builder = builder.body(body);
+            }
 
-    let status = response.status().as_u16();
-    let ok = response.status().is_success();
-    let mut headers = HashMap::new();
-    for (key, value) in response.headers() {
-        if let Ok(text) = value.to_str() {
-            headers.insert(key.as_str().to_ascii_lowercase(), text.to_string());
+            let mut response = builder
+                .send()
+                .await
+                .map_err(|error| format!("网络请求失败: {error}"))?;
+
+            let status = response.status().as_u16();
+            let ok = response.status().is_success();
+            let mut headers = HashMap::new();
+            for (key, value) in response.headers() {
+                if let Ok(text) = value.to_str() {
+                    headers.insert(key.as_str().to_ascii_lowercase(), text.to_string());
+                }
+            }
+
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|error| format!("读取响应正文失败: {error}"))?
+            {
+                if bytes.len().saturating_add(chunk.len()) > MAX_HTTP_RESPONSE_BYTES {
+                    return Err("响应正文超过 16MB 上限".into());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let body = String::from_utf8_lossy(&bytes).into_owned();
+
+            Ok(ExtensionHttpResponse {
+                status,
+                ok,
+                headers,
+                body,
+            })
         }
-    }
-    let body = response
-        .text()
-        .await
-        .map_err(|error| format!("读取响应正文失败: {error}"))?;
+        .await;
+        let _ = tx.send(result).await;
+    });
 
-    Ok(ExtensionHttpResponse {
-        status,
-        ok,
-        headers,
-        body,
-    })
+    if let Some(ref id) = request_id {
+        state.insert(id.clone(), handle);
+    }
+
+    let result = match rx.recv().await {
+        Some(res) => res,
+        None => Err("请求已取消".into()),
+    };
+
+    if let Some(ref id) = request_id {
+        state.remove(id);
+    }
+
+    result
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -915,10 +1179,11 @@ struct ExtensionHttpStreamEventPayload {
 #[tauri::command]
 pub async fn extension_http_fetch_stream(
     app: AppHandle,
+    state: tauri::State<'_, ExtensionHttpRequests>,
     stream_id: String,
     request: ExtensionHttpRequest,
 ) -> Result<(), String> {
-    let url = request.url.trim();
+    let url = request.url.trim().to_string();
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("仅支持 http:// 或 https:// 请求地址".into());
     }
@@ -940,96 +1205,137 @@ pub async fn extension_http_fetch_stream(
         .unwrap_or(DEFAULT_HTTP_TIMEOUT_MS)
         .clamp(1_000, MAX_HTTP_TIMEOUT_MS);
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(timeout_ms))
-        .build()
-        .map_err(|error| format!("初始化 HTTP 客户端失败: {error}"))?;
+    let headers_map = request.headers;
+    let body_opt = request.body;
+    let stream_id_for_task = stream_id.clone();
+    let app_for_task = app.clone();
 
-    let mut builder = client.request(method, url);
-    for (key, value) in &request.headers {
-        builder = builder.header(key.as_str(), value.as_str());
-    }
-    if let Some(body) = request.body {
-        builder = builder.body(body);
-    }
+    let (tx, mut rx) = tauri::async_runtime::channel::<Result<(), String>>(1);
+    let handle = tauri::async_runtime::spawn(async move {
+        let result = async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_millis(timeout_ms))
+                .build()
+                .map_err(|error| format!("初始化 HTTP 客户端失败: {error}"))?;
 
-    let mut response = builder
-        .send()
-        .await
-        .map_err(|error| format!("网络请求失败: {error}"))?;
+            let mut builder = client.request(method, &url);
+            for (key, value) in &headers_map {
+                builder = builder.header(key.as_str(), value.as_str());
+            }
+            if let Some(body) = body_opt {
+                builder = builder.body(body);
+            }
 
-    let status = response.status().as_u16();
-    let ok = response.status().is_success();
-    let mut headers = HashMap::new();
-    for (key, value) in response.headers() {
-        if let Ok(text) = value.to_str() {
-            headers.insert(key.as_str().to_ascii_lowercase(), text.to_string());
+            let mut response = builder
+                .send()
+                .await
+                .map_err(|error| format!("网络请求失败: {error}"))?;
+
+            let status = response.status().as_u16();
+            let ok = response.status().is_success();
+            let mut headers = HashMap::new();
+            for (key, value) in response.headers() {
+                if let Ok(text) = value.to_str() {
+                    headers.insert(key.as_str().to_ascii_lowercase(), text.to_string());
+                }
+            }
+
+            let _ = app_for_task.emit(
+                EXTENSION_HTTP_STREAM_EVENT,
+                ExtensionHttpStreamEventPayload {
+                    stream_id: stream_id_for_task.clone(),
+                    kind: "headers",
+                    status: Some(status),
+                    ok: Some(ok),
+                    headers: Some(headers),
+                    chunk: None,
+                    error: None,
+                },
+            );
+
+            let mut pending_utf8: Vec<u8> = Vec::new();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(bytes)) => {
+                        let text = decode_utf8_stream_chunk(&mut pending_utf8, &bytes);
+                        if !text.is_empty() {
+                            let _ = app_for_task.emit(
+                                EXTENSION_HTTP_STREAM_EVENT,
+                                ExtensionHttpStreamEventPayload {
+                                    stream_id: stream_id_for_task.clone(),
+                                    kind: "chunk",
+                                    status: None,
+                                    ok: None,
+                                    headers: None,
+                                    chunk: Some(text),
+                                    error: None,
+                                },
+                            );
+                        }
+                    }
+                    Ok(None) => {
+                        if !pending_utf8.is_empty() {
+                            let trailing = String::from_utf8_lossy(&pending_utf8).into_owned();
+                            pending_utf8.clear();
+                            if !trailing.is_empty() {
+                                let _ = app_for_task.emit(
+                                    EXTENSION_HTTP_STREAM_EVENT,
+                                    ExtensionHttpStreamEventPayload {
+                                        stream_id: stream_id_for_task.clone(),
+                                        kind: "chunk",
+                                        status: None,
+                                        ok: None,
+                                        headers: None,
+                                        chunk: Some(trailing),
+                                        error: None,
+                                    },
+                                );
+                            }
+                        }
+                        let _ = app_for_task.emit(
+                            EXTENSION_HTTP_STREAM_EVENT,
+                            ExtensionHttpStreamEventPayload {
+                                stream_id: stream_id_for_task,
+                                kind: "done",
+                                status: None,
+                                ok: None,
+                                headers: None,
+                                chunk: None,
+                                error: None,
+                            },
+                        );
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        let message = format!("流式读取响应失败: {error}");
+                        let _ = app_for_task.emit(
+                            EXTENSION_HTTP_STREAM_EVENT,
+                            ExtensionHttpStreamEventPayload {
+                                stream_id: stream_id_for_task,
+                                kind: "error",
+                                status: None,
+                                ok: None,
+                                headers: None,
+                                chunk: None,
+                                error: Some(message.clone()),
+                            },
+                        );
+                        return Err(message);
+                    }
+                }
+            }
         }
-    }
+        .await;
+        let _ = tx.send(result).await;
+    });
 
-    let _ = app.emit(
-        EXTENSION_HTTP_STREAM_EVENT,
-        ExtensionHttpStreamEventPayload {
-            stream_id: stream_id.clone(),
-            kind: "headers",
-            status: Some(status),
-            ok: Some(ok),
-            headers: Some(headers),
-            chunk: None,
-            error: None,
-        },
-    );
-
-    loop {
-        match response.chunk().await {
-            Ok(Some(bytes)) => {
-                let text = String::from_utf8_lossy(&bytes).into_owned();
-                let _ = app.emit(
-                    EXTENSION_HTTP_STREAM_EVENT,
-                    ExtensionHttpStreamEventPayload {
-                        stream_id: stream_id.clone(),
-                        kind: "chunk",
-                        status: None,
-                        ok: None,
-                        headers: None,
-                        chunk: Some(text),
-                        error: None,
-                    },
-                );
-            }
-            Ok(None) => {
-                let _ = app.emit(
-                    EXTENSION_HTTP_STREAM_EVENT,
-                    ExtensionHttpStreamEventPayload {
-                        stream_id,
-                        kind: "done",
-                        status: None,
-                        ok: None,
-                        headers: None,
-                        chunk: None,
-                        error: None,
-                    },
-                );
-                return Ok(());
-            }
-            Err(error) => {
-                let message = format!("流式读取响应失败: {error}");
-                let _ = app.emit(
-                    EXTENSION_HTTP_STREAM_EVENT,
-                    ExtensionHttpStreamEventPayload {
-                        stream_id,
-                        kind: "error",
-                        status: None,
-                        ok: None,
-                        headers: None,
-                        chunk: None,
-                        error: Some(message.clone()),
-                    },
-                );
-                return Err(message);
-            }
-        }
-    }
+    state.insert(stream_id.clone(), handle);
+    let result = match rx.recv().await {
+        Some(res) => res,
+        None => Err("请求已取消".into()),
+    };
+    state.remove(&stream_id);
+    result
 }
 
 const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
@@ -1136,12 +1442,14 @@ mod tests {
             ],
         );
 
-        let installed = install_package_into_root(&root, &pkg_v1).expect("install v1");
+        let installed = install_package_into_root(&root, &pkg_v1, None).expect("install v1");
         assert_eq!(installed.manifest.id, "acme.demo");
         assert_eq!(installed.manifest.version, "1.0.0");
         assert!(installed.enabled);
 
-        let disabled = set_enabled_in_root(&root, "acme.demo", false).expect("disable");
+        let disabled = set_enabled_in_root(&root, "acme.demo", false)
+            .expect("disable")
+            .expect("disabled extension");
         assert!(!disabled.enabled);
 
         let pkg_v2 = dir.join("demo-v2.mssx");
@@ -1153,7 +1461,10 @@ mod tests {
                 ("main.js", main_v2),
             ],
         );
-        let updated = install_package_into_root(&root, &pkg_v2).expect("update v2");
+        // Rejects mismatched expected_sha256
+        assert!(install_package_into_root(&root, &pkg_v2, Some("0".repeat(64).as_str())).is_err());
+
+        let updated = install_package_into_root(&root, &pkg_v2, None).expect("update v2");
         assert_eq!(updated.manifest.version, "1.1.0");
         // Preserves disabled state across update.
         assert!(!updated.enabled);
@@ -1246,6 +1557,69 @@ mod tests {
             read_storage_from_root(&root, "acme.demo", Some("Story 1")).expect("read project");
         assert_eq!(loaded_global.get("theme"), Some(&Value::String("neon".into())));
         assert_eq!(loaded_project.get("count"), Some(&Value::from(42)));
+
+        let mut patch = Map::new();
+        patch.insert("lang".into(), Value::String("zh-CN".into()));
+        let merged =
+            patch_storage_in_root(&root, "acme.demo", &patch, &[], None).expect("patch add");
+        assert_eq!(merged.get("theme"), Some(&Value::String("neon".into())));
+        assert_eq!(merged.get("lang"), Some(&Value::String("zh-CN".into())));
+
+        let after_delete = patch_storage_in_root(
+            &root,
+            "acme.demo",
+            &Map::new(),
+            &["theme".to_string()],
+            None,
+        )
+        .expect("patch delete");
+        assert!(!after_delete.contains_key("theme"));
+        assert_eq!(after_delete.get("lang"), Some(&Value::String("zh-CN".into())));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decodes_multibyte_utf8_split_across_chunks() {
+        let original = "你好世界！🚀测试SSE流式输出";
+        let bytes = original.as_bytes();
+        let mut pending = Vec::new();
+        let mut reconstructed = String::new();
+        // Feed 2 bytes at a time to split 3-byte CJK and 4-byte emoji sequences.
+        for chunk in bytes.chunks(2) {
+            reconstructed.push_str(&decode_utf8_stream_chunk(&mut pending, chunk));
+        }
+        assert!(pending.is_empty());
+        assert_eq!(reconstructed, original);
+    }
+
+    #[test]
+    fn disable_succeeds_even_when_manifest_is_unreadable() {
+        let dir = make_temp_dir("disable-broken");
+        let root = dir.join("extensions");
+        fs::create_dir_all(&root).expect("create root");
+
+        let pkg = dir.join("demo.mssx");
+        let main_js = b"export default () => {}";
+        write_mssx(
+            &pkg,
+            &[
+                ("manifest.json", sample_manifest("1.0.0", 1, main_js).as_bytes()),
+                ("main.js", main_js),
+            ],
+        );
+        install_package_into_root(&root, &pkg, None).expect("install");
+        fs::remove_file(root.join("acme.demo").join("manifest.json")).expect("break manifest");
+
+        let disabled = set_enabled_in_root(&root, "acme.demo", false).expect("disable broken");
+        assert!(disabled.is_none());
+        let reg = read_registry(&root).expect("read registry");
+        assert!(!reg.extensions.get("acme.demo").expect("record").enabled);
+
+        // Re-enabling a broken extension must fail without flipping enabled back to true.
+        assert!(set_enabled_in_root(&root, "acme.demo", true).is_err());
+        let reg_after = read_registry(&root).expect("read registry after");
+        assert!(!reg_after.extensions.get("acme.demo").expect("record").enabled);
 
         let _ = fs::remove_dir_all(&dir);
     }

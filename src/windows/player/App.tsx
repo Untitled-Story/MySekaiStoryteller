@@ -469,6 +469,8 @@ export default function App({
         status: 'ready',
         message: t('player.loadedModels', { count: preloadedModels.length })
       })
+      await extensionHost.whenReady()
+      if (cancelled) return
       await dispatcher.run(currentStoryInput.story)
       if (!cancelled) {
         logger.info('player.story_completed', {
@@ -510,6 +512,23 @@ export default function App({
       destroyInitializedApp()
     }
   }, [loadState.status, storyInput, t])
+
+  useEffect((): (() => void) => {
+    if (!storyInput) {
+      extensionHost.setProjectContext(null)
+      return (): void => undefined
+    }
+    extensionHost.setProjectContext({
+      name: storyInput.projectName,
+      path: storyInput.projectPath,
+      metadata: storyInput.metadata,
+      assets: storyInput.assets,
+      modelRegistry: storyInput.modelRegistry
+    })
+    return (): void => {
+      extensionHost.setProjectContext(null)
+    }
+  }, [storyInput])
 
   return (
     <main

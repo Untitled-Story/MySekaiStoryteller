@@ -194,9 +194,14 @@ class NatsumeVisualEffect implements StoryVisualEffect {
     const anchor: { x: number; y: number } = this.anchorPoint()
     // Presets only describe where an effect sits on a model.
     const preset: PlacementPreset | null = this.modelAnchor !== null ? this.preset : null
-    const adjustment = this.config.offset ?? placement.defaults.offset
-    const offsetX: number = placement.offset.x + adjustment.x + (preset?.offset.x ?? 0)
-    const offsetY: number = placement.offset.y + adjustment.y + (preset?.offset.y ?? 0)
+    const offsetX: number =
+      placement.offset.x +
+      (this.config.offset?.x ?? placement.defaults.offset.x) +
+      (preset?.offset.x ?? 0)
+    const offsetY: number =
+      placement.offset.y +
+      (this.config.offset?.y ?? placement.defaults.offset.y) +
+      (preset?.offset.y ?? 0)
     this.container.position.set(
       anchor.x + offsetX * unit * ratio,
       anchor.y + offsetY * unit * ratio

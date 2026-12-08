@@ -39,6 +39,7 @@ type ChangeListener = () => void
 const snippetHandlers = new Map<string, ExtensionSnippetHandler>()
 const visualEffectEntries = new Map<string, ExtensionVisualEffectEntry>()
 const listeners = new Set<ChangeListener>()
+let snippetHookVersion: number = 0
 
 function notifyListeners(): void {
   for (const listener of listeners) {
@@ -54,12 +55,18 @@ export function formatExtensionSnippetKey(extensionId: string, name: string): st
   return `ext.${extensionId}/${name}`
 }
 
+export function getExtensionSnippetHookVersion(): number {
+  return snippetHookVersion
+}
+
 export function registerExtensionSnippetHandler(handler: ExtensionSnippetHandler): () => void {
   snippetHandlers.set(handler.qualifiedName, handler)
+  snippetHookVersion += 1
   notifyListeners()
   return (): void => {
     if (snippetHandlers.get(handler.qualifiedName) === handler) {
       snippetHandlers.delete(handler.qualifiedName)
+      snippetHookVersion += 1
       notifyListeners()
     }
   }

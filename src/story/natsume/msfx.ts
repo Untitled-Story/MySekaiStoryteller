@@ -2,6 +2,8 @@ import { unzipSync } from 'fflate'
 import { z } from 'zod'
 
 const MSFX_MANIFEST_FILE: string = 'manifest.json'
+const MAX_MSFX_MANIFEST_BYTES: number = 256 * 1024
+const MAX_MSFX_NOAP_BYTES: number = 64 * 1024 * 1024
 
 // Reference pixels (at the 1080 px stage height) per Unity world unit for particle sizes. Project
 // SEKAI draws 100; this is larger because our models are shown larger. Chosen by eye.
@@ -56,19 +58,38 @@ export type MsfxPackage = {
 }
 
 export function readMsfx(bytes: Uint8Array): MsfxPackage {
-  const manifestBytes: Uint8Array | undefined = unzipSync(bytes, {
-    filter: (file): boolean => file.name === MSFX_MANIFEST_FILE
-  })[MSFX_MANIFEST_FILE]
+  const manifestArchive: Record<string, Uint8Array> = unzipSync(bytes, {
+    filter: (file): boolean => {
+      if (file.name !== MSFX_MANIFEST_FILE) return false
+      if (file.originalSize > MAX_MSFX_MANIFEST_BYTES) {
+        throw new Error('特效包 manifest.json 超过大小上限')
+      }
+      return true
+    }
+  })
+  const manifestBytes: Uint8Array | undefined = manifestArchive[MSFX_MANIFEST_FILE]
   if (!manifestBytes) throw new Error('特效包缺少 manifest.json')
+  if (manifestBytes.byteLength > MAX_MSFX_MANIFEST_BYTES) {
+    throw new Error('特效包 manifest.json 超过大小上限')
+  }
 
   const manifest: MsfxManifest = MsfxManifestSchema.parse(
     JSON.parse(new TextDecoder().decode(manifestBytes))
   )
-  const noapFile: string = manifest.noap.file
-  const noap: Uint8Array | undefined = unzipSync(bytes, {
-    filter: (file): boolean => file.name === noapFile
-  })[noapFile]
-  if (!noap) throw new Error(`特效包缺少 ${noapFile}`)
+  const noapArchive: Record<string, Uint8Array> = unzipSync(bytes, {
+    filter: (file): boolean => {
+      if (file.name !== manifest.noap.file) return false
+      if (file.originalSize > MAX_MSFX_NOAP_BYTES) {
+        throw new Error(`特效包 ${manifest.noap.file} 超过大小上限`)
+      }
+      return true
+    }
+  })
+  const noap: Uint8Array | undefined = noapArchive[manifest.noap.file]
+  if (!noap) throw new Error(`特效包缺少 ${manifest.noap.file}`)
+  if (noap.byteLength > MAX_MSFX_NOAP_BYTES) {
+    throw new Error(`特效包 ${manifest.noap.file} 超过大小上限`)
+  }
 
   return { manifest, noap }
 }

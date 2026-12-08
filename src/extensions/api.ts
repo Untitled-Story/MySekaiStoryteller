@@ -18,8 +18,14 @@ export async function inspectExtensionDirectory(
   return invoke<InspectedExtensionPackage>('inspect_extension_directory', { folderPath })
 }
 
-export async function installExtensionPackage(sourcePath: string): Promise<InstalledExtension> {
-  return invoke<InstalledExtension>('install_extension_package', { sourcePath })
+export async function installExtensionPackage(
+  sourcePath: string,
+  expectedSha256?: string
+): Promise<InstalledExtension> {
+  return invoke<InstalledExtension>('install_extension_package', {
+    sourcePath,
+    expectedSha256: expectedSha256 ?? null
+  })
 }
 
 export async function installDevExtension(folderPath: string): Promise<InstalledExtension> {
@@ -37,8 +43,8 @@ export async function listExtensions(): Promise<InstalledExtension[]> {
 export async function setExtensionEnabled(
   extensionId: string,
   enabled: boolean
-): Promise<InstalledExtension> {
-  return invoke<InstalledExtension>('set_extension_enabled', { extensionId, enabled })
+): Promise<InstalledExtension | null> {
+  return invoke<InstalledExtension | null>('set_extension_enabled', { extensionId, enabled })
 }
 
 export async function uninstallExtension(extensionId: string): Promise<void> {
@@ -67,6 +73,20 @@ export async function setExtensionStorage(
   })
 }
 
+export async function patchExtensionStorage(
+  extensionId: string,
+  updates: Record<string, unknown>,
+  deletes: readonly string[] = [],
+  projectName?: string
+): Promise<Record<string, unknown>> {
+  return invoke<Record<string, unknown>>('patch_extension_storage', {
+    extensionId,
+    updates,
+    deletes: [...deletes],
+    projectName: projectName ?? null
+  })
+}
+
 export type RawExtensionHttpResponse = {
   readonly status: number
   readonly ok: boolean
@@ -80,8 +100,13 @@ export async function extensionHttpFetch(request: {
   headers?: Readonly<Record<string, string>>
   body?: string
   timeoutMs?: number
+  requestId?: string
 }): Promise<RawExtensionHttpResponse> {
   return invoke<RawExtensionHttpResponse>('extension_http_fetch', { request })
+}
+
+export async function abortExtensionHttpRequest(requestId: string): Promise<void> {
+  await invoke<void>('abort_extension_http_request', { requestId })
 }
 
 export type ExtensionHttpStreamPayload = {

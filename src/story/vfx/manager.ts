@@ -181,6 +181,7 @@ export class StoryVisualEffectManager {
 
     const startProgress: number = managed.progress
     const applyProgress = (progress: number): void => {
+      if (this.destroyed || this.effects.get(managed.effectId) !== managed) return
       managed.progress = startProgress + (targetProgress - startProgress) * progress
       for (const effect of managed.effects) {
         effect.setProgress?.(managed.progress)

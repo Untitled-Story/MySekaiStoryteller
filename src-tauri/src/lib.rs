@@ -45,7 +45,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(file_open::PendingProjectImports::default());
+        .manage(file_open::PendingProjectImports::default())
+        .manage(extensions::ExtensionHttpRequests::default());
 
     #[cfg(desktop)]
     {
@@ -124,8 +125,10 @@ pub fn run() {
             extensions::uninstall_extension,
             extensions::get_extension_storage,
             extensions::set_extension_storage,
+            extensions::patch_extension_storage,
             extensions::extension_http_fetch,
             extensions::extension_http_fetch_stream,
+            extensions::abort_extension_http_request,
             extensions::import_project_asset_bytes,
             settings::get_settings,
             settings::save_settings,

@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import { useRef, useState } from 'react'
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import {
+  ArrowUpRight,
   FolderOpen,
   PackagePlus,
   Puzzle,
@@ -10,6 +11,7 @@ import {
   ShieldAlert,
   Trash2
 } from 'lucide-react'
+import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import {
   AlertDialog,
@@ -45,16 +47,17 @@ import {
   inspectExtensionPackage,
   installDevExtension,
   installExtensionPackage,
+  patchExtensionStorage,
   reloadExtensions,
   setExtensionEnabled,
-  setExtensionStorage,
   uninstallExtension,
   useExtensionHost,
   useExtensionSnapshot,
   type ExtensionRuntimeRecord,
   type ExtensionSettingField,
   type ExtensionSettingsDefinition,
-  type InspectedExtensionPackage
+  type InspectedExtensionPackage,
+  type RegisteredPage
 } from '@/extensions'
 import { useViewportMode, type ViewportMode } from '@/hooks/useViewportMode'
 import { errorMessage } from '@/lib/errorMessage'
@@ -80,6 +83,7 @@ type SettingsTarget = {
 
 export default function ExtensionsPage(): JSX.Element {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const host = useExtensionHost()
   const snapshot = useExtensionSnapshot()
   const { developerMode } = useSettings()
@@ -143,7 +147,7 @@ export default function ExtensionsPage(): JSX.Element {
     try {
       const installed = target.isDev
         ? await installDevExtension(target.source)
-        : await installExtensionPackage(target.source)
+        : await installExtensionPackage(target.source, target.sha256 || undefined)
       await host.sync()
       setPendingInstall(null)
       showNotice(
@@ -241,13 +245,12 @@ export default function ExtensionsPage(): JSX.Element {
     if (!settingsTarget || savingSettings) return
     setSavingSettings(true)
     try {
-      const stored = await getExtensionStorage(settingsTarget.extensionId)
-      const next: Record<string, unknown> = { ...stored }
+      const updates: Record<string, unknown> = {}
       for (const field of settingsTarget.schema.fields) {
-        next[`${SETTINGS_STORAGE_PREFIX}${field.key}`] =
+        updates[`${SETTINGS_STORAGE_PREFIX}${field.key}`] =
           settingsValues[field.key] ?? field.defaultValue
       }
-      await setExtensionStorage(settingsTarget.extensionId, next)
+      await patchExtensionStorage(settingsTarget.extensionId, updates)
       setSettingsTarget(null)
       showNotice(t('extensions.settingsSaved'), 'success')
     } catch (error: unknown) {
@@ -346,6 +349,9 @@ export default function ExtensionsPage(): JSX.Element {
               const displayName: string = manifest.name ?? manifest.id
               const settingsSchema: ExtensionSettingsDefinition | undefined =
                 snapshot.settingsSchemas[manifest.id]
+              const extensionPages: RegisteredPage[] = snapshot.pages.filter(
+                (page: RegisteredPage): boolean => page.extensionId === manifest.id
+              )
               const metaParts: string[] = [manifest.id]
               if (manifest.author) metaParts.push(manifest.author)
 
@@ -409,6 +415,25 @@ export default function ExtensionsPage(): JSX.Element {
                               <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/75">
                                 {metaParts.join(' · ')}
                               </p>
+                              {extensionPages.length > 0 ? (
+                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                  {extensionPages.map(
+                                    (page: RegisteredPage): JSX.Element => (
+                                      <Button
+                                        key={page.id}
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-7 gap-1 px-2 text-xs"
+                                        onClick={(): void => void navigate(page.routePath)}
+                                      >
+                                        <span>{page.title}</span>
+                                        <ArrowUpRight className="size-3" />
+                                      </Button>
+                                    )
+                                  )}
+                                </div>
+                              ) : null}
                               {error ? (
                                 <p className="mt-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1 font-mono text-[11px] text-destructive">
                                   {error}
