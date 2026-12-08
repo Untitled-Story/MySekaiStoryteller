@@ -19,11 +19,14 @@ import { ensureSekaiLive2DReady } from '@/lib/live2d'
 import {
   createStoryRuntime,
   destroyStoryRuntime,
+  preloadStoryEffects,
   preloadStoryModels,
   StoryDispatcher,
+  StoryEffectPreloadError,
   StoryModelPreloadError,
   StorySnippetError,
   type StoryData,
+  type StoryEffectLibrary,
   type StoryModelInstance,
   type StoryRuntime
 } from '@/story'
@@ -293,6 +296,7 @@ export default function App({
     let dispatcher: StoryDispatcher | null = null
     let runtime: StoryRuntime | null = null
     let preloadedModels: StoryModelInstance[] = []
+    let effectLibrary: StoryEffectLibrary | null = null
     let fontFamily: string | null = null
     const stageElement = stageRef.current
     const currentStoryInput = storyInput
@@ -318,6 +322,8 @@ export default function App({
       for (const { model } of models) {
         model.destroy({ children: true })
       }
+      effectLibrary?.destroy()
+      effectLibrary = null
     }
 
     function destroyInitializedApp(): void {
@@ -377,6 +383,16 @@ export default function App({
         modelCount: preloadedModels.length
       })
 
+      effectLibrary = await preloadStoryEffects({
+        app: playerApp,
+        projectPath: currentStoryInput.projectPath,
+        assets: currentStoryInput.assets
+      })
+      if (cancelled) {
+        destroyPreloadedModels()
+        return
+      }
+
       runtime = createStoryRuntime({
         app: playerApp,
         dataPath: currentStoryInput.dataPath,
@@ -384,8 +400,11 @@ export default function App({
         assets: currentStoryInput.assets,
         modelRegistry: currentStoryInput.modelRegistry,
         models: preloadedModels,
+        effects: effectLibrary,
         fontFamily
       })
+      // The runtime owns the library from here on.
+      effectLibrary = null
       dispatcher = new StoryDispatcher(runtime, {
         onEvent: (event) => {
           if (event.type === 'snippet:start' || event.type === 'snippet:complete') {
@@ -422,6 +441,11 @@ export default function App({
 
     startStory().catch((error: unknown) => {
       if (cancelled) return
+      if (!runtime) {
+        destroyPreloadedModels()
+        detachMountedCanvas()
+        destroyInitializedApp()
+      }
       console.error('Story playback failed', error)
       logger.error('player.runtime_failed', {
         projectName: currentStoryInput.projectName,
@@ -576,6 +600,10 @@ function errorMessage(loadState: LoadState, modelLoadState: ModelLoadState): str
 function describeStoryPlaybackError(error: unknown): string {
   if (error instanceof StoryModelPreloadError) {
     return describeModelLoadError(error)
+  }
+
+  if (error instanceof StoryEffectPreloadError) {
+    return i18n.t('player.effectLoadFailed', { effect: error.effectName, reason: error.reason })
   }
 
   if (error instanceof StorySnippetError) {

@@ -41,7 +41,7 @@ import {
   reduceTelop
 } from './reducers'
 
-export type StoryAssetKind = 'models' | 'backgrounds' | 'voices'
+export type StoryAssetKind = 'models' | 'backgrounds' | 'voices' | 'effects'
 
 export type StorySnippetFieldOption = {
   value: string
@@ -456,6 +456,7 @@ export const builtinSnippetDefinitions = [
         step: 0.1,
         suffix: 's'
       },
+      { kind: 'boolean', path: ['data', 'blocking'], label: '等待过渡完成' },
       {
         kind: 'text',
         path: ['data', 'effectId'],
@@ -473,7 +474,8 @@ export const builtinSnippetDefinitions = [
         effectId: `effect-${id.slice(0, 8)}`,
         target: { type: 'Stage' },
         effect: { type: 'Grayscale', intensity: 1 },
-        duration: 0.3
+        duration: 0.3,
+        blocking: false
       }
     }),
     summary: (snippet: SnippetData): string =>
@@ -615,9 +617,13 @@ function truncate(value: string, maxLength: number): string {
 function requireAssetKey(assets: ProjectAssets, kind: StoryAssetKind): string {
   const key: string | undefined = Object.keys(assets[kind])[0]
   if (!key) {
-    throw new Error(
-      `添加该片段前需要先添加${kind === 'models' ? '模型' : kind === 'backgrounds' ? '背景' : '语音'}资源`
-    )
+    const label: string = {
+      models: '模型',
+      backgrounds: '背景',
+      voices: '语音',
+      effects: '特效'
+    }[kind]
+    throw new Error(`添加该片段前需要先添加${label}资源`)
   }
   return key
 }
@@ -630,7 +636,8 @@ function effectLabel(type: VisualEffectData['type']): string {
     CRT: 'CRT',
     ColorOverlay: '纯色覆盖',
     Hologram: '全息投影',
-    TriangleParticles: '三角粒子'
+    TriangleParticles: '三角粒子',
+    Natsume: '特效包'
   }[type]
 }
 

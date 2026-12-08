@@ -70,6 +70,8 @@ import {
 } from '@/project/api'
 import type {
   BackgroundAsset,
+  EffectAsset,
+  EffectPlacement,
   ModelAsset,
   ProjectAssetKind,
   ProjectAssetMutationResult,
@@ -164,7 +166,8 @@ type PendingAssetWrite = {
 const EMPTY_ASSETS: ProjectAssets = {
   models: {},
   backgrounds: {},
-  voices: {}
+  voices: {},
+  effects: {}
 }
 
 const INITIAL_STORY: EditorStory = createDocumentHistory({ version: 1, snippets: [] }).present
@@ -914,8 +917,11 @@ export default function App({
 
   async function importAsset(kind: Exclude<ProjectAssetKind, 'models'>): Promise<void> {
     if (!loadedProject) return
-    const extensions: readonly string[] =
-      kind === 'backgrounds' ? ['png', 'jpg', 'jpeg', 'webp'] : ['ogg', 'mp3', 'wav', 'm4a']
+    const extensions: readonly string[] = {
+      backgrounds: ['png', 'jpg', 'jpeg', 'webp'],
+      voices: ['ogg', 'mp3', 'wav', 'm4a'],
+      effects: ['msfx']
+    }[kind]
     const sourcePath = await openFileDialog({
       multiple: false,
       title: t('editor.importAssetTitle', { kind: localizeAssetKind(kind) }),
@@ -996,7 +1002,7 @@ export default function App({
   function updateFileAsset(
     kind: Exclude<ProjectAssetKind, 'models'>,
     key: string,
-    asset: BackgroundAsset | VoiceAsset
+    asset: BackgroundAsset | VoiceAsset | EffectAsset
   ): void {
     if (kind === 'backgrounds') {
       updateAssets(
@@ -1007,12 +1013,26 @@ export default function App({
       )
       return
     }
+    if (kind === 'effects') {
+      updateAssets(
+        (assets: ProjectAssets): ProjectAssets => ({
+          ...assets,
+          effects: { ...assets.effects, [key]: asset as EffectAsset }
+        })
+      )
+      return
+    }
     updateAssets(
       (assets: ProjectAssets): ProjectAssets => ({
         ...assets,
         voices: { ...assets.voices, [key]: asset as VoiceAsset }
       })
     )
+  }
+
+  function saveEffectPlacement(effectKey: string, placement: EffectPlacement): void {
+    const asset: EffectAsset | undefined = assetsRef.current.effects[effectKey]
+    if (asset) updateFileAsset('effects', effectKey, { ...asset, placement })
   }
 
   async function renameAsset(selection: EditorAssetSelection, nextKey: string): Promise<void> {
@@ -1249,13 +1269,17 @@ export default function App({
         modelRegistry={previewInput.modelRegistry}
         onStoryChange={commitStory}
         onInputBlur={flushInputMerge}
+        onSaveEffectPlacement={saveEffectPlacement}
         onDuplicate={duplicateSelectedSnippet}
         onDelete={(): void => setDeleteSnippetId(selectedNode?.id ?? null)}
       />
     )
 
   const assetPreviewSelection: EditorAssetSelection | null =
-    activePanel === 'assets' && selectedAsset && selectedAsset.kind !== 'voices'
+    activePanel === 'assets' &&
+    selectedAsset &&
+    selectedAsset.kind !== 'voices' &&
+    selectedAsset.kind !== 'effects'
       ? selectedAsset
       : null
 
@@ -2138,7 +2162,7 @@ function collectParallelIds(story: EditorStory): ReadonlySet<string> {
 }
 
 function firstAssetSelection(assets: ProjectAssets): EditorAssetSelection | null {
-  const kinds: readonly ProjectAssetKind[] = ['backgrounds', 'models', 'voices']
+  const kinds: readonly ProjectAssetKind[] = ['backgrounds', 'models', 'voices', 'effects']
   for (const kind of kinds) {
     const key: string | undefined = Object.keys(assets[kind])[0]
     if (key) return { kind, key }

@@ -133,11 +133,7 @@ export function getAssetItems(assets: ProjectAssets, kind: ProjectAssetKind): Ed
       return {
         kind,
         key,
-        name:
-          asset.name ||
-          (kind === 'backgrounds'
-            ? i18n.t('editor.unnamedBackground')
-            : i18n.t('editor.unnamedVoice')),
+        name: asset.name || unnamedAssetLabel(kind),
         detail: asset.path,
         path: asset.path
       }
@@ -155,8 +151,14 @@ export function getAssetOptionLabel(
   const asset = assets[kind][key]
   if (!asset) return key
   if (kind === 'models') return asset.name ?? key
-  return (
-    asset.name ||
-    (kind === 'backgrounds' ? i18n.t('editor.unnamedBackground') : i18n.t('editor.unnamedVoice'))
-  )
+  return asset.name || unnamedAssetLabel(kind)
+}
+
+function unnamedAssetLabel(kind: Exclude<ProjectAssetKind, 'models'>): string {
+  const keys: Record<Exclude<ProjectAssetKind, 'models'>, string> = {
+    backgrounds: 'editor.unnamedBackground',
+    voices: 'editor.unnamedVoice',
+    effects: 'editor.unnamedEffect'
+  }
+  return i18n.t(keys[kind])
 }

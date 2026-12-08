@@ -26,7 +26,8 @@ import {
   Search,
   Trash2,
   UserPlus,
-  Volume2
+  Volume2,
+  WandSparkles
 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import {
@@ -1162,7 +1163,7 @@ function AssetLibrary({
   onRegisterModel: () => void
 }): JSX.Element {
   const normalizedQuery: string = query.trim().toLocaleLowerCase()
-  const kinds: readonly ProjectAssetKind[] = ['backgrounds', 'models', 'voices']
+  const kinds: readonly ProjectAssetKind[] = ['backgrounds', 'models', 'voices', 'effects']
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-3 scrollbar-thin scrollbar-thumb-muted-foreground/25 scrollbar-track-transparent">
@@ -1209,8 +1210,7 @@ function AssetGroup({
 }): JSX.Element {
   const { t } = useTranslation()
   const actionLabel: string = kind === 'models' ? t('common.register') : t('common.import')
-  const ActionIcon: LucideIcon =
-    kind === 'models' ? UserPlus : kind === 'backgrounds' ? ImagePlus : Volume2
+  const ActionIcon: LucideIcon = ASSET_KIND_ICONS[kind]
 
   return (
     <section className="mb-4">
@@ -1314,10 +1314,23 @@ function AssetThumbnail({
   return <AssetIcon kind={kind} />
 }
 
+const ASSET_KIND_ICONS: Record<ProjectAssetKind, LucideIcon> = {
+  models: UserPlus,
+  backgrounds: ImagePlus,
+  voices: Volume2,
+  effects: WandSparkles
+}
+
+const ASSET_KIND_TONES: Record<ProjectAssetKind, keyof typeof TONE_CLASS_NAMES> = {
+  models: 'model',
+  backgrounds: 'scene',
+  voices: 'dialogue',
+  effects: 'overlay'
+}
+
 function AssetIcon({ kind }: { kind: ProjectAssetKind }): JSX.Element {
-  const Icon: LucideIcon =
-    kind === 'models' ? UserPlus : kind === 'backgrounds' ? ImagePlus : Volume2
-  const tone = kind === 'models' ? 'model' : kind === 'backgrounds' ? 'scene' : 'dialogue'
+  const Icon: LucideIcon = ASSET_KIND_ICONS[kind]
+  const tone = ASSET_KIND_TONES[kind]
   return (
     <span
       className={cn(

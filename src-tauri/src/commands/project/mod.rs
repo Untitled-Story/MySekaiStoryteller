@@ -2,6 +2,7 @@ pub mod archive;
 pub mod assets;
 pub mod metadata;
 pub mod model_registry;
+pub mod msfx;
 pub mod paths;
 pub mod story;
 
@@ -164,7 +165,8 @@ fn default_assets_json() -> serde_json::Value {
     serde_json::json!({
         "models": {},
         "backgrounds": {},
-        "voices": {}
+        "voices": {},
+        "effects": {}
     })
 }
 

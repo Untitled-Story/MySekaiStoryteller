@@ -22,18 +22,24 @@ importers:
       '@tauri-apps/plugin-opener':
         specifier: ^2.2.8
         version: 2.5.3
+      '@untitled-story/natsume':
+        specifier: 1.0.0-alpha.4
+        version: 1.0.0-alpha.4(pixi.js@8.23.0)
       driver.js:
         specifier: ^1.7.0
         version: 1.7.0
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       i18next:
         specifier: ^26.3.6
         version: 26.3.6(typescript@5.9.2)
       pixi-filters:
         specifier: 6.1.5
-        version: 6.1.5(pixi.js@8.19.0)
+        version: 6.1.5(pixi.js@8.23.0)
       pixi.js:
-        specifier: ^8.19.0
-        version: 8.19.0
+        specifier: ^8.23.0
+        version: 8.23.0
       react:
         specifier: ^19.1.0
         version: 19.1.1
@@ -48,7 +54,7 @@ importers:
         version: 7.13.0(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       untitled-pixi-live2d-engine:
         specifier: ^1.5.1
-        version: 1.5.1(@pixi/sound@6.0.1(pixi.js@8.19.0))(pixi.js@8.19.0)
+        version: 1.5.1(@pixi/sound@6.0.1(pixi.js@8.23.0))(pixi.js@8.23.0)
       zod:
         specifier: ^4.3.6
         version: 4.3.6
@@ -475,12 +481,6 @@ packages:
     resolution:
       {
         integrity: sha512-aIYXQBo4lCbO4z0R3FHeucQHpF46l2LbMdxRvqvuRuW2OxdnSkcng5B8+K12spgLDj93rtN3+J2Vac/TIO+ciQ==
-      }
-
-  '@pixi/colord@2.9.6':
-    resolution:
-      {
-        integrity: sha512-nezytU2pw587fQstUu1AsJZDVEynjskwOL+kibwcdxsMBFqPsFFNA7xl0ii/gXuDi6M0xj3mfRJj8pBSc2jCfA==
       }
 
   '@pixi/sound@6.0.1':
@@ -1500,6 +1500,14 @@ packages:
       }
     engines: { node: ^18.18.0 || ^20.9.0 || >=21.1.0 }
 
+  '@untitled-story/natsume@1.0.0-alpha.4':
+    resolution:
+      {
+        integrity: sha512-X4W5N87tq694vuenUjdM7Ur+RePKyOtc6pmL2B8wDaiBCeerprQwzd2TIG4oJ+D0vu1hP9zkJcvXjq+S77JPzg==
+      }
+    peerDependencies:
+      pixi.js: ^8.22.0
+
   '@vitejs/plugin-react@6.0.1':
     resolution:
       {
@@ -1522,10 +1530,10 @@ packages:
         integrity: sha512-LFiNHHKMvmAEvwVew3JLJmTdShhbdwRFSImUshGhE2mGE8ybQzIo63l5uRp+YKnNx+8Qno8Kf6gN+DKMreIJCA==
       }
 
-  '@xmldom/xmldom@0.8.13':
+  '@xmldom/xmldom@0.8.15':
     resolution:
       {
-        integrity: sha512-KRYzxepc14G/CEpEGc3Yn+JKaAeT63smlDr+vjB8jRfgTBBI9wRj/nkQEO+ucV8p8I9bfKLWp37uHgFrbntPvw==
+        integrity: sha512-/5NV/vDALVFDXgLmfsy9TRCBlKwO2LNBFzpzvb9iIj+jR+eSc6DLYYvVOdivT/jm7MtU6TebYuRmzEOI7w40UA==
       }
     engines: { node: '>=10.0.0' }
 
@@ -1797,6 +1805,12 @@ packages:
     resolution:
       {
         integrity: sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==
+      }
+
+  colord@2.14.1:
+    resolution:
+      {
+        integrity: sha512-oAnRdUZtIoONz9y5JZEM/Ogg4m/eYIvpCvzFZIFOPfraLqVYTmevf61yeIhcLq/9EXztGOwF4O36pCu143BqGw==
       }
 
   concat-map@0.0.1:
@@ -2169,6 +2183,12 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.3:
+    resolution:
+      {
+        integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==
+      }
+
   file-entry-cache@8.0.0:
     resolution:
       {
@@ -2189,6 +2209,12 @@ packages:
         integrity: sha512-f7ccFPK3SXFHpx15UIGyRJ/FJQctuKZ0zVuN3frBo4HnK3cay9VEW0R6yPYFHC0AgqhukPzKjq22t5DmAyqGyw==
       }
     engines: { node: '>=16' }
+
+  flatbuffers@25.9.23:
+    resolution:
+      {
+        integrity: sha512-MI1qs7Lo4Syw0EOzUl0xjs2lsoeqFku44KpngfIduHBYvzm8h2+7K8YMQh1JtVVVrUvhLpNwqVi4DERegUJhPQ==
+      }
 
   flatted@3.3.3:
     resolution:
@@ -2276,6 +2302,12 @@ packages:
     resolution:
       {
         integrity: sha512-rI2asw77u0mGgwhV3qA+OEgYqaDn5UNqgs+Bx0FGwSpuqfYn+Ir6RQY5ENNQ8SbIiG/m5gVa7CD5RriO4f4Lsg==
+      }
+
+  gl-matrix@3.4.4:
+    resolution:
+      {
+        integrity: sha512-latSnyDNt/8zYUB6VIJ6PCh2jBjJX6gnDsoCZ7LyW7GkqrD51EWwa9qCoGixj8YqBtETQK/xY7OmpTF8xz1DdQ==
       }
 
   glob-parent@6.0.2:
@@ -3224,10 +3256,10 @@ packages:
     peerDependencies:
       pixi.js: '>=8.0.0-0'
 
-  pixi.js@8.19.0:
+  pixi.js@8.23.0:
     resolution:
       {
-        integrity: sha512-pq1O6emA/GFjjeF+8d3Pb5t7knD8FsnfWGqQcRjYjsqFZ7QdzG1XgjLDUu0DFJRbafjV5+g8iNLFBx0b9649lg==
+        integrity: sha512-RkWSwo+mAR0d7MKnJ20IjKkWGPdFh1C0adBRYYLa+SGdxTfbrr6RnQyZZRwjBaG/bDAIQqgBcTBbiNsN6iKFVQ==
       }
 
   possible-typed-array-names@1.1.0:
@@ -4274,11 +4306,9 @@ snapshots:
 
   '@oxc-project/types@0.127.0': {}
 
-  '@pixi/colord@2.9.6': {}
-
-  '@pixi/sound@6.0.1(pixi.js@8.19.0)':
+  '@pixi/sound@6.0.1(pixi.js@8.23.0)':
     dependencies:
-      pixi.js: 8.19.0
+      pixi.js: 8.23.0
 
   '@radix-ui/primitive@1.1.3': {}
 
@@ -4909,6 +4939,13 @@ snapshots:
       '@typescript-eslint/types': 8.59.0
       eslint-visitor-keys: 5.0.1
 
+  '@untitled-story/natsume@1.0.0-alpha.4(pixi.js@8.23.0)':
+    dependencies:
+      fflate: 0.8.3
+      flatbuffers: 25.9.23
+      gl-matrix: 3.4.4
+      pixi.js: 8.23.0
+
   '@vitejs/plugin-react@6.0.1(vite@8.0.10(@types/node@22.18.1)(jiti@2.5.1)(yaml@2.9.0))':
     dependencies:
       '@rolldown/pluginutils': 1.0.0-rc.7
@@ -4916,7 +4953,7 @@ snapshots:
 
   '@webgpu/types@0.1.70': {}
 
-  '@xmldom/xmldom@0.8.13': {}
+  '@xmldom/xmldom@0.8.15': {}
 
   acorn-jsx@5.3.2(acorn@8.16.0):
     dependencies:
@@ -5088,6 +5125,8 @@ snapshots:
       color-name: 1.1.4
 
   color-name@1.1.4: {}
+
+  colord@2.14.1: {}
 
   concat-map@0.0.1: {}
 
@@ -5396,6 +5435,8 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.4
 
+  fflate@0.8.3: {}
+
   file-entry-cache@8.0.0:
     dependencies:
       flat-cache: 4.0.1
@@ -5409,6 +5450,8 @@ snapshots:
     dependencies:
       flatted: 3.3.3
       keyv: 4.5.4
+
+  flatbuffers@25.9.23: {}
 
   flatted@3.3.3: {}
 
@@ -5465,6 +5508,8 @@ snapshots:
   gifuct-js@2.1.2:
     dependencies:
       js-binary-schema-parser: 2.0.3
+
+  gl-matrix@3.4.4: {}
 
   glob-parent@6.0.2:
     dependencies:
@@ -5965,17 +6010,17 @@ snapshots:
 
   picomatch@4.0.4: {}
 
-  pixi-filters@6.1.5(pixi.js@8.19.0):
+  pixi-filters@6.1.5(pixi.js@8.23.0):
     dependencies:
       '@types/gradient-parser': 0.1.5
-      pixi.js: 8.19.0
+      pixi.js: 8.23.0
 
-  pixi.js@8.19.0:
+  pixi.js@8.23.0:
     dependencies:
-      '@pixi/colord': 2.9.6
       '@types/earcut': 3.0.0
       '@webgpu/types': 0.1.70
-      '@xmldom/xmldom': 0.8.13
+      '@xmldom/xmldom': 0.8.15
+      colord: 2.14.1
       earcut: 3.0.2
       eventemitter3: 5.0.4
       gifuct-js: 2.1.2
@@ -6411,10 +6456,10 @@ snapshots:
 
   undici-types@6.21.0: {}
 
-  untitled-pixi-live2d-engine@1.5.1(@pixi/sound@6.0.1(pixi.js@8.19.0))(pixi.js@8.19.0):
+  untitled-pixi-live2d-engine@1.5.1(@pixi/sound@6.0.1(pixi.js@8.23.0))(pixi.js@8.23.0):
     dependencies:
-      '@pixi/sound': 6.0.1(pixi.js@8.19.0)
-      pixi.js: 8.19.0
+      '@pixi/sound': 6.0.1(pixi.js@8.23.0)
+      pixi.js: 8.23.0
 
   update-browserslist-db@1.2.3(browserslist@4.28.2):
     dependencies:

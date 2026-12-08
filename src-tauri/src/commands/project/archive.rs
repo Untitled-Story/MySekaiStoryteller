@@ -695,11 +695,16 @@ fn validate_staged_project(
             &["png", "jpg", "jpeg", "webp"][..],
         ),
         ("voices", "voices", &["ogg", "mp3", "wav", "m4a"][..]),
+        ("effects", "effects", &["msfx"][..]),
     ] {
-        let entries = assets
-            .get(collection)
-            .and_then(Value::as_object)
-            .ok_or_else(|| format!("assets.{collection} 格式无效"))?;
+        let entries = match assets.get(collection) {
+            Some(value) => value
+                .as_object()
+                .ok_or_else(|| format!("assets.{collection} 格式无效"))?,
+            // Archives made before effect packages existed carry no effects collection.
+            None if collection == "effects" => continue,
+            None => return Err(format!("assets.{collection} 格式无效")),
+        };
         for asset in entries.values() {
             let relative = asset
                 .get("path")
@@ -719,8 +724,12 @@ fn validate_staged_project(
                 return Err(format!("项目资源路径不受管理: {relative}"));
             }
             let path = validate_archive_path(relative)?;
-            if !project.join(path).is_file() {
+            let staged_file = project.join(path);
+            if !staged_file.is_file() {
                 return Err(format!("归档缺少项目资源: {relative}"));
+            }
+            if collection == "effects" {
+                super::msfx::validate_msfx_file(&staged_file)?;
             }
         }
     }
