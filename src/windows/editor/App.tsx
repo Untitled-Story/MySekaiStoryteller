@@ -52,6 +52,12 @@ import {
 } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Input'
 import { cn } from '@/lib/style'
+import {
+  ExtensionSlot,
+  extensionHost,
+  type MissingExtensionRequirement,
+  type RegisteredSnippetTemplate
+} from '@/extensions'
 import { isMobileRuntime } from '@/lib/platform'
 import { describeError as describeLogError, logger } from '@/lib/logger'
 import { ModelSourcePicker, type ModelSource } from '@/components/ModelSourcePicker'
@@ -85,7 +91,7 @@ import { getSettings } from '@/settings/api'
 import { matchesShortcut, normalizeShortcutSettings } from '@/settings/shortcuts'
 import type { AppSettings, ShortcutSettings } from '@/settings/types'
 import { getProjectStory, setProjectStory } from '@/story/api'
-import type { StoryData } from '@/story'
+import { normalizeStoryIds, type StoryData } from '@/story'
 import { getDataPath } from '@/workspace/api'
 import { openPlayerWindow } from '@/windows/api'
 import { useWindowProjectName } from '@/windows/useWindowProjectName'
@@ -302,6 +308,76 @@ export default function App({
   useEffect((): void => {
     assetsRef.current = loadedProject?.previewInput.assets ?? EMPTY_ASSETS
   }, [loadedProject])
+
+  useEffect((): (() => void) => {
+    const disposeEditor = extensionHost.setEditorBridge({
+      getStory: (): EditorStory | null => (loadedProjectRef.current ? storyRef.current : null),
+      getSelection: () => {
+        const currentStory: EditorStory | null = loadedProjectRef.current ? storyRef.current : null
+        const node = currentStory ? findEditorNode(currentStory, selectedNodeId) : null
+        return { snippetId: node ? selectedNodeId : null, snippet: node }
+      },
+      commitStory: (nextStory: EditorStory): void => {
+        dispatchHistory({ type: 'commit', story: nextStory })
+      },
+      selectSnippet: (snippetId: string | null): void => {
+        setSelectedNodeId(snippetId)
+      }
+    })
+    const disposeUi = extensionHost.setUiBridge({
+      notify: (message: string, variant: 'info' | 'success' | 'error'): void => {
+        setEditorNotice({
+          id: Date.now(),
+          message,
+          variant: variant === 'error' ? 'error' : 'success'
+        })
+      },
+      confirm: async (options): Promise<boolean> => window.confirm(options.title)
+    })
+    return (): void => {
+      disposeEditor()
+      disposeUi()
+    }
+  }, [selectedNodeId])
+
+  useEffect((): void => {
+    if (!loadedProject) {
+      extensionHost.setProjectContext(null)
+      return
+    }
+    extensionHost.setProjectContext({
+      name: loadedProject.previewInput.projectName,
+      path: loadedProject.previewInput.projectPath,
+      metadata: loadedProject.metadata,
+      assets: loadedProject.previewInput.assets,
+      modelRegistry: loadedProject.previewInput.modelRegistry
+    })
+    const missing: MissingExtensionRequirement[] = extensionHost.checkProjectRequirements(
+      loadedProject.metadata.requires
+    )
+    if (missing.length > 0) {
+      const list: string = missing
+        .map(
+          (item: MissingExtensionRequirement): string =>
+            `${item.requirement.id}@${item.requirement.range}`
+        )
+        .join(', ')
+      setEditorNotice({
+        id: Date.now(),
+        message: t('extensions.missingProjectRequirements', { list }),
+        variant: 'error'
+      })
+    }
+  }, [loadedProject, t])
+
+  useEffect((): void => {
+    if (!loadedProjectName) return
+    extensionHost.notifyStoryChanged(loadedProjectName, story)
+  }, [loadedProjectName, story])
+
+  useEffect((): void => {
+    extensionHost.notifySelectionChanged(loadedProjectName, selectedNodeId, selectedNode)
+  }, [loadedProjectName, selectedNodeId, selectedNode])
 
   useLayoutEffect((): void => {
     canManualSaveRef.current = canManualSave
@@ -1239,6 +1315,27 @@ export default function App({
       }}
       onAddDialogOpenChange={setAddDialogOpen}
       onAddSnippet={addSnippet}
+      onAddExtensionSnippet={(template: RegisteredSnippetTemplate): void => {
+        const nextSnippet = normalizeStoryIds({
+          version: 1,
+          snippets: [
+            {
+              type: 'ext',
+              delay: 0,
+              extension: template.extensionId,
+              name: template.name,
+              data: structuredClone(template.defaultData)
+            }
+          ]
+        }).snippets[0]
+        const nextStory: EditorStory = {
+          ...story,
+          snippets: [...story.snippets, nextSnippet]
+        }
+        commitStory(nextStory)
+        setSelectedNodeId(nextSnippet.id)
+        setAddDialogOpen(false)
+      }}
       onImportAsset={(kind: Exclude<ProjectAssetKind, 'models'>): void => {
         void importAsset(kind)
       }}
@@ -1458,6 +1555,12 @@ export default function App({
               {visibleError}
             </span>
           )}
+          <ExtensionSlot
+            name="editor.toolbar.actions"
+            projectName={loadedProjectName}
+            selectedSnippetId={selectedNodeId}
+            selectedSnippet={selectedNode}
+          />
           {phoneLayout ? null : (
             <Button
               type="button"

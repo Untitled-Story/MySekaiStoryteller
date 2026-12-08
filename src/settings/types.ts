@@ -67,5 +67,6 @@ export type AppSettings = {
   onboarding: OnboardingSettings
   interaction: InteractionSettings
   updates: UpdateSettings
+  developerMode: boolean
   workspaceDir?: string
 }

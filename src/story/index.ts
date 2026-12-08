@@ -13,6 +13,8 @@ export {
   FiniteNumberSchema,
   EffectIdSchema,
   EffectTargetSchema,
+  ExtensionSnippetSchema,
+  ExtensionVisualEffectSchema,
   GrayscaleEffectSchema,
   HologramEffectSchema,
   HexColorSchema,
@@ -52,6 +54,8 @@ export {
   type CurveData,
   type HexColorData,
   type EffectTargetData,
+  type ExtensionSnippetData,
+  type ExtensionVisualEffectData,
   type GrayscaleEffectData,
   type HologramEffectData,
   type LeafSnippetData,
@@ -178,8 +182,24 @@ export {
   type StoryTelopOptions
 } from './types'
 export {
+  formatExtensionSnippetKey,
+  getExtensionSnippetHandler,
+  listExtensionSnippetHandlers,
+  listExtensionVisualEffects,
+  registerExtensionSnippetHandler,
+  registerExtensionVisualEffect,
+  subscribeStoryExtensionHooks,
+  type ExtensionSnippetHandler,
+  type ExtensionSnippetInspectorContext,
+  type ExtensionVisualEffectEntry
+} from './extensionHooks'
+export {
   createBuiltinVisualEffectRegistry,
   StoryVisualEffectManager,
   StoryVisualEffectRegistry,
+  type StoryVisualEffect,
+  type StoryVisualEffectContext,
+  type StoryVisualEffectFactory,
+  type StoryVisualEffectRegistration,
   type StoryVisualEffectTargetType
 } from './vfx'

@@ -3,9 +3,10 @@ import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import logo from '@/assets/logo.png'
 import type { LucideIcon } from 'lucide-react'
-import { BadgeInfo, BookOpen, Box, Folder, Menu, Settings, X } from 'lucide-react'
+import { BadgeInfo, BookOpen, Box, Folder, Menu, Puzzle, Settings, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
+import { ExtensionSlot, useExtensionPages, type RegisteredPage } from '@/extensions'
 import { cn } from '@/lib/style'
 
 type SidebarNavItem = {
@@ -20,6 +21,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
   const { t } = useTranslation()
   const location = useLocation()
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false)
+  const extensionPages: readonly RegisteredPage[] = useExtensionPages()
 
   useEffect((): void => {
     setDrawerOpen(false)
@@ -29,6 +31,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
     { to: '/', icon: BookOpen, label: t('nav.home') },
     { to: '/projects', icon: Folder, label: t('nav.projects') },
     { to: '/models', icon: Box, label: t('nav.models') },
+    { to: '/extensions', icon: Puzzle, label: t('nav.extensions') },
     { to: '/settings', icon: Settings, label: t('nav.settings') },
     { to: '/about', icon: BadgeInfo, label: t('nav.about') }
   ]
@@ -134,7 +137,38 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
                 </NavLink>
               )
             })}
+            {extensionPages.length > 0 ? (
+              <div className="pt-3">
+                <p className="px-3 pb-1 text-[11px] font-medium text-muted-foreground">
+                  {t('extensions.navGroupLabel')}
+                </p>
+                {extensionPages.map((page: RegisteredPage): JSX.Element => {
+                  const isActive: boolean = location.pathname === page.routePath
+                  return (
+                    <NavLink
+                      key={page.id}
+                      to={page.routePath}
+                      draggable={false}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={cn(
+                        'relative flex w-full items-center rounded-md px-3 py-2.5 transition-colors duration-200',
+                        isActive
+                          ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                          : 'text-sidebar-foreground hover:bg-sidebar-accent/40 hover:text-sidebar-accent-foreground'
+                      )}
+                    >
+                      <Puzzle className="mr-3 size-4 shrink-0" />
+                      <span className="truncate">{page.title}</span>
+                    </NavLink>
+                  )
+                })}
+              </div>
+            ) : null}
           </nav>
+          <ExtensionSlot
+            name="main.sidebar.footer"
+            className="w-full flex-col items-stretch border-t border-sidebar-border p-3"
+          />
         </aside>
         <div className="h-12" />
       </>
@@ -180,7 +214,38 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
             </NavLink>
           )
         })}
+        {extensionPages.length > 0 ? (
+          <div className="pt-3">
+            <p className="px-3 pb-1 text-[11px] font-medium text-muted-foreground">
+              {t('extensions.navGroupLabel')}
+            </p>
+            {extensionPages.map((page: RegisteredPage): JSX.Element => {
+              const isActive: boolean = location.pathname === page.routePath
+              return (
+                <NavLink
+                  key={page.id}
+                  to={page.routePath}
+                  draggable={false}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={cn(
+                    'relative flex w-full items-center rounded-md px-3 py-2 transition-colors duration-200',
+                    isActive
+                      ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                      : 'text-sidebar-foreground hover:bg-sidebar-accent/40 hover:text-sidebar-accent-foreground'
+                  )}
+                >
+                  <Puzzle className="mr-3 h-4 w-4 shrink-0" />
+                  <span className="truncate">{page.title}</span>
+                </NavLink>
+              )
+            })}
+          </div>
+        ) : null}
       </nav>
+      <ExtensionSlot
+        name="main.sidebar.footer"
+        className="w-full flex-col items-stretch border-t border-sidebar-border px-3 pt-3"
+      />
     </aside>
   )
 }

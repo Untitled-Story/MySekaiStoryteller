@@ -43,6 +43,7 @@ import { loadPlaybackFontFamily } from '@/settings/fonts'
 import { getDataPath } from '@/workspace/api'
 import { describeError, logger } from '@/lib/logger'
 import { applyAppLanguage, i18n } from '@/i18n'
+import { ExtensionSlot, extensionHost } from '@/extensions'
 import { useTranslation } from 'react-i18next'
 
 export type PlayerStoryInput = {
@@ -407,7 +408,45 @@ export default function App({
       effectLibrary = null
       dispatcher = new StoryDispatcher(runtime, {
         onEvent: (event) => {
+          if (event.type === 'story:start') {
+            extensionHost.setPlaybackState({
+              status: 'running',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:pause') {
+            extensionHost.setPlaybackState({
+              status: 'paused',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:resume') {
+            extensionHost.setPlaybackState({
+              status: 'running',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:complete') {
+            extensionHost.setPlaybackState({
+              status: 'completed',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:cancel') {
+            extensionHost.setPlaybackState({
+              status: 'cancelled',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:error') {
+            extensionHost.setPlaybackState({
+              status: 'failed',
+              projectName: currentStoryInput.projectName
+            })
+          }
           if (event.type === 'snippet:start' || event.type === 'snippet:complete') {
+            if (event.type === 'snippet:start') {
+              extensionHost.setPlaybackState({
+                status: 'running',
+                projectName: currentStoryInput.projectName,
+                currentSnippetId: event.snippet.id ?? null
+              })
+            }
             logger.debug(`player.${event.type.replace(':', '_')}`, {
               snippetId: event.snippet.id,
               snippetType: event.snippet.type,
@@ -531,6 +570,11 @@ export default function App({
         data-player-stage="16:9"
       >
         <div ref={stageRef} className="absolute inset-0 overflow-hidden" />
+        <ExtensionSlot
+          name="player.overlay"
+          projectName={storyInput?.projectName ?? projectName}
+          className="pointer-events-none absolute inset-0"
+        />
         {(loadState.status === 'error' || modelLoadState.status === 'error') && (
           <div className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm whitespace-pre-wrap text-white/70">
             {errorMessage(loadState, modelLoadState)}

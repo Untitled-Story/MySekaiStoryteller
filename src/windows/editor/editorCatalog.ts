@@ -12,7 +12,8 @@ import {
   Sparkles,
   UserRound,
   WandSparkles,
-  Eraser
+  Eraser,
+  Puzzle
 } from 'lucide-react'
 import { getBuiltinSnippetDefinition } from '@/story'
 import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
@@ -60,7 +61,8 @@ export const NODE_PRESENTATIONS: Record<EditorNode['type'], NodePresentation> = 
   ScreenFadeOut: { icon: CircleDot, tone: 'scene' },
   ScreenFadeIn: { icon: CircleDot, tone: 'scene' },
   ApplyEffect: { icon: WandSparkles, tone: 'overlay' },
-  RemoveEffect: { icon: Eraser, tone: 'overlay' }
+  RemoveEffect: { icon: Eraser, tone: 'overlay' },
+  ext: { icon: Puzzle, tone: 'parallel' }
 }
 
 export const TONE_CLASS_NAMES: Record<NodeTone, string> = {

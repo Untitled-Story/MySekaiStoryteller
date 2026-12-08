@@ -6,6 +6,7 @@ import { createStoryScene } from './scene'
 import { StoryPlaybackClock } from './playbackClock'
 import type { ResolvedAsset, StoryModelInstance, StoryRuntime } from './types'
 import { createBuiltinVisualEffectRegistry, type StoryVisualEffectRegistry } from './vfx'
+import { listExtensionVisualEffects } from './extensionHooks'
 import type { StoryEffectLibrary } from './natsume/library'
 
 export type CreateStoryRuntimeOptions = {
@@ -29,7 +30,7 @@ export function createStoryRuntime({
   modelRegistry,
   models = [],
   effects,
-  visualEffects = createBuiltinVisualEffectRegistry(effects),
+  visualEffects = createStoryVisualEffectRegistry(effects),
   fontFamily
 }: CreateStoryRuntimeOptions): StoryRuntime {
   const modelMap = new Map<string, StoryModelInstance>()
@@ -135,4 +136,16 @@ export function destroyStoryRuntime(runtime: StoryRuntime): void {
     model.destroy({ children: true })
   }
   runtime.models.clear()
+}
+
+function createStoryVisualEffectRegistry(effects?: StoryEffectLibrary): StoryVisualEffectRegistry {
+  const registry: StoryVisualEffectRegistry = createBuiltinVisualEffectRegistry(effects)
+  for (const entry of listExtensionVisualEffects()) {
+    try {
+      registry.register(entry)
+    } catch {
+      // Ignore faulty extension VFX registrations so playback still starts.
+    }
+  }
+  return registry
 }

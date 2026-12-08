@@ -1,5 +1,10 @@
 import { i18n } from '@/i18n'
-import type { BuiltinSnippetDefinition, SnippetData } from '@/story'
+import {
+  formatExtensionSnippetKey,
+  getExtensionSnippetHandler,
+  type BuiltinSnippetDefinition,
+  type SnippetData
+} from '@/story'
 import type { ProjectAssetKind } from '@/project/assets'
 
 const CATEGORY_KEYS: Record<BuiltinSnippetDefinition['category'], string> = {
@@ -126,6 +131,23 @@ export function localizeSnippetSummary(snippet: SnippetData): string {
       return `${localizeEffectType(snippet.data.effect.type)} · ${localizeEffectTarget(snippet.data.target)}`
     case 'RemoveEffect':
       return `${snippet.data.effectId} · ${snippet.data.duration}s`
+    case 'ext': {
+      const handler = getExtensionSnippetHandler(snippet.extension, snippet.name)
+      if (handler?.summary) {
+        try {
+          return handler.summary(snippet)
+        } catch {
+          // Fall back to qualified name if extension summary throws.
+        }
+      }
+      const qualified = formatExtensionSnippetKey(snippet.extension, snippet.name)
+      return handler
+        ? qualified
+        : i18n.t('extensions.missingSnippetPlaceholder', {
+            name: qualified,
+            defaultValue: `${qualified} (missing)`
+          })
+    }
   }
 }
 

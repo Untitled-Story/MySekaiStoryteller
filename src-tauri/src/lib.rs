@@ -1,7 +1,7 @@
 mod commands;
 mod protocol;
 
-use commands::{diagnostics, file_open, project, settings, window};
+use commands::{diagnostics, extensions, file_open, project, settings, window};
 use log::LevelFilter;
 #[cfg(desktop)]
 use std::path::PathBuf;
@@ -114,6 +114,19 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             diagnostics::prepare_diagnostic_bundle,
             diagnostics::export_diagnostic_bundle,
+            extensions::inspect_extension_package,
+            extensions::inspect_extension_directory,
+            extensions::install_extension_package,
+            extensions::install_dev_extension,
+            extensions::reload_extensions,
+            extensions::list_extensions,
+            extensions::set_extension_enabled,
+            extensions::uninstall_extension,
+            extensions::get_extension_storage,
+            extensions::set_extension_storage,
+            extensions::extension_http_fetch,
+            extensions::extension_http_fetch_stream,
+            extensions::import_project_asset_bytes,
             settings::get_settings,
             settings::save_settings,
             file_open::get_pending_project_imports,

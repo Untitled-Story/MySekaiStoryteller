@@ -95,6 +95,7 @@ pub fn create_project(app: AppHandle, project_name: String) -> Result<(), String
             backgrounds: 0,
             voices: 0,
         }),
+        requires: Vec::new(),
     };
     write_metadata(&project_path, &metadata)?;
     write_default_project_files(&project_path)?;

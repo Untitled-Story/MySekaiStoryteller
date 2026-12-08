@@ -126,6 +126,12 @@ export const NatsumeEffectSchema = z.object({
     .optional()
 })
 
+export const ExtensionVisualEffectSchema = z.object({
+  type: z.literal('Ext'),
+  name: z.string().min(1),
+  config: z.unknown().default({})
+})
+
 export const VisualEffectSchema = z.discriminatedUnion('type', [
   GrayscaleEffectSchema,
   BlurEffectSchema,
@@ -134,7 +140,8 @@ export const VisualEffectSchema = z.discriminatedUnion('type', [
   ColorOverlayEffectSchema,
   HologramEffectSchema,
   TriangleParticlesEffectSchema,
-  NatsumeEffectSchema
+  NatsumeEffectSchema,
+  ExtensionVisualEffectSchema
 ])
 
 export const ChangeLayoutModeSnippetSchema = SnippetBaseSchema.extend({
@@ -263,6 +270,13 @@ export const RemoveEffectSnippetSchema = SnippetBaseSchema.extend({
   })
 })
 
+export const ExtensionSnippetSchema = SnippetBaseSchema.extend({
+  type: z.literal('ext'),
+  extension: z.string().min(1),
+  name: z.string().min(1),
+  data: z.unknown().default({})
+})
+
 export const LeafSnippetSchemas = [
   ChangeLayoutModeSnippetSchema,
   ChangeBackgroundImageSnippetSchema,
@@ -277,7 +291,8 @@ export const LeafSnippetSchemas = [
   ScreenFadeOutSnippetSchema,
   ScreenFadeInSnippetSchema,
   ApplyEffectSnippetSchema,
-  RemoveEffectSnippetSchema
+  RemoveEffectSnippetSchema,
+  ExtensionSnippetSchema
 ] as const
 
 export const LeafSnippetSchema = z.discriminatedUnion('type', LeafSnippetSchemas)
@@ -299,6 +314,8 @@ export type ColorOverlayEffectData = z.output<typeof ColorOverlayEffectSchema>
 export type HologramEffectData = z.output<typeof HologramEffectSchema>
 export type TriangleParticlesEffectData = z.output<typeof TriangleParticlesEffectSchema>
 export type NatsumeEffectData = z.output<typeof NatsumeEffectSchema>
+export type ExtensionVisualEffectData = z.output<typeof ExtensionVisualEffectSchema>
+export type ExtensionSnippetData = z.output<typeof ExtensionSnippetSchema>
 export type SnippetBaseData = z.output<typeof SnippetBaseSchema>
 export type LeafSnippetData = z.output<typeof LeafSnippetSchema>
 export type LeafSnippetInput = z.input<typeof LeafSnippetSchema>

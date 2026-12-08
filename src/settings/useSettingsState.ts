@@ -30,6 +30,7 @@ export type SettingsHook = {
   onboarding: OnboardingSettings
   interaction: InteractionSettings
   updates: UpdateSettings
+  developerMode: boolean
   workspaceDir: string | null
   setLanguage: (language: AppLanguage) => void
   setFollowSystem: (follow: boolean) => void
@@ -42,6 +43,7 @@ export type SettingsHook = {
   setInteraction: (value: InteractionSettings) => void
   setFullscreenMode: (value: boolean) => void
   setUpdates: (value: UpdateSettings) => void
+  setDeveloperMode: (value: boolean) => void
   setWorkspaceDir: (dir: string) => void
 }
 
@@ -78,6 +80,7 @@ export function useSettingsState(): SettingsHook {
   const [onboarding, setOnboarding] = useState<OnboardingSettings>(DEFAULT_ONBOARDING)
   const [interactionState, setInteractionState] = useState<InteractionSettings>(DEFAULT_INTERACTION)
   const [updates, setUpdates] = useState<UpdateSettings>(DEFAULT_UPDATES)
+  const [developerMode, setDeveloperMode] = useState<boolean>(false)
   const [loaded, setLoaded] = useState(false)
   const [persistenceReady, setPersistenceReady] = useState(false)
 
@@ -125,6 +128,7 @@ export function useSettingsState(): SettingsHook {
           lastCheckedAt: stored.updates?.lastCheckedAt ?? DEFAULT_UPDATES.lastCheckedAt,
           skippedVersion: stored.updates?.skippedVersion
         })
+        setDeveloperMode(Boolean(stored.developerMode))
         setWorkspaceDirState(stored.workspaceDir ?? null)
         setPersistenceReady(true)
         setLoaded(true)
@@ -158,6 +162,7 @@ export function useSettingsState(): SettingsHook {
         event.payload.onboarding
       )
       setLanguage(normalizeAppLanguage(event.payload.language))
+      setDeveloperMode(Boolean(event.payload.developerMode))
       setOnboarding((current: OnboardingSettings): OnboardingSettings => {
         if (
           current.mainTourCompleted === nextOnboarding.mainTourCompleted &&
@@ -197,6 +202,7 @@ export function useSettingsState(): SettingsHook {
       onboarding,
       interaction: interactionState,
       updates,
+      developerMode,
       workspaceDir: workspaceDir ?? undefined
     }
 
@@ -211,6 +217,7 @@ export function useSettingsState(): SettingsHook {
     onboarding,
     interactionState,
     updates,
+    developerMode,
     workspaceDir,
     loaded,
     persistenceReady,
@@ -226,6 +233,7 @@ export function useSettingsState(): SettingsHook {
     onboarding,
     interaction: interactionState,
     updates,
+    developerMode,
     workspaceDir,
     setLanguage,
     setFollowSystem: (follow) =>
@@ -262,6 +270,7 @@ export function useSettingsState(): SettingsHook {
         fullscreenMode: value
       })),
     setUpdates,
+    setDeveloperMode,
     setWorkspaceDir: (dir: string): void => {
       // Persist immediately so backend project commands never race with the
       // debounced settings effect (critical on first-run / clear-data mobile).
@@ -278,6 +287,7 @@ export function useSettingsState(): SettingsHook {
         onboarding,
         interaction: interactionState,
         updates,
+        developerMode,
         workspaceDir: dir
       }
       void saveSettings(payload)

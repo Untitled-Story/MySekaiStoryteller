@@ -26,6 +26,13 @@ pub struct AssetsSummary {
     pub voices: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectExtensionRequirement {
+    pub id: String,
+    pub range: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectMetadata {
@@ -35,6 +42,8 @@ pub struct ProjectMetadata {
     pub pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assets_summary: Option<AssetsSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ProjectExtensionRequirement>,
 }
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {

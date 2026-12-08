@@ -4,6 +4,7 @@ import { Application } from 'pixi.js'
 import { LoaderCircle, Pause, Play, RotateCcw, Square } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/style'
+import { ExtensionSlot } from '@/extensions'
 import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { describeError as describeLogError, logger } from '@/lib/logger'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
@@ -504,6 +505,11 @@ export function EditorPreview({
         >
           <div className="relative aspect-video overflow-hidden">
             <div ref={stageRef} className="absolute inset-0" />
+            <ExtensionSlot
+              name="editor.preview.overlay"
+              projectName={input.projectName}
+              className="pointer-events-none absolute inset-0"
+            />
             <div className="pointer-events-none absolute inset-[7%] border border-white/12">
               <div className="absolute inset-y-0 left-1/3 border-l border-white/10" />
               <div className="absolute inset-y-0 left-2/3 border-l border-white/10" />

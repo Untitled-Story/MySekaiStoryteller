@@ -7,6 +7,7 @@ import type {
 } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useLongPressContextMenu } from '@/hooks/useLongPressContextMenu'
+import { ExtensionSlot, useExtensionSnapshot, type RegisteredSnippetTemplate } from '@/extensions'
 import type { LucideIcon } from 'lucide-react'
 import {
   ArrowDown,
@@ -23,6 +24,7 @@ import {
   LibraryBig,
   Play,
   Plus,
+  Puzzle,
   Search,
   Trash2,
   UserPlus,
@@ -121,6 +123,7 @@ export function EditorSidebar({
   onSelectAsset,
   onAddDialogOpenChange,
   onAddSnippet,
+  onAddExtensionSnippet,
   onImportAsset,
   onRegisterModel
 }: {
@@ -149,6 +152,7 @@ export function EditorSidebar({
   onSelectAsset: (selection: EditorAssetSelection) => void
   onAddDialogOpenChange: (open: boolean) => void
   onAddSnippet: (type: AddableSnippetType) => void
+  onAddExtensionSnippet?: (template: RegisteredSnippetTemplate) => void
   onImportAsset: (kind: Exclude<ProjectAssetKind, 'models'>) => void
   onRegisterModel: () => void
 }): JSX.Element {
@@ -262,6 +266,11 @@ export function EditorSidebar({
         assets={assets}
         onOpenChange={onAddDialogOpenChange}
         onAdd={onAddSnippet}
+        onAddExtensionSnippet={onAddExtensionSnippet}
+      />
+      <ExtensionSlot
+        name="editor.sidebar.footer"
+        className="shrink-0 flex-col items-stretch border-t px-3 py-2"
       />
     </aside>
   )
@@ -1347,20 +1356,31 @@ function AddSnippetDialog({
   open,
   assets,
   onOpenChange,
-  onAdd
+  onAdd,
+  onAddExtensionSnippet
 }: {
   open: boolean
   assets: ProjectAssets
   onOpenChange: (open: boolean) => void
   onAdd: (type: AddableSnippetType) => void
+  onAddExtensionSnippet?: (template: RegisteredSnippetTemplate) => void
 }): JSX.Element {
   const { t } = useTranslation()
+  const extensionSnapshot = useExtensionSnapshot()
   const desktopRuntime: boolean = isDesktopRuntime()
   const searchInputRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState<string>('')
   const normalizedQuery: string = query.trim().toLocaleLowerCase()
+  const filteredExtensionTemplates: readonly RegisteredSnippetTemplate[] =
+    extensionSnapshot.snippetTemplates.filter((template: RegisteredSnippetTemplate): boolean => {
+      if (!normalizedQuery) return true
+      return `${template.label} ${template.description ?? ''} ${template.extensionId} ${template.name}`
+        .toLocaleLowerCase()
+        .includes(normalizedQuery)
+    })
   const filteredDefinitions: readonly BuiltinSnippetDefinition[] = builtinSnippetDefinitions.filter(
     (definition: BuiltinSnippetDefinition): boolean => {
+      if (definition.type === 'ext') return false
       if (!normalizedQuery) return true
       return [
         definition.type,
@@ -1501,67 +1521,105 @@ function AddSnippetDialog({
           </div>
         ) : null}
         <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-1 scrollbar-thin scrollbar-thumb-muted-foreground/25 scrollbar-track-transparent">
-          {categories.length > 0 ? (
-            categories.map((category: string): JSX.Element => {
-              const definitions: readonly BuiltinSnippetDefinition[] = filteredDefinitions.filter(
-                (definition): boolean => definition.category === category
-              )
-              return (
-                <section key={category}>
+          {categories.length > 0 || filteredExtensionTemplates.length > 0 ? (
+            <>
+              {categories.map((category: string): JSX.Element => {
+                const definitions: readonly BuiltinSnippetDefinition[] = filteredDefinitions.filter(
+                  (definition): boolean => definition.category === category
+                )
+                return (
+                  <section key={category}>
+                    <p className="mb-2 text-xs font-medium text-muted-foreground">
+                      {localizeSnippetCategory(definitions[0].category)}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {definitions.map((definition): JSX.Element => {
+                        const presentation: NodePresentation = NODE_PRESENTATIONS[definition.type]
+                        const Icon: LucideIcon = presentation.icon
+                        const missingAssetKinds: StoryAssetKind[] = missingAssetKindsFor(definition)
+                        const unavailableMessage: string = missingAssetKinds
+                          .map((kind: StoryAssetKind): string => localizeAssetKind(kind))
+                          .join('、')
+                        return (
+                          <button
+                            key={definition.type}
+                            type="button"
+                            data-snippet-option={definition.type}
+                            data-tour={definition.type === 'Talk' ? 'editor-add-talk' : undefined}
+                            className="flex min-w-0 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
+                            disabled={missingAssetKinds.length > 0}
+                            title={
+                              missingAssetKinds.length > 0
+                                ? t('editor.addRequiredAssets', { kinds: unavailableMessage })
+                                : undefined
+                            }
+                            onClick={(): void => onAdd(definition.type)}
+                            onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>): void =>
+                              handleDefinitionKeyDown(event, definition.type)
+                            }
+                          >
+                            <span
+                              className={cn(
+                                'flex size-8 shrink-0 items-center justify-center rounded-sm',
+                                TONE_CLASS_NAMES[presentation.tone]
+                              )}
+                            >
+                              <Icon className="size-4" />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-medium">
+                                {definition.label}
+                              </span>
+                              <span className="mt-0.5 block text-xs leading-4 text-muted-foreground">
+                                {missingAssetKinds.length > 0
+                                  ? t('editor.requiresAssets', { kinds: unavailableMessage })
+                                  : localizeSnippetDescription(definition)}
+                              </span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
+                )
+              })}
+              {filteredExtensionTemplates.length > 0 && onAddExtensionSnippet ? (
+                <section key="extensions">
                   <p className="mb-2 text-xs font-medium text-muted-foreground">
-                    {localizeSnippetCategory(definitions[0].category)}
+                    {t('extensions.snippetCategory')}
                   </p>
                   <div className="grid grid-cols-2 gap-2">
-                    {definitions.map((definition): JSX.Element => {
-                      const presentation: NodePresentation = NODE_PRESENTATIONS[definition.type]
-                      const Icon: LucideIcon = presentation.icon
-                      const missingAssetKinds: StoryAssetKind[] = missingAssetKindsFor(definition)
-                      const unavailableMessage: string = missingAssetKinds
-                        .map((kind: StoryAssetKind): string => localizeAssetKind(kind))
-                        .join('、')
-                      return (
+                    {filteredExtensionTemplates.map(
+                      (template: RegisteredSnippetTemplate): JSX.Element => (
                         <button
-                          key={definition.type}
+                          key={template.id}
                           type="button"
-                          data-snippet-option={definition.type}
-                          data-tour={definition.type === 'Talk' ? 'editor-add-talk' : undefined}
-                          className="flex min-w-0 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
-                          disabled={missingAssetKinds.length > 0}
-                          title={
-                            missingAssetKinds.length > 0
-                              ? t('editor.addRequiredAssets', { kinds: unavailableMessage })
-                              : undefined
-                          }
-                          onClick={(): void => onAdd(definition.type)}
-                          onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>): void =>
-                            handleDefinitionKeyDown(event, definition.type)
-                          }
+                          className="flex min-w-0 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                          onClick={(): void => onAddExtensionSnippet(template)}
                         >
                           <span
                             className={cn(
                               'flex size-8 shrink-0 items-center justify-center rounded-sm',
-                              TONE_CLASS_NAMES[presentation.tone]
+                              TONE_CLASS_NAMES.parallel
                             )}
                           >
-                            <Icon className="size-4" />
+                            <Puzzle className="size-4" />
                           </span>
                           <span className="min-w-0">
                             <span className="block truncate text-sm font-medium">
-                              {definition.label}
+                              {template.label}
                             </span>
-                            <span className="mt-0.5 block text-xs leading-4 text-muted-foreground">
-                              {missingAssetKinds.length > 0
-                                ? t('editor.requiresAssets', { kinds: unavailableMessage })
-                                : localizeSnippetDescription(definition)}
+                            <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
+                              {template.description || template.extensionId}
                             </span>
                           </span>
                         </button>
                       )
-                    })}
+                    )}
                   </div>
                 </section>
-              )
-            })
+              ) : null}
+            </>
           ) : (
             <p className="py-8 text-center text-sm text-muted-foreground">
               {t('editor.noMatchingSnippets')}

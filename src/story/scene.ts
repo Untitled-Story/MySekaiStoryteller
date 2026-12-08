@@ -610,11 +610,17 @@ export function createStoryScene({
       overlay.visible = false
     },
     async applyEffect(options: StoryApplyEffectOptions): Promise<void> {
+      const effectName: string =
+        options.effect.type === 'Ext' ? options.effect.name : options.effect.type
+      const config: unknown = options.effect.type === 'Ext' ? options.effect.config : options.effect
+      if (options.effect.type === 'Ext' && !visualEffects.has(effectName)) {
+        return
+      }
       await visualEffectManager.apply({
         effectId: options.effectId,
-        effectName: options.effect.type,
+        effectName,
         target: options.target,
-        config: options.effect,
+        config,
         durationMs: secondsToMs(options.duration),
         blocking: options.blocking,
         signal: options.signal
