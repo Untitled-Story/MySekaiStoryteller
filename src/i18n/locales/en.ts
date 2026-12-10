@@ -231,6 +231,9 @@ export const en: LocaleShape = {
       'Higher values improve clarity and use more resources. Recommended: 0.5–2.0.',
     precisionAuto: 'Auto',
     font: 'Font',
+    idleFloat: 'Float static portraits',
+    idleFloatDescription:
+      'Gently moves static portraits up and down so they do not stand perfectly still.',
     fontDescription:
       'Font used for playback text. Put custom fonts in the data folder’s fonts directory.',
     defaultFont: 'Default font',

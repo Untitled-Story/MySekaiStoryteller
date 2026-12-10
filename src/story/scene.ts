@@ -1,5 +1,5 @@
 import { AlphaFilter, Assets, Container, Graphics, Sprite, Text } from 'pixi.js'
-import type { Application, Filter, Texture } from 'pixi.js'
+import type { Application, Filter, Texture, Ticker } from 'pixi.js'
 import type { BackgroundAsset, VoiceAsset } from '@/project/assets'
 import type {
   ResolvedAsset,
@@ -59,6 +59,8 @@ export type CreateStorySceneOptions = {
   resolveVoiceUrl(voiceKey: string): ResolvedAsset<VoiceAsset>
   visualEffects?: StoryVisualEffectRegistry
   fontFamily?: string
+  /** Floats static portraits up and down. */
+  idleFloat?: boolean
 }
 
 const LAYER_Z_INDEX: Record<StoryLayerName, number> = {
@@ -208,7 +210,8 @@ export function createStoryScene({
   resolveBackgroundUrl,
   resolveVoiceUrl,
   visualEffects = createBuiltinVisualEffectRegistry(),
-  fontFamily = DEFAULT_PLAYBACK_FONT_FAMILY
+  fontFamily = DEFAULT_PLAYBACK_FONT_FAMILY,
+  idleFloat = false
 }: CreateStorySceneOptions): StorySceneApi {
   app.stage.sortableChildren = true
 
@@ -259,6 +262,23 @@ export function createStoryScene({
     relayoutScene()
   }
   app.renderer.on('resize', handleRendererResize)
+
+  if (idleFloat) {
+    let elapsedMs: number = 0
+    const floatStaticPortraits = (ticker: Ticker): void => {
+      // The ticker stops while the story is paused, so the portraits hold still with it.
+      elapsedMs += Math.min(ticker.deltaMS, IDLE_FLOAT_MAX_FRAME_MS)
+      for (const instance of models.values()) {
+        if (instance.model instanceof StaticModelSprite) {
+          applyIdleFloat(instance.model, instance.key, elapsedMs, app.screen.height)
+        }
+      }
+    }
+    app.ticker.add(floatStaticPortraits)
+    disposers.add((): void => {
+      app.ticker.remove(floatStaticPortraits)
+    })
+  }
 
   const pixi: StoryPixiAccessApi = {
     app,
@@ -910,6 +930,48 @@ function moveSpeedToMs(moveSpeed: MoveSpeed): number {
     [MoveSpeed.Fast]: 300,
     [MoveSpeed.Immediate]: 0
   }[moveSpeed]
+}
+
+/** Peak distance a static portrait floats from its place, as a share of the stage height. */
+const IDLE_FLOAT_AMPLITUDE: number = 0.008
+const IDLE_FLOAT_PERIOD_MS: number = 4200
+// A resumed ticker can report the whole paused interval; cap it so the float does not jump.
+const IDLE_FLOAT_MAX_FRAME_MS: number = 50
+
+const idleFloatPhases: WeakMap<StaticModelSprite, number> = new WeakMap()
+
+/** Each portrait starts at its own point of the wave, so several of them do not move in unison. */
+function getIdleFloatPhaseMs(model: StaticModelSprite, key: string): number {
+  const known: number | undefined = idleFloatPhases.get(model)
+  if (known !== undefined) return known
+
+  let phaseMs: number = 0
+  for (let index: number = 0; index < key.length; index += 1) {
+    phaseMs = (phaseMs * 31 + key.charCodeAt(index)) % IDLE_FLOAT_PERIOD_MS
+  }
+  idleFloatPhases.set(model, phaseMs)
+  return phaseMs
+}
+
+/**
+ * Offsets the portrait with a sine wave, which eases in and out at both ends. It uses the pivot
+ * rather than the position, so moves and layout, which own the position, are not disturbed.
+ */
+function applyIdleFloat(
+  model: StaticModelSprite,
+  key: string,
+  elapsedMs: number,
+  stageHeight: number
+): void {
+  if (model.scale.y <= 0) {
+    model.pivot.y = 0
+    return
+  }
+
+  const angle: number =
+    ((elapsedMs + getIdleFloatPhaseMs(model, key)) / IDLE_FLOAT_PERIOD_MS) * Math.PI * 2
+  const offset: number = Math.sin(angle) * IDLE_FLOAT_AMPLITUDE * stageHeight
+  model.pivot.y = -offset / model.scale.y
 }
 
 function getStageSize(app: Application): [number, number] {

@@ -22,6 +22,8 @@ pub struct PlaybackSettings {
     pub render_precision: RenderPrecision,
     #[serde(default)]
     pub font: PlaybackFontSettings,
+    #[serde(default = "default_idle_float")]
+    pub idle_float: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,6 +184,7 @@ impl Default for PlaybackSettings {
             memory_size_mb: default_memory_size_mb(),
             render_precision: RenderPrecision::default(),
             font: PlaybackFontSettings::default(),
+            idle_float: default_idle_float(),
         }
     }
 }
@@ -237,6 +240,10 @@ fn default_manual_theme() -> String {
 
 fn default_memory_size_mb() -> u32 {
     128
+}
+
+fn default_idle_float() -> bool {
+    true
 }
 
 fn shortcut(key: &str, primary: bool) -> ShortcutBinding {
