@@ -177,6 +177,7 @@ export const en: LocaleShape = {
     groupCollabo: 'Collaboration',
     noResults: 'No models match your search.',
     loadFailed: 'Could not load the model list from sekai.best',
+    loading: 'Loading models…',
     preview: 'Preview',
     previewAria: 'Preview {{name}}',
     previewing: 'Downloading preview… {{completed}} / {{total}}',

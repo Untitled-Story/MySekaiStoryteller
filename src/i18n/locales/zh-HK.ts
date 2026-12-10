@@ -168,6 +168,7 @@ export const zhHK: LocaleShape = {
     groupCollabo: '聯動',
     noResults: '沒有符合搜尋條件的模型。',
     loadFailed: '無法從 sekai.best 載入模型列表',
+    loading: '正在載入模型列表…',
     preview: '預覽',
     previewAria: '預覽 {{name}}',
     previewing: '正在下載預覽… {{completed}} / {{total}}',

@@ -1,7 +1,7 @@
 import type { ChangeEvent, JSX } from 'react'
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Box, Check, Download, Eye, RefreshCw, Search } from 'lucide-react'
+import { Box, Check, Download, Eye, LoaderCircle, RefreshCw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Toast, type ToastVariant } from '@/components/ui/Toast'
@@ -52,6 +52,8 @@ type Notice = {
 const GROUP_FILTERS: readonly GroupFilter[] = ['all', 'main', 'sub', 'collabo']
 /** Rows are mounted in batches as the list is scrolled, so opening the page stays responsive. */
 const ROW_BATCH_SIZE: number = 60
+/** How long the page stays blank before it shows a loading indicator. */
+const LOADING_INDICATOR_DELAY_MS: number = 300
 
 function rowKeyOf(model: SekaiModelItem): string {
   return `${model.modelPath}/${model.modelFile}`
@@ -250,7 +252,7 @@ export default function ModelDownloadPage(): JSX.Element {
   }
 
   // Nothing is drawn until everything has loaded; the page then fades in as a whole.
-  if (!registryLoaded || (models === null && !loadFailed)) return <div className="h-full" />
+  if (!registryLoaded || (models === null && !loadFailed)) return <LoadingIndicator />
 
   return (
     <div className="flex h-full animate-in select-none flex-col duration-150 fade-in-0 motion-reduce:animate-none">
@@ -474,6 +476,34 @@ export default function ModelDownloadPage(): JSX.Element {
           onDismiss={(): void => setNotice(null)}
         />
       )}
+    </div>
+  )
+}
+
+/** Stays blank for a moment, so a quick load does not flash, then shows that the page is loading. */
+function LoadingIndicator(): JSX.Element {
+  const { t } = useTranslation()
+  const [visible, setVisible] = useState<boolean>(false)
+
+  useEffect((): (() => void) => {
+    const timer: number = window.setTimeout(
+      (): void => setVisible(true),
+      LOADING_INDICATOR_DELAY_MS
+    )
+    return (): void => window.clearTimeout(timer)
+  }, [])
+
+  return (
+    <div className="flex h-full items-center justify-center">
+      {visible ? (
+        <div
+          className="flex animate-in flex-col items-center gap-3 text-sm text-muted-foreground duration-150 fade-in-0 motion-reduce:animate-none"
+          role="status"
+        >
+          <LoaderCircle className="size-6 animate-spin motion-reduce:animate-none" />
+          <span>{t('modelDownload.loading')}</span>
+        </div>
+      ) : null}
     </div>
   )
 }
