@@ -353,17 +353,19 @@ export function createStoryScene({
           const hasLastFrame: boolean = Boolean(
             nextModel.lastFrame.motion || nextModel.lastFrame.facial
           )
+          // Replaying a motion only rewrites parameters it has curves for, so removed
+          // parameters (e.g. ParamSize) must be reset to their defaults explicitly.
+          if (removedParameters) {
+            for (const paramId of Object.keys(previousModel.parameters)) {
+              if (!(paramId in nextModel.parameters)) resetModelParameter(modelKey, paramId)
+            }
+          }
           if (lastFrameChanged || (removedParameters && hasLastFrame)) {
             await this.playMotion({
               modelKey,
               motion: nextModel.lastFrame.motion ?? undefined,
               facial: nextModel.lastFrame.facial ?? undefined
             })
-          }
-          if (removedParameters && !hasLastFrame) {
-            for (const paramId of Object.keys(previousModel.parameters)) {
-              if (!(paramId in nextModel.parameters)) resetModelParameter(modelKey, paramId)
-            }
           }
           const changedParameters = Object.entries(nextModel.parameters).filter(
             ([paramId, value]: [string, number]): boolean =>
