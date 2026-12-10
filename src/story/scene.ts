@@ -157,6 +157,8 @@ type Live2DCoreModelLike = {
   getParameterValueById?: (id: unknown) => number
   setParamFloat?: (id: string, value: number, weight?: number) => unknown
   setParameterValueById?: (id: unknown, value: number, weight?: number) => unknown
+  getParameterIndex?: (id: unknown) => number
+  getParameterDefaultValue?: (index: number) => number | undefined
   parameters?: {
     ids: string[]
     values: Float32Array
@@ -356,9 +358,9 @@ export function createStoryScene({
           // Replaying a motion only rewrites parameters it has curves for, so removed
           // parameters (e.g. ParamSize) must be reset to their defaults explicitly.
           if (removedParameters) {
-            for (const paramId of Object.keys(previousModel.parameters)) {
+            Object.keys(previousModel.parameters).forEach((paramId: string): void => {
               if (!(paramId in nextModel.parameters)) resetModelParameter(modelKey, paramId)
-            }
+            })
           }
           if (lastFrameChanged || (removedParameters && hasLastFrame)) {
             await this.playMotion({
@@ -823,13 +825,15 @@ export function createStoryScene({
     const model: StoryModelDisplay = getModel(modelKey).model
     if (!isLive2DModel(model)) return
 
-    const parameters = getInternalModel(model).coreModel?.parameters
-    const parameterIndex: number = parameters?.ids.indexOf(paramId) ?? -1
-    setModelParameter(
-      model,
-      paramId,
-      parameterIndex >= 0 ? (parameters?.defaultValues[parameterIndex] ?? 0) : 0
-    )
+    const internalModel: Live2DInternalModelLike = getInternalModel(model)
+    const coreModel: Live2DCoreModelLike | undefined = internalModel.coreModel
+    const id: unknown = internalModel.getIdSafe?.(paramId) ?? paramId
+    const parameterIndex: number | undefined = coreModel?.getParameterIndex?.(id)
+    const defaultValue: number | undefined =
+      parameterIndex === undefined
+        ? undefined
+        : coreModel?.getParameterDefaultValue?.(parameterIndex)
+    setModelParameter(model, paramId, defaultValue ?? 0)
   }
 
   function getModel(modelKey: string): StoryModelInstance {
