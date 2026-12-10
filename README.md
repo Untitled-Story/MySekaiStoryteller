@@ -84,6 +84,7 @@ Notes:
 ## Acknowledgements
 
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
+- [sekai.best](https://sekai.best): the built-in model downloads use its Live2D model assets, with permission from its developers
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
 - Everyone who tests, contributes, and creates stories with MySekaiStoryteller
 

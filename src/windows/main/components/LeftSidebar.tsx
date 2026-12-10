@@ -3,7 +3,17 @@ import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import logo from '@/assets/logo.png'
 import type { LucideIcon } from 'lucide-react'
-import { BadgeInfo, BookOpen, Box, Folder, Menu, Puzzle, Settings, X } from 'lucide-react'
+import {
+  BadgeInfo,
+  BookOpen,
+  Box,
+  CloudDownload,
+  Folder,
+  Menu,
+  Puzzle,
+  Settings,
+  X
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
 import { ExtensionSlot, useExtensionPages, type RegisteredPage } from '@/extensions'
@@ -31,6 +41,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
     { to: '/', icon: BookOpen, label: t('nav.home') },
     { to: '/projects', icon: Folder, label: t('nav.projects') },
     { to: '/models', icon: Box, label: t('nav.models') },
+    { to: '/model-download', icon: CloudDownload, label: t('nav.modelDownload') },
     { to: '/extensions', icon: Puzzle, label: t('nav.extensions') },
     { to: '/settings', icon: Settings, label: t('nav.settings') },
     { to: '/about', icon: BadgeInfo, label: t('nav.about') }

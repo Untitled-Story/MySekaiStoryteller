@@ -27,10 +27,11 @@ import { SettingRow } from '@/windows/main/components/SettingRow'
 import { getDataFonts, getLogPath } from '@/workspace/api'
 import { open } from '@tauri-apps/plugin-dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
-import { FileArchive, FolderOpen, RefreshCw, RotateCcw } from 'lucide-react'
+import { FileArchive, FolderOpen, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { describeError, logger } from '@/lib/logger'
 import { exportPreparedDiagnosticBundle, type DiagnosticExportResult } from '@/lib/diagnostics'
 import { getRuntimePlatform, isMobileRuntime } from '@/lib/platform'
+import { clearSekaiModelCache, getSekaiModelCacheSize } from '@/modelDownload/api'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/style'
 
@@ -221,14 +222,14 @@ export default function SettingsPage(): JSX.Element {
         mobileRuntime && 'mobile-page-scrollbar'
       )}
     >
-      {!androidRuntime ? (
-        <>
-          <div className="mb-2 w-full max-w-2xl space-y-1">
-            <h2 className="text-2xl font-semibold leading-tight">{t('settings.storage')}</h2>
-            <p className="text-sm text-muted-foreground">{t('settings.storageDescription')}</p>
-          </div>
+      <div className="mb-2 w-full max-w-2xl space-y-1">
+        <h2 className="text-2xl font-semibold leading-tight">{t('settings.storage')}</h2>
+        <p className="text-sm text-muted-foreground">{t('settings.storageDescription')}</p>
+      </div>
 
-          <div className="w-full max-w-2xl divide-y divide-border">
+      <div className="w-full max-w-2xl divide-y divide-border">
+        {!androidRuntime ? (
+          <>
             <SettingRow
               title={t('settings.workspace')}
               description={workspaceDir ?? t('common.missing')}
@@ -244,9 +245,10 @@ export default function SettingsPage(): JSX.Element {
                 {t('common.open')}
               </Button>
             </SettingRow>
-          </div>
-        </>
-      ) : null}
+          </>
+        ) : null}
+        <ModelCacheRow />
+      </div>
 
       <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
         <h2 className="text-2xl font-semibold leading-tight">{t('settings.diagnostics')}</h2>
@@ -605,6 +607,78 @@ const SHORTCUT_COMMANDS: readonly ShortcutCommandDefinition[] = [
   ...EDITOR_SHORTCUT_COMMANDS,
   ...PLAYER_SHORTCUT_COMMANDS
 ]
+
+type ModelCacheStatus = 'idle' | 'clearing' | 'cleared' | 'error'
+
+/** Size of the sekai.best model cache with a button to clear it. */
+function ModelCacheRow(): JSX.Element {
+  const { t } = useTranslation()
+  const [bytes, setBytes] = useState<number | null>(null)
+  const [status, setStatus] = useState<ModelCacheStatus>('idle')
+
+  const refreshSize = useCallback((): void => {
+    getSekaiModelCacheSize().then(setBytes, (error: unknown): void =>
+      logger.error('settings.model_cache_size_failed', { error: describeError(error) })
+    )
+  }, [])
+
+  useEffect((): void => {
+    refreshSize()
+  }, [refreshSize])
+
+  async function clear(): Promise<void> {
+    setStatus('clearing')
+    try {
+      await clearSekaiModelCache()
+      setStatus('cleared')
+    } catch (error: unknown) {
+      logger.error('settings.model_cache_clear_failed', { error: describeError(error) })
+      setStatus('error')
+    } finally {
+      refreshSize()
+    }
+  }
+
+  return (
+    <SettingRow
+      title={t('settings.modelCache')}
+      description={t('settings.modelCacheDescription', {
+        size: bytes === null ? '…' : formatBytes(bytes)
+      })}
+    >
+      <div className="flex flex-col items-end gap-1.5">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={status === 'clearing' || bytes === 0}
+          onClick={(): void => void clear()}
+        >
+          <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+          {t('settings.clearModelCache')}
+        </Button>
+        {status === 'cleared' || status === 'error' ? (
+          <p
+            className={cn(
+              'max-w-72 text-right text-xs',
+              status === 'error' ? 'text-destructive' : 'text-muted-foreground'
+            )}
+            aria-live="polite"
+          >
+            {status === 'cleared'
+              ? t('settings.modelCacheCleared')
+              : t('settings.modelCacheClearFailed')}
+          </p>
+        ) : null}
+      </div>
+    </SettingRow>
+  )
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(0, Math.round(bytes / 1024))} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
 
 function ShortcutGroup({
   title,

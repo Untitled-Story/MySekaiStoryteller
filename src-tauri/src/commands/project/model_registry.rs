@@ -801,7 +801,7 @@ pub(crate) fn is_model_entry_json(entry: &Value) -> bool {
         || entry.get("moc").and_then(Value::as_str).is_some()
 }
 
-fn motion_catalog_from_json(entry: &Value) -> (Vec<String>, Vec<String>) {
+pub(crate) fn motion_catalog_from_json(entry: &Value) -> (Vec<String>, Vec<String>) {
     let groups = entry
         .get("FileReferences")
         .and_then(|references| references.get("Motions"))

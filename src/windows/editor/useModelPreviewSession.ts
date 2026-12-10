@@ -40,7 +40,7 @@ type ModelLayout = {
 
 export type ModelPreviewControls = {
   status: ModelPreviewStatus
-  /** False for a static portrait, which has no motion or facial to choose from. */
+  /** False when there is no motion or facial to choose from, as for a static portrait. */
   animated: boolean
   motions: readonly string[]
   facials: readonly string[]
@@ -291,7 +291,7 @@ export function useModelPreview({
     stageRef,
     controls: {
       status,
-      animated: !staticPortrait,
+      animated: !staticPortrait && (motions.length > 0 || facials.length > 0),
       motions,
       facials,
       motion,

@@ -1,7 +1,7 @@
 mod commands;
 mod protocol;
 
-use commands::{diagnostics, extensions, file_open, project, settings, window};
+use commands::{diagnostics, extensions, file_open, project, sekai_models, settings, window};
 use log::LevelFilter;
 #[cfg(desktop)]
 use std::path::PathBuf;
@@ -144,6 +144,11 @@ pub fn run() {
             project::model_registry::rename_global_model,
             project::model_registry::delete_global_model,
             project::model_registry::get_model_references,
+            sekai_models::list_sekai_models,
+            sekai_models::prepare_sekai_model_preview,
+            sekai_models::download_sekai_model,
+            sekai_models::get_sekai_model_cache_size,
+            sekai_models::clear_sekai_model_cache,
             project::metadata::get_projects,
             project::metadata::get_project_metadata,
             project::metadata::set_project_metadata,
