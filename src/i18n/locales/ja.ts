@@ -49,6 +49,8 @@ export const ja: typeof en = {
     projects: 'プロジェクト',
     models: 'モデル管理',
     modelDownload: 'モデルのダウンロード',
+    modelsShort: 'モデル',
+    modelDownloadShort: 'DL',
     extensions: '拡張機能',
     settings: '設定',
     about: 'このアプリについて',

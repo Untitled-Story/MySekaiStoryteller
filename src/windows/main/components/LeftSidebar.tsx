@@ -23,6 +23,8 @@ type SidebarNavItem = {
   to: string
   icon: LucideIcon
   label: string
+  /** Used where space is tight, such as the bottom bar; the full label stays the accessible name. */
+  shortLabel?: string
 }
 
 export type LeftSidebarMode = 'rail' | 'drawer' | 'bottom'
@@ -40,8 +42,13 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
   const navItems: readonly SidebarNavItem[] = [
     { to: '/', icon: BookOpen, label: t('nav.home') },
     { to: '/projects', icon: Folder, label: t('nav.projects') },
-    { to: '/models', icon: Box, label: t('nav.models') },
-    { to: '/model-download', icon: CloudDownload, label: t('nav.modelDownload') },
+    { to: '/models', icon: Box, label: t('nav.models'), shortLabel: t('nav.modelsShort') },
+    {
+      to: '/model-download',
+      icon: CloudDownload,
+      label: t('nav.modelDownload'),
+      shortLabel: t('nav.modelDownloadShort')
+    },
     { to: '/extensions', icon: Puzzle, label: t('nav.extensions') },
     { to: '/settings', icon: Settings, label: t('nav.settings') },
     { to: '/about', icon: BadgeInfo, label: t('nav.about') }
@@ -53,12 +60,13 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
         className="fixed inset-x-0 bottom-0 z-50 flex h-[calc(4.25rem+env(safe-area-inset-bottom))] items-stretch border-t border-sidebar-border/80 bg-sidebar/95 pt-2 text-sidebar-foreground shadow-[0_-8px_24px_rgb(0_0_0/0.06)] backdrop-blur-md pb-[env(safe-area-inset-bottom)] dark:shadow-[0_-8px_24px_rgb(0_0_0/0.28)]"
         aria-label={t('nav.mainNavigation')}
       >
-        {navItems.map(({ to, icon: Icon, label }) => {
+        {navItems.map(({ to, icon: Icon, label, shortLabel }) => {
           const isActive = location.pathname === to
           return (
             <NavLink
               key={to}
               to={to}
+              aria-label={label}
               data-tour={
                 to === '/projects'
                   ? 'main-projects'
@@ -76,7 +84,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
               )}
             >
               <Icon className="size-5" />
-              <span className="max-w-full truncate font-medium">{label}</span>
+              <span className="max-w-full truncate font-medium">{shortLabel ?? label}</span>
             </NavLink>
           )
         })}

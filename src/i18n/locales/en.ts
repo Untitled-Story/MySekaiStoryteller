@@ -54,6 +54,8 @@ export const en: LocaleShape = {
     projects: 'Projects',
     models: 'Model management',
     modelDownload: 'Model downloads',
+    modelsShort: 'Models',
+    modelDownloadShort: 'Download',
     extensions: 'Extensions',
     settings: 'Settings',
     about: 'About',

@@ -67,11 +67,16 @@ export default function SekaiModelPreviewDialog({
             compact ? 'h-[min(62dvh,36rem)]' : 'h-[min(65vh,32rem)]'
           )}
         >
-          {state.status === 'ready' ? (
-            <PreviewBody preview={state.preview} modelName={modelName} compact={compact} />
-          ) : (
-            <PreviewMessage state={state} />
-          )}
+          <div
+            key={state.status === 'ready' ? 'ready' : 'message'}
+            className="flex min-h-0 flex-1 animate-in flex-col duration-150 fade-in-0 motion-reduce:animate-none"
+          >
+            {state.status === 'ready' ? (
+              <PreviewBody preview={state.preview} modelName={modelName} compact={compact} />
+            ) : (
+              <PreviewMessage state={state} />
+            )}
+          </div>
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>

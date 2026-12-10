@@ -656,19 +656,20 @@ function ModelCacheRow(): JSX.Element {
           <Trash2 className="mr-1.5 h-3.5 w-3.5" />
           {t('settings.clearModelCache')}
         </Button>
-        {status === 'cleared' || status === 'error' ? (
-          <p
-            className={cn(
-              'max-w-72 text-right text-xs',
-              status === 'error' ? 'text-destructive' : 'text-muted-foreground'
-            )}
-            aria-live="polite"
-          >
-            {status === 'cleared'
-              ? t('settings.modelCacheCleared')
-              : t('settings.modelCacheClearFailed')}
-          </p>
-        ) : null}
+        <p
+          className={cn(
+            'min-h-4 max-w-72 text-right text-xs transition-opacity duration-150 motion-reduce:transition-none',
+            status === 'error' ? 'text-destructive' : 'text-muted-foreground',
+            status === 'cleared' || status === 'error' ? 'opacity-100' : 'opacity-0'
+          )}
+          aria-live="polite"
+        >
+          {status === 'cleared'
+            ? t('settings.modelCacheCleared')
+            : status === 'error'
+              ? t('settings.modelCacheClearFailed')
+              : null}
+        </p>
       </div>
     </SettingRow>
   )

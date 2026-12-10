@@ -46,6 +46,8 @@ export const zhCN = {
     projects: '项目',
     models: '模型管理',
     modelDownload: '模型下载',
+    modelsShort: '模型',
+    modelDownloadShort: '下载',
     extensions: '扩展',
     settings: '设置',
     about: '关于',

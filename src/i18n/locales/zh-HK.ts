@@ -50,6 +50,8 @@ export const zhHK: LocaleShape = {
     projects: '專案',
     models: '模型管理',
     modelDownload: '模型下載',
+    modelsShort: '模型',
+    modelDownloadShort: '下載',
     extensions: '擴充功能',
     settings: '設定',
     about: '關於',

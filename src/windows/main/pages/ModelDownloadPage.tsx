@@ -126,7 +126,11 @@ export default function ModelDownloadPage(): JSX.Element {
       )
     )
     return (): void => {
-      void unlisten.then((dispose: () => void): void => dispose())
+      unlisten
+        .then((dispose: () => void): void => dispose())
+        .catch((error: unknown): void =>
+          logger.warn('model_download.unlisten_failed', { error: describeError(error) })
+        )
     }
   }, [])
 
