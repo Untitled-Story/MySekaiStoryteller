@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, Semaphore};
 
@@ -34,6 +35,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RETRIES: u32 = 4;
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 const MAX_NAME_CHARS: usize = 120;
+const MAX_BODY_BYTES: u64 = 256 * 1024 * 1024;
 
 static DOWNLOAD_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -75,7 +77,8 @@ impl Drop for DownloadGuard {
 struct Fetcher {
     client: reqwest::Client,
     permits: Arc<Semaphore>,
-    last_start: Arc<Mutex<Instant>>,
+    /// Earliest instant the next request may start; a rate limit pushes it back for everyone.
+    next_start: Arc<Mutex<Instant>>,
 }
 
 impl Fetcher {
@@ -83,12 +86,14 @@ impl Fetcher {
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .user_agent(concat!("MySekaiStoryteller/", env!("CARGO_PKG_VERSION")))
+            // Assets are fetched from one fixed host; a redirect elsewhere is an error.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| format!("初始化 HTTP 客户端失败: {error}"))?;
         Ok(Self {
             client,
             permits: Arc::new(Semaphore::new(MAX_CONCURRENCY)),
-            last_start: Arc::new(Mutex::new(Instant::now() - REQUEST_INTERVAL)),
+            next_start: Arc::new(Mutex::new(Instant::now())),
         })
     }
 
@@ -132,10 +137,19 @@ impl Fetcher {
                     .map_err(|error| format!("请求 {endpoint} 失败: {error}"))?;
                 let status = response.status();
                 if status.is_success() {
+                    if response
+                        .content_length()
+                        .is_some_and(|length| length > MAX_BODY_BYTES)
+                    {
+                        return Err(format!("{endpoint} 过大"));
+                    }
                     let bytes = response
                         .bytes()
                         .await
                         .map_err(|error| format!("读取 {endpoint} 失败: {error}"))?;
+                    if bytes.len() as u64 > MAX_BODY_BYTES {
+                        return Err(format!("{endpoint} 过大"));
+                    }
                     return Ok(Some(bytes.to_vec()));
                 }
                 if status == reqwest::StatusCode::NOT_FOUND
@@ -155,6 +169,7 @@ impl Fetcher {
                     .and_then(|value| value.to_str().ok());
                 retry_delay(attempt, header)
             };
+            self.defer_requests(retry_delay).await;
             tokio::time::sleep(retry_delay).await;
         }
         Err(format!("请求 {endpoint} 失败"))
@@ -162,12 +177,16 @@ impl Fetcher {
 
     /// Spaces request starts so a model download stays well below the server's rate limit.
     async fn pace(&self) {
-        let mut last_start = self.last_start.lock().await;
-        let elapsed = last_start.elapsed();
-        if elapsed < REQUEST_INTERVAL {
-            tokio::time::sleep(REQUEST_INTERVAL - elapsed).await;
-        }
-        *last_start = Instant::now();
+        let mut next_start = self.next_start.lock().await;
+        let start = (*next_start).max(Instant::now());
+        tokio::time::sleep(start.saturating_duration_since(Instant::now())).await;
+        *next_start = start + REQUEST_INTERVAL;
+    }
+
+    /// Holds back every request, not only the rate-limited one.
+    async fn defer_requests(&self, delay: Duration) {
+        let mut next_start = self.next_start.lock().await;
+        *next_start = (*next_start).max(Instant::now() + delay);
     }
 }
 
@@ -388,6 +407,7 @@ async fn ensure_cached(
 
     // Cached model files are kept when only the motions are missing.
     let upgrading = has_files;
+    remove_partial_files(&key_dir);
     if !upgrading {
         let _ = fs::remove_dir_all(&key_dir);
     }
@@ -399,7 +419,9 @@ async fn ensure_cached(
         })
         .await;
     if let Err(error) = downloaded {
-        if !upgrading {
+        if upgrading {
+            remove_partial_files(&key_dir);
+        } else {
             let _ = fs::remove_dir_all(&key_dir);
         }
         return Err(error);
@@ -424,12 +446,20 @@ async fn ensure_cached(
     Ok(cached)
 }
 
+/// Directory name of a model's cache entry: readable, and unique per remote asset.
 fn cache_key(model: &SekaiModelItem) -> String {
-    format!(
-        "{}__{}",
-        model.model_path.replace('/', "__"),
-        model.model_name
-    )
+    let mut hasher = Sha256::new();
+    for part in [&model.model_path, &model.model_name, &model.model_file] {
+        hasher.update(part.as_bytes());
+        hasher.update([0u8]);
+    }
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{}-{digest}", model.model_name)
 }
 
 fn cache_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -440,6 +470,24 @@ fn cache_root(app: &AppHandle) -> Result<PathBuf, String> {
         .join(CACHE_DIR);
     fs::create_dir_all(&root).map_err(|error| format!("创建模型缓存目录失败: {error}"))?;
     Ok(root)
+}
+
+/// Removes files an interrupted download left half written.
+fn remove_partial_files(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            remove_partial_files(&path);
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "part")
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 /// Removes incomplete downloads and then the least recently used models until
@@ -523,25 +571,47 @@ async fn download_to_directory(
     }
 
     let mut skipped_motions: HashSet<String> = HashSet::new();
-    for task in tasks {
-        let (file, saved) = task
-            .await
-            .map_err(|error| format!("下载任务异常结束: {error}"))??;
-        if saved {
-            continue;
+    let mut failure: Option<String> = None;
+    let mut remaining = tasks.into_iter();
+    while let Some(task) = remaining.next() {
+        let outcome = match task.await {
+            Ok(outcome) => outcome,
+            Err(error) => Err(format!("下载任务异常结束: {error}")),
+        };
+        match outcome {
+            Ok((_, true)) => {}
+            Ok((file, false)) if file.required => {
+                failure = Some(format!("缺少必需的模型文件: {}", file.endpoint));
+            }
+            Ok((file, false)) => {
+                if let Some(name) = file.motion_name {
+                    skipped_motions.insert(name);
+                }
+            }
+            Err(error) => failure = Some(error),
         }
-        if file.required {
-            return Err(format!("缺少必需的模型文件: {}", file.endpoint));
-        }
-        if let Some(name) = file.motion_name {
-            skipped_motions.insert(name);
+        if failure.is_some() {
+            // Wait for the rest to stop, so none of them writes into a directory
+            // the caller is about to remove.
+            for task in remaining.by_ref() {
+                task.abort();
+                let _ = task.await;
+            }
+            break;
         }
     }
+    if let Some(error) = failure {
+        return Err(error);
+    }
 
+    // Written last and atomically: its presence marks the files as usable.
     let entry_path = model_dir.join(format!("{}.model3.json", model.model_name));
     let serialized = serde_json::to_string_pretty(&build_model3_json(&plan, &skipped_motions))
         .map_err(|error| format!("生成模型入口失败: {error}"))?;
-    fs::write(&entry_path, serialized).map_err(|error| format!("写入模型入口失败: {error}"))?;
+    let partial_entry = entry_path.with_extension("part");
+    fs::write(&partial_entry, serialized)
+        .and_then(|()| fs::rename(&partial_entry, &entry_path))
+        .map_err(|error| format!("写入模型入口失败: {error}"))?;
     Ok(entry_path)
 }
 
@@ -586,9 +656,8 @@ async fn download_file(
     }
     let bytes = match fetcher.get(&file.endpoint).await {
         Ok(Some(bytes)) => bytes,
+        // Only an asset the server does not have is skipped; any other error fails the download.
         Ok(None) => return Ok(false),
-        // A rate-limited or flaky optional motion should not fail the whole model.
-        Err(_) if !file.required => return Ok(false),
         Err(error) => return Err(error),
     };
     if let Some(parent) = target.parent() {
@@ -674,7 +743,7 @@ async fn build_plan(
 
     // Base motions and facial expressions are shared between costumes of a character.
     if with_motions && !model.model_base.to_ascii_lowercase().starts_with("normal") {
-        if let Some((base_name, catalog)) = find_motion_base(fetcher, model).await {
+        if let Some((base_name, catalog)) = find_motion_base(fetcher, model).await? {
             for motion in catalog_names(&catalog, "motions") {
                 add_motion(
                     motion.clone(),
@@ -694,19 +763,17 @@ async fn build_plan(
     let has_additional = with_motions
         && fetcher
             .get_json(&format!("{model_endpoint}/buildmodeldata.asset"))
-            .await
-            .ok()
-            .flatten()
+            .await?
             .and_then(|data| {
                 data.get("AdditionalMotionData")
                     .and_then(Value::as_array)
                     .map(|items| !items.is_empty())
             })
             .unwrap_or(false);
-    if with_motions && has_additional {
-        if let Ok(Some(catalog)) = fetcher
+    if has_additional {
+        if let Some(catalog) = fetcher
             .get_json(&format!("{model_endpoint}/motions/BuildMotionData.json"))
-            .await
+            .await?
         {
             for motion in catalog_names(&catalog, "motions") {
                 add_motion(
@@ -749,31 +816,35 @@ fn catalog_names(catalog: &Value, key: &str) -> Vec<String> {
 
 /// Looks for the shared motion catalog of the model, trying progressively
 /// shorter base names the way sekai-viewer does.
-async fn find_motion_base(fetcher: &Fetcher, model: &SekaiModelItem) -> Option<(String, Value)> {
+async fn find_motion_base(
+    fetcher: &Fetcher,
+    model: &SekaiModelItem,
+) -> Result<Option<(String, Value)>, String> {
     let directory = motion_base_directory(&model.model_path);
     let mut base = model.model_base.clone();
 
     let candidate = |base: &str| format!("{directory}/{base}_motion_base");
-    let mut found = fetch_motion_catalog(fetcher, &candidate(&base)).await;
+    let mut found = fetch_motion_catalog(fetcher, &candidate(&base)).await?;
     if found.is_none() {
         if let Some(alternative) = alternative_motion_base_name(&base) {
             base = alternative;
-            found = fetch_motion_catalog(fetcher, &candidate(&base)).await;
+            found = fetch_motion_catalog(fetcher, &candidate(&base)).await?;
         }
     }
-    while found.is_none() && base.split('_').count() > 1 {
-        base = base.rsplit_once('_').map(|(head, _)| head.to_string())?;
-        found = fetch_motion_catalog(fetcher, &candidate(&base)).await;
+    while found.is_none() {
+        let Some((head, _)) = base.rsplit_once('_') else {
+            break;
+        };
+        base = head.to_string();
+        found = fetch_motion_catalog(fetcher, &candidate(&base)).await?;
     }
-    found.map(|catalog| (candidate(&base), catalog))
+    Ok(found.map(|catalog| (candidate(&base), catalog)))
 }
 
-async fn fetch_motion_catalog(fetcher: &Fetcher, base_name: &str) -> Option<Value> {
+async fn fetch_motion_catalog(fetcher: &Fetcher, base_name: &str) -> Result<Option<Value>, String> {
     fetcher
         .get_json(&format!("motion/{base_name}/BuildMotionData.json"))
         .await
-        .ok()
-        .flatten()
 }
 
 fn motion_base_directory(model_path: &str) -> String {
@@ -875,7 +946,7 @@ fn validate_item(item: &SekaiModelItem) -> Result<(), String> {
     }
     validate_relative_path(&item.model_path)?;
     validate_relative_path(&item.model_file)?;
-    if item.model_base.is_empty() || item.model_base.contains(['/', '\\', '?', '#']) {
+    if !is_safe_name(&item.model_base) {
         return Err("模型基础名称无效".into());
     }
     Ok(())
@@ -885,10 +956,10 @@ fn validate_item(item: &SekaiModelItem) -> Result<(), String> {
 fn validate_relative_path(path: &str) -> Result<(), String> {
     let invalid = path.is_empty()
         || path.starts_with('/')
-        || path.contains(['\\', '?', '#', ':'])
+        || path.contains(['\\', '?', '#', ':', '%'])
         || path
             .split('/')
-            .any(|segment| segment.is_empty() || segment == "..");
+            .any(|segment| matches!(segment, "" | "." | ".."));
     if invalid {
         return Err(format!("资源路径无效: {path}"));
     }
@@ -902,19 +973,18 @@ fn is_safe_name(name: &str) -> bool {
         && !name.starts_with('.')
         && name
             .chars()
-            .all(|value| value.is_ascii_alphanumeric() || matches!(value, '_' | '-' | '.'))
+            .all(|value| value.is_alphanumeric() || matches!(value, '_' | '-' | '.'))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         alternative_motion_base_name, build_model3_json, cache_key, directory_size, is_safe_name,
-        motion_base_directory, prune_cache, read_cached_list, retry_delay, validate_item,
-        validate_relative_path, ModelPlan, SekaiModelItem, CACHE_MARKER,
+        motion_base_directory, prune_cache, read_cached_list, remove_partial_files, retry_delay,
+        validate_item, validate_relative_path, ModelPlan, SekaiModelItem, CACHE_MARKER,
     };
     use std::collections::HashSet;
     use std::fs;
-    use std::time::Duration as StdDuration;
     use std::time::Duration;
 
     fn item(name: &str, path: &str, file: &str) -> SekaiModelItem {
@@ -1022,15 +1092,43 @@ mod tests {
     }
 
     #[test]
-    fn keys_cache_directories_by_path_and_name() {
-        assert_eq!(
-            cache_key(&item(
-                "sub_arisa02_t03",
-                "v1/sub/sub_arisa02",
-                "a.model3.json"
-            )),
-            "v1__sub__sub_arisa02__sub_arisa02_t03"
+    fn keys_cache_directories_by_the_whole_remote_asset() {
+        let first = item("sub_arisa02_t03", "v1/sub/a", "a.model3.json");
+        let key = cache_key(&first);
+        assert!(key.starts_with("sub_arisa02_t03-"));
+        assert_eq!(key.len(), "sub_arisa02_t03-".len() + 16);
+        assert_eq!(key, cache_key(&first));
+        assert_ne!(
+            key,
+            cache_key(&item("sub_arisa02_t03", "v1/sub/b", "a.model3.json"))
         );
+        // Paths that only differ in how a separator is spelled must not share a directory.
+        assert_ne!(
+            cache_key(&item("m", "a/b", "f.model3.json")),
+            cache_key(&item("m", "a__b", "f.model3.json"))
+        );
+    }
+
+    #[test]
+    fn rejects_encoded_and_dot_segments() {
+        assert!(validate_relative_path("a/%2e%2e/x").is_err());
+        assert!(validate_relative_path("a/./x").is_err());
+        assert!(validate_relative_path("a/b").is_ok());
+        assert!(is_safe_name("05minori_ｍ_sports"));
+        assert!(!is_safe_name("a%2fb"));
+    }
+
+    #[test]
+    fn removes_half_written_files() {
+        let root = std::env::temp_dir().join(format!("sekai-part-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("motions")).unwrap();
+        fs::write(root.join("motions").join("a.part"), b"x").unwrap();
+        fs::write(root.join("motions").join("a.motion3.json"), b"{}").unwrap();
+        remove_partial_files(&root);
+        assert!(!root.join("motions").join("a.part").exists());
+        assert!(root.join("motions").join("a.motion3.json").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1071,8 +1169,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_cached_list(&path, None).unwrap().len(), 1);
-        assert!(read_cached_list(&path, Some(StdDuration::from_secs(60))).is_some());
-        assert!(read_cached_list(&path, Some(StdDuration::ZERO)).is_none());
+        assert!(read_cached_list(&path, Some(Duration::from_secs(60))).is_some());
+        assert!(read_cached_list(&path, Some(Duration::ZERO)).is_none());
         let _ = fs::remove_file(&path);
     }
 }
