@@ -297,6 +297,33 @@ export const ja: typeof en = {
   },
   onboarding: {
     ...en.onboarding,
+    exploreTitle: 'ぜひチェックしてほしい機能',
+    exploreDescription: '知っておくと便利な機能をいくつかご紹介します。すぐに終わります。',
+    exploreModelsTitle: 'モデル管理',
+    exploreModelsDescription:
+      'すべてのプロジェクトで共有するモデルはここにあります。インポート、プレビュー、名前の変更、削除ができます。',
+    exploreDownloadTitle: 'モデルのダウンロード',
+    exploreDownloadDescription:
+      'sekai.bestから用意されたLive2Dモデルをダウンロードできます。ダウンロード前にプレビューもできます。',
+    exploreExtensionsTitle: '拡張機能',
+    exploreExtensionsDescription:
+      '拡張機能をインストールして、エディターやプレイヤーに機能を追加できます。',
+    exploreMoreTitle: 'ここから開けます',
+    exploreMoreDescription: 'モデル管理、モデルのダウンロード、拡張機能はここにあります。',
+    gestureIntroTitle: 'タッチ操作',
+    gestureIntroDescription:
+      'タッチ画面では、それぞれの操作がマウス操作に対応しています。プロジェクト、モデル、アセットの一覧でも同じです。',
+    gestureTapTitle: 'タップ',
+    gestureTapDescription:
+      'スニペットを選択し、そこまでプレビューを再生します。クリックと同じです。',
+    gestureDoubleTapTitle: 'ダブルタップ',
+    gestureDoubleTapDescription: 'スニペットを開いて編集します。',
+    gestureLongPressTitle: '長押しして離す',
+    gestureLongPressDescription:
+      '複製、削除、移動などのアクションメニューが開きます。右クリックと同じです。',
+    gestureDragTitle: '長押ししてドラッグ',
+    gestureDragDescription:
+      '指を離さずにドラッグすると並べ替えられます。Parallelスニペットの上にドロップすると、その中に入れられます。',
     welcomeTitle: 'MySekaiStorytellerへようこそ',
     welcomeDescription:
       '「プロジェクトセカイ」向けのファンストーリーエディターです。<br />少しだけ機能を見てみましょう。',

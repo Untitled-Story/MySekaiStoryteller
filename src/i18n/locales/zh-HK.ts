@@ -287,6 +287,28 @@ export const zhHK: LocaleShape = {
     youDescription: '謝謝你，讓每一個故事都真實發生。'
   },
   onboarding: {
+    exploreTitle: '值得一看',
+    exploreDescription: '介紹幾個值得了解的功能，只需要一點時間。',
+    exploreModelsTitle: '模型管理',
+    exploreModelsDescription: '所有專案共用的模型都在這裡，可以匯入、預覽、重新命名或刪除。',
+    exploreDownloadTitle: '模型下載',
+    exploreDownloadDescription: '從 sekai.best 下載現成的 Live2D 模型，下載前還能先預覽。',
+    exploreExtensionsTitle: '擴充功能',
+    exploreExtensionsDescription: '安裝擴充功能，為編輯器和播放器增加功能。',
+    exploreMoreTitle: '在這裡找到它們',
+    exploreMoreDescription: '模型管理、模型下載和擴充功能都在這裡。',
+    gestureIntroTitle: '觸控手勢',
+    gestureIntroDescription:
+      '在觸控螢幕上，每個手勢都對應一個滑鼠操作，專案、模型和資源清單裡也是一樣的。',
+    gestureTapTitle: '輕點',
+    gestureTapDescription: '選取片段，並在預覽裡播放到它，相當於滑鼠點擊。',
+    gestureDoubleTapTitle: '雙擊',
+    gestureDoubleTapDescription: '開啟片段，進入編輯。',
+    gestureLongPressTitle: '長按後放開',
+    gestureLongPressDescription: '開啟操作選單：複製、刪除、移動等，相當於滑鼠右鍵。',
+    gestureDragTitle: '長按後拖曳',
+    gestureDragDescription:
+      '手指不要抬起，直接拖曳就能調整順序；拖到「並行」片段上，就能放進它裡面。',
     welcomeTitle: '歡迎來到 MySekaiStoryteller',
     welcomeDescription:
       '這是一個專為《Project SEKAI》打造的同人故事編輯器。<br />花一分鐘，我們一起熟悉一下吧。',

@@ -8,7 +8,7 @@ import { getSettings, saveSettings } from '@/settings/api'
 import type { AppSettings, SystemTheme } from '@/settings/types'
 import { useSystemTheme } from '@/settings/useSystemTheme'
 import App from './App'
-import { normalizeOnboardingSettings } from '@/onboarding/types'
+import { markTourCompleted, normalizeOnboardingSettings, type TourId } from '@/onboarding/types'
 import { applyAppLanguage } from '@/i18n'
 
 export function EditorRoot({
@@ -63,30 +63,30 @@ export function EditorRoot({
     applyAppLanguage(settings?.language ?? 'system')
   }, [settings?.language])
 
-  const completeEditorTour = useCallback((): void => {
+  const completeTour = useCallback((tour: TourId): void => {
     void getSettings()
       .then(async (stored: AppSettings | null): Promise<void> => {
         if (!stored) return
         const nextSettings: AppSettings = {
           ...stored,
-          onboarding: {
-            ...normalizeOnboardingSettings(stored.onboarding),
-            editorTourCompleted: true
-          }
+          onboarding: markTourCompleted(normalizeOnboardingSettings(stored.onboarding), tour)
         }
         setSettings(nextSettings)
         await saveSettings(nextSettings)
       })
       .catch((error: unknown): void => {
-        logger.warn('editor.tour_completion_save_failed', { error: describeError(error) })
+        logger.warn('editor.tour_completion_save_failed', { tour, error: describeError(error) })
       })
   }, [])
+  const completeEditorTour = useCallback((): void => completeTour('editor'), [completeTour])
+  const completeGestureTour = useCallback((): void => completeTour('gesture'), [completeTour])
 
   const editorApp: JSX.Element = (
     <>
       <App
         settings={settings}
         onCompleteEditorTour={completeEditorTour}
+        onCompleteGestureTour={completeGestureTour}
         preferredProjectName={preferredProjectName}
         embedInShell={embedInShell}
       />
