@@ -84,6 +84,7 @@ pnpm tauri android build --apk --target aarch64
 ## 謝辞
 
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
+- [sekai.best](https://sekai.best): 内蔵のモデルダウンロードはsekai.bestのLive2Dモデルアセットを使用しています（開発者の許可を得ています）
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
 - MySekaiStorytellerをテストし、開発に貢献し、このアプリで物語を作ってくださるすべての皆さま
 

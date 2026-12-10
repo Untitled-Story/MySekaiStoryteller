@@ -1,13 +1,25 @@
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
-import { NavLink, useLocation } from 'react-router'
+import { NavLink, useLocation, useNavigate } from 'react-router'
 import logo from '@/assets/logo.png'
 import type { LucideIcon } from 'lucide-react'
-import { BadgeInfo, BookOpen, Box, Folder, Menu, Puzzle, Settings, X } from 'lucide-react'
+import {
+  BadgeInfo,
+  BookOpen,
+  Box,
+  CloudDownload,
+  Ellipsis,
+  Folder,
+  Menu,
+  Puzzle,
+  Settings,
+  X
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
 import { ExtensionSlot, useExtensionPages, type RegisteredPage } from '@/extensions'
 import { cn } from '@/lib/style'
+import { ActionSheet } from '@/windows/editor/ActionSheet'
 
 type SidebarNavItem = {
   to: string
@@ -17,10 +29,15 @@ type SidebarNavItem = {
 
 export type LeftSidebarMode = 'rail' | 'drawer' | 'bottom'
 
+/** Destinations the bottom bar shows directly; the others sit behind its More button. */
+const BOTTOM_BAR_PATHS: readonly string[] = ['/', '/projects', '/settings', '/about']
+
 export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode }): JSX.Element {
   const { t } = useTranslation()
   const location = useLocation()
+  const navigate = useNavigate()
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false)
+  const [moreOpen, setMoreOpen] = useState<boolean>(false)
   const extensionPages: readonly RegisteredPage[] = useExtensionPages()
 
   useEffect((): void => {
@@ -31,45 +48,83 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
     { to: '/', icon: BookOpen, label: t('nav.home') },
     { to: '/projects', icon: Folder, label: t('nav.projects') },
     { to: '/models', icon: Box, label: t('nav.models') },
+    { to: '/model-download', icon: CloudDownload, label: t('nav.modelDownload') },
     { to: '/extensions', icon: Puzzle, label: t('nav.extensions') },
     { to: '/settings', icon: Settings, label: t('nav.settings') },
     { to: '/about', icon: BadgeInfo, label: t('nav.about') }
   ]
 
   if (mode === 'bottom') {
+    const barItems: readonly SidebarNavItem[] = navItems.filter((item: SidebarNavItem): boolean =>
+      BOTTOM_BAR_PATHS.includes(item.to)
+    )
+    const moreItems: readonly SidebarNavItem[] = navItems.filter(
+      (item: SidebarNavItem): boolean => !BOTTOM_BAR_PATHS.includes(item.to)
+    )
+    const moreActive: boolean = moreItems.some(
+      (item: SidebarNavItem): boolean => item.to === location.pathname
+    )
+    const itemClassName = (active: boolean): string =>
+      cn(
+        'mx-1 mb-1 flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] transition-colors active:scale-[0.98]',
+        active
+          ? 'bg-foreground/8 text-foreground'
+          : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
+      )
+
     return (
-      <nav
-        className="fixed inset-x-0 bottom-0 z-50 flex h-[calc(4.25rem+env(safe-area-inset-bottom))] items-stretch border-t border-sidebar-border/80 bg-sidebar/95 pt-2 text-sidebar-foreground shadow-[0_-8px_24px_rgb(0_0_0/0.06)] backdrop-blur-md pb-[env(safe-area-inset-bottom)] dark:shadow-[0_-8px_24px_rgb(0_0_0/0.28)]"
-        aria-label={t('nav.mainNavigation')}
-      >
-        {navItems.map(({ to, icon: Icon, label }) => {
-          const isActive = location.pathname === to
-          return (
-            <NavLink
-              key={to}
-              to={to}
-              data-tour={
-                to === '/projects'
-                  ? 'main-projects'
-                  : to === '/settings'
-                    ? 'main-settings'
-                    : undefined
-              }
-              draggable={false}
-              aria-current={isActive ? 'page' : undefined}
-              className={cn(
-                'mx-1 mb-1 flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] transition-colors active:scale-[0.98]',
-                isActive
-                  ? 'bg-foreground/8 text-foreground'
-                  : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-              )}
-            >
-              <Icon className="size-5" />
-              <span className="max-w-full truncate font-medium">{label}</span>
-            </NavLink>
-          )
-        })}
-      </nav>
+      <>
+        <nav
+          className="fixed inset-x-0 bottom-0 z-50 flex h-[calc(4.25rem+env(safe-area-inset-bottom))] items-stretch border-t border-sidebar-border/80 bg-sidebar/95 pt-2 text-sidebar-foreground shadow-[0_-8px_24px_rgb(0_0_0/0.06)] backdrop-blur-md pb-[env(safe-area-inset-bottom)] dark:shadow-[0_-8px_24px_rgb(0_0_0/0.28)]"
+          aria-label={t('nav.mainNavigation')}
+        >
+          {barItems.map(({ to, icon: Icon, label }) => {
+            const isActive = location.pathname === to
+            return (
+              <NavLink
+                key={to}
+                to={to}
+                data-tour={
+                  to === '/projects'
+                    ? 'main-projects'
+                    : to === '/settings'
+                      ? 'main-settings'
+                      : undefined
+                }
+                draggable={false}
+                aria-current={isActive ? 'page' : undefined}
+                className={itemClassName(isActive)}
+              >
+                <Icon className="size-5" />
+                <span className="max-w-full truncate font-medium">{label}</span>
+              </NavLink>
+            )
+          })}
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
+            className={itemClassName(moreActive)}
+            onClick={(): void => setMoreOpen(true)}
+          >
+            <Ellipsis className="size-5" />
+            <span className="max-w-full truncate font-medium">{t('nav.more')}</span>
+          </button>
+        </nav>
+        <ActionSheet
+          open={moreOpen}
+          onOpenChange={setMoreOpen}
+          title={t('nav.more')}
+          groups={[
+            moreItems.map(({ to, icon: Icon, label }: SidebarNavItem) => ({
+              key: to,
+              icon: <Icon />,
+              label,
+              onSelect: (): void => void navigate(to)
+            }))
+          ]}
+        />
+      </>
     )
   }
 

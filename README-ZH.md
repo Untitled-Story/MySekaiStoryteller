@@ -84,6 +84,7 @@ pnpm tauri android build --apk --target aarch64
 ## 鸣谢
 
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
+- [sekai.best](https://sekai.best)：内置模型下载使用其 Live2D 模型资源，已获得其开发者授权
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
 - 每一位参与测试、贡献代码，以及用它讲出自己故事的人
 

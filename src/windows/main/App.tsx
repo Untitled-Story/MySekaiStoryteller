@@ -4,6 +4,7 @@ import { Route, Routes, useLocation } from 'react-router'
 import HomePage from '@/windows/main/pages/HomePage'
 import ProjectsPage from '@/windows/main/pages/ProjectsPage'
 import ModelsPage from '@/windows/main/pages/ModelsPage'
+import ModelDownloadPage from '@/windows/main/pages/ModelDownloadPage'
 import ExtensionsPage from '@/windows/main/pages/ExtensionsPage'
 import SettingsPage from '@/windows/main/pages/SettingsPage'
 import AboutPage from '@/windows/main/pages/AboutPage'
@@ -124,6 +125,7 @@ function AppContent(): React.JSX.Element {
             <Route path="/" element={<HomePage />} />
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/models" element={<ModelsPage />} />
+            <Route path="/model-download" element={<ModelDownloadPage />} />
             <Route path="/extensions" element={<ExtensionsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/about" element={<AboutPage />} />
