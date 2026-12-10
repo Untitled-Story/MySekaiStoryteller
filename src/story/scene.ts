@@ -938,6 +938,21 @@ const IDLE_FLOAT_PERIOD_MS: number = 4200
 // A resumed ticker can report the whole paused interval; cap it so the float does not jump.
 const IDLE_FLOAT_MAX_FRAME_MS: number = 50
 
+const idleFloatPhases: WeakMap<StaticModelSprite, number> = new WeakMap()
+
+/** Each portrait starts at its own point of the wave, so several of them do not move in unison. */
+function getIdleFloatPhaseMs(model: StaticModelSprite, key: string): number {
+  const known: number | undefined = idleFloatPhases.get(model)
+  if (known !== undefined) return known
+
+  let phaseMs: number = 0
+  for (let index: number = 0; index < key.length; index += 1) {
+    phaseMs = (phaseMs * 31 + key.charCodeAt(index)) % IDLE_FLOAT_PERIOD_MS
+  }
+  idleFloatPhases.set(model, phaseMs)
+  return phaseMs
+}
+
 /**
  * Offsets the portrait with a sine wave, which eases in and out at both ends. It uses the pivot
  * rather than the position, so moves and layout, which own the position, are not disturbed.
@@ -948,14 +963,13 @@ function applyIdleFloat(
   elapsedMs: number,
   stageHeight: number
 ): void {
-  if (model.scale.y <= 0) return
-
-  // Each portrait starts at its own point of the wave, so several of them do not move in unison.
-  let phaseMs: number = 0
-  for (let index: number = 0; index < key.length; index += 1) {
-    phaseMs = (phaseMs * 31 + key.charCodeAt(index)) % IDLE_FLOAT_PERIOD_MS
+  if (model.scale.y <= 0) {
+    model.pivot.y = 0
+    return
   }
-  const angle: number = ((elapsedMs + phaseMs) / IDLE_FLOAT_PERIOD_MS) * Math.PI * 2
+
+  const angle: number =
+    ((elapsedMs + getIdleFloatPhaseMs(model, key)) / IDLE_FLOAT_PERIOD_MS) * Math.PI * 2
   const offset: number = Math.sin(angle) * IDLE_FLOAT_AMPLITUDE * stageHeight
   model.pivot.y = -offset / model.scale.y
 }
