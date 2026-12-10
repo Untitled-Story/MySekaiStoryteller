@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { getSettings, saveSettings } from './api'
 import { useSystemTheme } from './useSystemTheme'
 import type {
+  AgreementSettings,
   AppSettings,
   AppLanguage,
   AppearanceSettings,
@@ -14,6 +15,7 @@ import type {
   UpdateSettings
 } from './types'
 import type { OnboardingSettings } from '@/onboarding/types'
+import { AGREEMENT_VERSION } from '@/agreement/agreement'
 import {
   DEFAULT_ONBOARDING,
   normalizeOnboardingSettings,
@@ -32,6 +34,8 @@ export type SettingsHook = {
   playback: PlaybackSettings
   shortcuts: ShortcutSettings
   onboarding: OnboardingSettings
+  /** Whether the agreement bundled with this build was accepted. */
+  agreementAccepted: boolean
   interaction: InteractionSettings
   updates: UpdateSettings
   developerMode: boolean
@@ -45,6 +49,7 @@ export type SettingsHook = {
   setIdleFloat: (value: boolean) => void
   setShortcuts: (value: ShortcutSettings) => void
   setOnboarding: (value: OnboardingSettings) => void
+  acceptAgreement: () => void
   setInteraction: (value: InteractionSettings) => void
   setFullscreenMode: (value: boolean) => void
   setUpdates: (value: UpdateSettings) => void
@@ -85,6 +90,7 @@ export function useSettingsState(): SettingsHook {
   const [workspaceDir, setWorkspaceDirState] = useState<string | null>(null)
   const [shortcuts, setShortcuts] = useState<ShortcutSettings>(defaultShortcutSettings)
   const [onboarding, setOnboarding] = useState<OnboardingSettings>(DEFAULT_ONBOARDING)
+  const [agreement, setAgreement] = useState<AgreementSettings>({ acceptedAt: 0 })
   const [interactionState, setInteractionState] = useState<InteractionSettings>(DEFAULT_INTERACTION)
   const [updates, setUpdates] = useState<UpdateSettings>(DEFAULT_UPDATES)
   const [developerMode, setDeveloperMode] = useState<boolean>(false)
@@ -128,6 +134,10 @@ export function useSettingsState(): SettingsHook {
         })
         setShortcuts(normalizeShortcutSettings(stored.shortcuts))
         setOnboarding(normalizeOnboardingSettings(stored.onboarding))
+        setAgreement({
+          acceptedVersion: stored.agreement?.acceptedVersion,
+          acceptedAt: stored.agreement?.acceptedAt ?? 0
+        })
         setInteractionState({
           fullscreenMode: stored.interaction?.fullscreenMode ?? DEFAULT_INTERACTION.fullscreenMode
         })
@@ -202,6 +212,7 @@ export function useSettingsState(): SettingsHook {
       playback,
       shortcuts,
       onboarding,
+      agreement,
       interaction: interactionState,
       updates,
       developerMode,
@@ -217,6 +228,7 @@ export function useSettingsState(): SettingsHook {
     playback,
     shortcuts,
     onboarding,
+    agreement,
     interactionState,
     updates,
     developerMode,
@@ -233,6 +245,7 @@ export function useSettingsState(): SettingsHook {
     playback,
     shortcuts,
     onboarding,
+    agreementAccepted: agreement.acceptedVersion === AGREEMENT_VERSION,
     interaction: interactionState,
     updates,
     developerMode,
@@ -270,6 +283,8 @@ export function useSettingsState(): SettingsHook {
       })),
     setShortcuts: (value) => setShortcuts(normalizeShortcutSettings(value)),
     setOnboarding: (value) => setOnboarding(normalizeOnboardingSettings(value)),
+    acceptAgreement: (): void =>
+      setAgreement({ acceptedVersion: AGREEMENT_VERSION, acceptedAt: Date.now() }),
     setInteraction: (value) => setInteractionState(value),
     setFullscreenMode: (value) =>
       setInteractionState((prev) => ({
@@ -292,6 +307,7 @@ export function useSettingsState(): SettingsHook {
         playback,
         shortcuts,
         onboarding,
+        agreement,
         interaction: interactionState,
         updates,
         developerMode,

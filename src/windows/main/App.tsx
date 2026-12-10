@@ -11,6 +11,7 @@ import AboutPage from '@/windows/main/pages/AboutPage'
 import { SettingsProvider } from '@/settings/SettingsProvider'
 import { useSettings } from '@/settings/useSettings'
 import { WorkspaceSetup } from '@/windows/main/components/WorkspaceSetup'
+import { AgreementDialog } from '@/agreement/AgreementDialog'
 import { Agentation } from 'agentation'
 import { ProjectImportCoordinator } from '@/windows/main/components/ProjectImportCoordinator'
 import { ProjectsMetadataProvider } from '@/windows/main/providers/ProjectsMetadataProvider'
@@ -47,7 +48,8 @@ export default function App(): React.JSX.Element {
 
 function AppContent(): React.JSX.Element {
   const { t } = useTranslation()
-  const { appearance, loaded, workspaceDir, setWorkspaceDir } = useSettings()
+  const { appearance, loaded, agreementAccepted, acceptAgreement, workspaceDir, setWorkspaceDir } =
+    useSettings()
   const activeTheme = appearance.activeTheme
   const location = useLocation()
   const viewportMode: ViewportMode = useViewportMode()
@@ -77,6 +79,11 @@ function AppContent(): React.JSX.Element {
 
   if (!loaded) {
     return <></>
+  }
+
+  // Nothing else is shown, and so nothing is used, until the agreement of this build is accepted.
+  if (!agreementAccepted) {
+    return <AgreementDialog onAccept={acceptAgreement} />
   }
 
   if (!workspaceDir) {

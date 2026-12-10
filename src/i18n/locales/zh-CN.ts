@@ -282,6 +282,16 @@ export const zhCN = {
     you: '还有使用这个程序的你',
     youDescription: '谢谢你，让每一个故事都鲜活起来。'
   },
+  agreement: {
+    languageSwitch: '协议语言',
+    title: '开始之前',
+    intro: '请阅读下面的协议，滚动到末尾后才能点击“同意”。',
+    languageNote: '本协议仅提供中文和英文版本。',
+    scrollHint: '请滚动到协议末尾后继续。',
+    readHint: '已阅读到末尾。',
+    declineHint: '如果不同意，请关闭应用；未同意协议无法使用本软件。',
+    agree: '同意并继续'
+  },
   onboarding: {
     exploreTitle: '值得一看',
     exploreDescription: '介绍几个值得了解的功能，只需要一点时间。',
