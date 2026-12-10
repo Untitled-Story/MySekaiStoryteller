@@ -1357,7 +1357,7 @@ function ParameterFields({
       <div className="space-y-3">
         {params.map(
           (param: ParameterAnimation, index: number): JSX.Element => (
-            <div key={`${param.paramId}-${index}`} className="space-y-2 rounded-md border p-2.5">
+            <div key={index} className="space-y-2 rounded-md border p-2.5">
               <div className="flex items-center gap-2">
                 <Input
                   aria-label={t('editor.parameterId')}
