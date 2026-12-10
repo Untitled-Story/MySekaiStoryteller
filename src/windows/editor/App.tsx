@@ -1713,11 +1713,23 @@ export default function App({
               </div>
             </div>
           )}
-          <div
-            key={phonePanel}
-            className="min-h-0 flex-1 animate-in overflow-hidden duration-150 fade-in-0 motion-reduce:animate-none [&>aside]:border-r-0"
-          >
-            {phonePanel === 'outline' ? sidebarNode : inspectorNode}
+          {/* The outline stays mounted while the properties are shown, so its scroll position and
+              search state survive the tab switch. */}
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <div
+              inert={phonePanel !== 'outline'}
+              className={cn(
+                'absolute inset-0 transition-opacity duration-150 motion-reduce:transition-none [&>aside]:border-r-0',
+                phonePanel === 'outline' ? 'opacity-100' : 'pointer-events-none opacity-0'
+              )}
+            >
+              {sidebarNode}
+            </div>
+            {phonePanel === 'properties' ? (
+              <div className="absolute inset-0 animate-in duration-150 fade-in-0 motion-reduce:animate-none [&>aside]:border-r-0">
+                {inspectorNode}
+              </div>
+            ) : null}
           </div>
         </div>
       ) : tabletLayout ? (
