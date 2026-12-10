@@ -172,6 +172,7 @@ export const ja: typeof en = {
     groupCollabo: 'コラボ',
     noResults: '検索に一致するモデルがありません。',
     loadFailed: 'sekai.bestからモデル一覧を読み込めませんでした',
+    loading: 'モデル一覧を読み込み中…',
     preview: 'プレビュー',
     previewAria: '{{name}} をプレビュー',
     previewing: 'プレビューをダウンロード中… {{completed}} / {{total}}',

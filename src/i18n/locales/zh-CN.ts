@@ -164,6 +164,7 @@ export const zhCN = {
     groupCollabo: '联动',
     noResults: '没有符合搜索条件的模型。',
     loadFailed: '无法从 sekai.best 加载模型列表',
+    loading: '正在加载模型列表…',
     preview: '预览',
     previewAria: '预览 {{name}}',
     previewing: '正在下载预览… {{completed}} / {{total}}',
