@@ -157,6 +157,8 @@ type Live2DCoreModelLike = {
   getParameterValueById?: (id: unknown) => number
   setParamFloat?: (id: string, value: number, weight?: number) => unknown
   setParameterValueById?: (id: unknown, value: number, weight?: number) => unknown
+  getParameterCount?: () => number
+  getParameterId?: (index: number) => unknown
   getParameterIndex?: (id: unknown) => number
   getParameterDefaultValue?: (index: number) => number | undefined
   parameters?: {
@@ -1551,9 +1553,16 @@ function setModelParameter(model: StoryModelDisplay, paramId: string, value: num
 function resetModelParameters(model: StoryModelDisplay): void {
   if (!isLive2DModel(model)) return
 
-  const parameters = getInternalModel(model).coreModel?.parameters
-  if (!parameters || parameters.values.length !== parameters.defaultValues.length) return
-  parameters.values.set(parameters.defaultValues)
+  const internalModel: Live2DInternalModelLike = getInternalModel(model)
+  const coreModel: Live2DCoreModelLike | undefined = internalModel.coreModel
+  const parameterCount: number = coreModel?.getParameterCount?.() ?? 0
+  for (let index: number = 0; index < parameterCount; index++) {
+    const id: unknown = coreModel?.getParameterId?.(index)
+    const defaultValue: number | undefined = coreModel?.getParameterDefaultValue?.(index)
+    if (id !== undefined && defaultValue !== undefined) {
+      coreModel?.setParameterValueById?.(id, defaultValue)
+    }
+  }
 }
 
 function speakModel(model: StoryModelDisplay, voiceUrl: string): Promise<void> {
