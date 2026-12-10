@@ -1,4 +1,5 @@
 mod commands;
+mod http;
 mod protocol;
 
 use commands::{diagnostics, extensions, file_open, project, sekai_models, settings, window};

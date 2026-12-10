@@ -1108,7 +1108,7 @@ pub async fn extension_http_fetch(
     let (tx, mut rx) = tauri::async_runtime::channel::<Result<ExtensionHttpResponse, String>>(1);
     let handle = tauri::async_runtime::spawn(async move {
         let result = async move {
-            let client = reqwest::Client::builder()
+            let client = crate::http::client_builder()
                 .timeout(Duration::from_millis(timeout_ms))
                 .build()
                 .map_err(|error| format!("初始化 HTTP 客户端失败: {error}"))?;
@@ -1229,7 +1229,7 @@ pub async fn extension_http_fetch_stream(
     let (tx, mut rx) = tauri::async_runtime::channel::<Result<(), String>>(1);
     let handle = tauri::async_runtime::spawn(async move {
         let result = async move {
-            let client = reqwest::Client::builder()
+            let client = crate::http::client_builder()
                 .timeout(Duration::from_millis(timeout_ms))
                 .build()
                 .map_err(|error| format!("初始化 HTTP 客户端失败: {error}"))?;
