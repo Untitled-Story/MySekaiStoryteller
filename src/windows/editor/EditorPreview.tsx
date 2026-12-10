@@ -213,7 +213,8 @@ export function EditorPreview({
           modelRegistry: input.modelRegistry,
           models: preloadedModels,
           effects: effectLibrary,
-          fontFamily
+          fontFamily,
+          idleFloat: input.settings?.playback?.idleFloat ?? true
         })
         // The runtime owns the library from here on.
         effectLibrary = null

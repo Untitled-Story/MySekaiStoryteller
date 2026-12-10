@@ -219,6 +219,8 @@ export const zhHK: LocaleShape = {
     precisionDescription: '播放時的解像度，數值越大越清晰，資源消耗越大。建議 0.5 ~ 2.0。',
     precisionAuto: '自動',
     font: '字型',
+    idleFloat: '靜態立繪浮動',
+    idleFloatDescription: '讓靜態立繪輕微地上下浮動，不再一動不動。',
     fontDescription: '播放文字使用的字型。自訂字型請放在資料路徑的 fonts 目錄。',
     defaultFont: '預設字型',
     dataFonts: '資料路徑 / fonts',

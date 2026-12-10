@@ -226,6 +226,8 @@ export const ja: typeof en = {
     precisionDescription: '値を大きくすると鮮明になりますが、負荷も増えます。推奨値：0.5～2.0。',
     precisionAuto: '自動',
     font: 'フォント',
+    idleFloat: '静止画立ち絵のゆらぎ',
+    idleFloatDescription: '静止画の立ち絵をゆっくり上下に動かし、固まって見えないようにします。',
     fontDescription:
       '再生テキストに使うフォントです。カスタムフォントはデータフォルダーのfontsに置いてください。',
     defaultFont: '既定のフォント',

@@ -20,6 +20,7 @@ export type CreateStoryRuntimeOptions = {
   effects?: StoryEffectLibrary
   visualEffects?: StoryVisualEffectRegistry
   fontFamily?: string
+  idleFloat?: boolean
 }
 
 export function createStoryRuntime({
@@ -31,7 +32,8 @@ export function createStoryRuntime({
   models = [],
   effects,
   visualEffects,
-  fontFamily
+  fontFamily,
+  idleFloat
 }: CreateStoryRuntimeOptions): StoryRuntime {
   const ownedVisualEffects: boolean = !visualEffects
   const resolvedVisualEffects: StoryVisualEffectRegistry =
@@ -55,7 +57,8 @@ export function createStoryRuntime({
     resolveBackgroundUrl: resolveBackground,
     resolveVoiceUrl: resolveVoice,
     visualEffects: resolvedVisualEffects,
-    fontFamily
+    fontFamily,
+    idleFloat
   })
   if (ownedVisualEffects) {
     const trackedExtensionEffects = new Set<string>(

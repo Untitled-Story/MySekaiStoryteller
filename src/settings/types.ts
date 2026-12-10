@@ -12,6 +12,8 @@ export type PlaybackSettings = {
   memorySizeMb: number
   renderPrecision: RenderPrecision
   font: PlaybackFontSettings
+  /** Gently floats static portraits up and down so they do not stand perfectly still. */
+  idleFloat: boolean
 }
 
 export type RenderPrecision = number | 'Auto'

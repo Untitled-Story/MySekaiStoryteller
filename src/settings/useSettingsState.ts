@@ -38,6 +38,7 @@ export type SettingsHook = {
   setMemorySizeMb: (value: number) => void
   setRenderPrecision: (value: RenderPrecision) => void
   setPlaybackFont: (value: PlaybackFontSettings) => void
+  setIdleFloat: (value: boolean) => void
   setShortcuts: (value: ShortcutSettings) => void
   setOnboarding: (value: OnboardingSettings) => void
   setInteraction: (value: InteractionSettings) => void
@@ -50,7 +51,8 @@ export type SettingsHook = {
 const DEFAULT_PLAYBACK: PlaybackSettings = {
   memorySizeMb: 128,
   renderPrecision: 'Auto',
-  font: defaultPlaybackFont()
+  font: defaultPlaybackFont(),
+  idleFloat: true
 }
 
 const DEFAULT_INTERACTION: InteractionSettings = {
@@ -73,7 +75,8 @@ export function useSettingsState(): SettingsHook {
   const [playback, setPlayback] = useState<PlaybackSettings>(() => ({
     memorySizeMb: DEFAULT_PLAYBACK.memorySizeMb,
     renderPrecision: DEFAULT_PLAYBACK.renderPrecision,
-    font: DEFAULT_PLAYBACK.font
+    font: DEFAULT_PLAYBACK.font,
+    idleFloat: DEFAULT_PLAYBACK.idleFloat
   }))
   const [workspaceDir, setWorkspaceDirState] = useState<string | null>(null)
   const [shortcuts, setShortcuts] = useState<ShortcutSettings>(defaultShortcutSettings)
@@ -116,7 +119,8 @@ export function useSettingsState(): SettingsHook {
         setPlayback({
           memorySizeMb: stored.playback?.memorySizeMb ?? DEFAULT_PLAYBACK.memorySizeMb,
           renderPrecision: normalizeRenderPrecision(stored.playback?.renderPrecision),
-          font: normalizePlaybackFont(stored.playback?.font)
+          font: normalizePlaybackFont(stored.playback?.font),
+          idleFloat: stored.playback?.idleFloat ?? DEFAULT_PLAYBACK.idleFloat
         })
         setShortcuts(normalizeShortcutSettings(stored.shortcuts))
         setOnboarding(normalizeOnboardingSettings(stored.onboarding))
@@ -260,6 +264,11 @@ export function useSettingsState(): SettingsHook {
       setPlayback((prev) => ({
         ...prev,
         font: normalizePlaybackFont(value)
+      })),
+    setIdleFloat: (value) =>
+      setPlayback((prev) => ({
+        ...prev,
+        idleFloat: value
       })),
     setShortcuts: (value) => setShortcuts(normalizeShortcutSettings(value)),
     setOnboarding: (value) => setOnboarding(normalizeOnboardingSettings(value)),

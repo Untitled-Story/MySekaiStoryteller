@@ -215,6 +215,8 @@ export const zhCN = {
     precisionDescription: '播放时的分辨率，数值越大越清晰，资源消耗越大。推荐 0.5 ~ 2.0。',
     precisionAuto: '自动',
     font: '字体',
+    idleFloat: '静态立绘浮动',
+    idleFloatDescription: '让静态立绘轻微地上下浮动，不再一动不动。',
     fontDescription: '播放文本使用的字体。自定义字体放在数据路径的 fonts 目录下。',
     defaultFont: '默认字体',
     dataFonts: '数据路径 / fonts',

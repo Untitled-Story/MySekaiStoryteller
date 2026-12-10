@@ -53,6 +53,7 @@ export default function SettingsPage(): JSX.Element {
     setManualTheme,
     setMemorySizeMb,
     setRenderPrecision,
+    setIdleFloat,
     setPlaybackFont,
     setShortcuts,
     setFullscreenMode,
@@ -429,6 +430,17 @@ export default function SettingsPage(): JSX.Element {
               }
             }}
             className="w-36"
+          />
+        </SettingRow>
+
+        <SettingRow
+          title={t('settings.idleFloat')}
+          description={t('settings.idleFloatDescription')}
+        >
+          <Switch
+            checked={playback.idleFloat}
+            aria-label={t('settings.idleFloat')}
+            onCheckedChange={setIdleFloat}
           />
         </SettingRow>
 
