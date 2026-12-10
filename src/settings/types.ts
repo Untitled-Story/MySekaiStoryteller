@@ -61,12 +61,20 @@ export type UpdateSettings = {
   skippedVersion?: string
 }
 
+export type AgreementSettings = {
+  /** The version of the agreement that was accepted; absent until one is. */
+  acceptedVersion?: string
+  /** Unix timestamp (ms) of the acceptance. */
+  acceptedAt: number
+}
+
 export type AppSettings = {
   language: AppLanguage
   appearance: AppearanceSettings
   playback: PlaybackSettings
   shortcuts: ShortcutSettings
   onboarding: OnboardingSettings
+  agreement: AgreementSettings
   interaction: InteractionSettings
   updates: UpdateSettings
   developerMode: boolean

@@ -15,7 +15,7 @@ import {
 const STARTUP_CHECK_DELAY_MS: number = 4_000
 
 export function UpdatesProvider({ children }: { children: ReactNode }): JSX.Element {
-  const { loaded, updates, setUpdates } = useSettings()
+  const { loaded, agreementAccepted, updates, setUpdates } = useSettings()
   const [status, setStatus] = useState<UpdateCheckStatus>('idle')
   const [update, setUpdate] = useState<AvailableUpdate | null>(null)
   const [noticeVisible, setNoticeVisible] = useState<boolean>(false)
@@ -62,7 +62,8 @@ export function UpdatesProvider({ children }: { children: ReactNode }): JSX.Elem
   )
 
   useEffect((): (() => void) | void => {
-    if (!loaded || startupCheckScheduledRef.current) return
+    // The app does not reach out before the agreement has been accepted.
+    if (!loaded || !agreementAccepted || startupCheckScheduledRef.current) return
     startupCheckScheduledRef.current = true
     const isDue = (): boolean => {
       const { autoCheck, lastCheckedAt } = updatesRef.current
@@ -78,7 +79,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }): JSX.Elem
       cancelStartupTimer()
       startupCheckScheduledRef.current = false
     }
-  }, [cancelStartupTimer, loaded, runCheck])
+  }, [agreementAccepted, cancelStartupTimer, loaded, runCheck])
 
   const checkNow = useCallback((): Promise<void> => runCheck(true), [runCheck])
 
