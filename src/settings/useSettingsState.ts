@@ -52,7 +52,7 @@ const DEFAULT_PLAYBACK: PlaybackSettings = {
   memorySizeMb: 128,
   renderPrecision: 'Auto',
   font: defaultPlaybackFont(),
-  idleFloat: true
+  idleFloat: false
 }
 
 const DEFAULT_INTERACTION: InteractionSettings = {

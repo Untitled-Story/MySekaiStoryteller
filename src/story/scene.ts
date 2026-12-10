@@ -933,8 +933,8 @@ function moveSpeedToMs(moveSpeed: MoveSpeed): number {
 }
 
 /** Peak distance a static portrait floats from its place, as a share of the stage height. */
-const IDLE_FLOAT_AMPLITUDE: number = 0.008
-const IDLE_FLOAT_PERIOD_MS: number = 4200
+const IDLE_FLOAT_AMPLITUDE: number = 0.004
+const IDLE_FLOAT_PERIOD_MS: number = 6500
 // A resumed ticker can report the whole paused interval; cap it so the float does not jump.
 const IDLE_FLOAT_MAX_FRAME_MS: number = 50
 
