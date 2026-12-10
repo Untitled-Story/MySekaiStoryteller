@@ -243,7 +243,7 @@ fn default_memory_size_mb() -> u32 {
 }
 
 fn default_idle_float() -> bool {
-    true
+    false
 }
 
 fn shortcut(key: &str, primary: bool) -> ShortcutBinding {
