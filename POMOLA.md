@@ -1,8 +1,8 @@
 # MySekaiStoryteller Project-Owned Materials and Output License Agreement
 
-Version: 2026.08.11
+Version: 2026.12.11
 
-Effective date: August 11, 2026
+Effective date: December 11, 2026
 
 This Agreement states the conditions under which the relevant Rightsholders license Project-Owned Materials to users and is published through the official GitHub repository by the MySekaiStoryteller Maintenance Team. Each relevant Rightsholder becomes a licensor only to the extent that it expressly makes materials available under this Agreement. Publishing or maintaining this Agreement does not give the Maintenance Team rights in those materials or make it the sole licensor of all Project-Owned Materials.
 
@@ -34,6 +34,7 @@ Project-Owned Materials do not include:
 
 - Source code licensed under the GNU GPL v3 or other content expressly covered by the GNU GPL v3;
 - Third-party components such as Live2D, or third-party fonts, models, characters, music, backgrounds, artwork, or other content;
+- Extensions and the content they provide, effect packages, and content obtained through features of the software, such as downloaded models;
 - Content created, imported, or supplied by users;
 - Contributor content that the relevant Rightsholder has not expressly made available under this Agreement;
 - Any content that a Rightsholder is not authorized to license or sublicense.
@@ -62,7 +63,18 @@ Existing rights in Project-Owned Materials included in a Project Output remain w
 
 ### 3. Third-Party Content
 
-This Agreement does not grant any rights to third-party content. Users are responsible for identifying and complying with the license terms for Live2D, fonts, models, characters, music, backgrounds, artwork, and other third-party content, and for confirming that their use is lawful before creating, accepting a commission for, or distributing a Project Output.
+This Agreement does not grant any rights to third-party content. Users are responsible for identifying and complying with the license terms for Live2D, fonts, models, characters, music, backgrounds, artwork, effect packages, Extensions and the content they provide, and other third-party content, and for confirming that their use is lawful before creating, accepting a commission for, or distributing a Project Output.
+
+Content that the software lets a user download, import, or install, such as models obtained through the built-in model download feature, remains third-party content. Its availability through the software is not a license from the Maintenance Team or any Rightsholder, and users must comply with the terms of the owner of that content.
+
+### 4. Extensions
+
+An "Extension" means a package that adds features to MySekaiStoryteller, such as a `.mssx` package, and that is made by someone other than the Rightsholders of Project-Owned Materials.
+
+1. Extension authors keep all rights in their Extensions. Making an Extension available does not make its author a member of the Maintenance Team, a Rightsholder, or a party to this Agreement, and does not place the Extension or its content under this Agreement.
+2. This Agreement imposes no license requirement on the code of an Extension. An Extension may be closed source and may use any license, or none, as its author chooses.
+3. An Extension runs with the same access as the software, so it must not be used to harm users. An Extension must not damage a computer system or the data on it, must not intrude into or gain unauthorized access to systems, accounts, or data, and must not otherwise behave maliciously, for example by installing malware or secretly collecting or sending out user data.
+4. The Maintenance Team may remove or decline to list an Extension that violates paragraph 3 in the repositories, communities, and services that it administers. This does not restrict any right granted under the GPL v3.
 
 ## III. License Scope for Project-Owned Materials
 
@@ -110,7 +122,7 @@ Users may not remove or obscure any existing copyright, source, or license notic
 1. The Maintenance Team provides project maintenance and technical collaboration only. It does not participate in or control Project Outputs created by users and does not grant rights to any content on behalf of third-party Rightsholders.
 2. Users are responsible for ensuring that creating, accepting commissions for, and distributing Project Outputs complies with applicable law, platform rules, and all relevant licenses, and does not infringe any third-party rights.
 3. Disputes, claims, penalties, and other liabilities arising from user content, third-party content, or a user's conduct must be borne under applicable law by the user or commissioner responsible for that conduct.
-4. This Agreement does not constitute a warranty by the Maintenance Team or any Rightsholder regarding the legality of a Project Output, the authorization status of third-party content, or fitness for a particular purpose.
+4. This Agreement does not constitute a warranty by the Maintenance Team or any Rightsholder regarding the legality of a Project Output, the authorization status of third-party content, the safety of any Extension, or fitness for a particular purpose.
 5. Donating, participating in a community, or serving as an administrator does not create a commercial license, agency, partnership, employment, or endorsement relationship.
 
 ## V. Breach and License Termination
