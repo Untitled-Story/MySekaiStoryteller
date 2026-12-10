@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "MySekaiStoryteller",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "identifier": "org.untitled-story.storyteller",
   "build": {
     "frontendDist": "../dist",
