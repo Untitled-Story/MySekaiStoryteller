@@ -35,6 +35,14 @@
 - Discord：[加入服务器](https://discord.gg/cGWNG6fFdP)
 - QQ 群：[753850881](https://qm.qq.com/q/TIFODIZkKk)
 
+## 技术栈
+
+- [Tauri v2](https://v2.tauri.app/)（Rust）：应用外壳与后端
+- React、TypeScript、Vite、Tailwind CSS：界面
+- [PixiJS v8](https://pixijs.com/)：渲染
+- [untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine)：基于 PixiJS v8 的 Live2D（Cubism 2–5）
+- [Natsume](https://github.com/Untitled-Story/Natsume)：基于 PixiJS v8 的 Unity 粒子特效、动画与 Timeline
+
 ## 开发
 
 需要 Node.js 22、pnpm 10、Rust，以及 [Tauri v2 对应平台的系统依赖](https://v2.tauri.app/start/prerequisites/)。
@@ -84,7 +92,7 @@ pnpm tauri android build --apk --target aarch64
 ## 鸣谢
 
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
-- [sekai.best](https://sekai.best)：内置模型下载使用其 Live2D 模型资源，已获得其开发者授权
+- [sekai.best](https://sekai.best)：内置模型下载使用其 Live2D 模型资源
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
 - 每一位参与测试、贡献代码，以及用它讲出自己故事的人
 
