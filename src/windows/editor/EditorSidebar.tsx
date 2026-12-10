@@ -732,12 +732,13 @@ function StoryTree({
         onPointerCancel={finishPointerDrag}
       >
         <div className="space-y-0.5">
-          {nodes.map((flatNode: FlatTreeNode): JSX.Element => {
+          {nodes.map((flatNode: FlatTreeNode, index: number): JSX.Element => {
             const contextMoves: StoryContextMoves = resolveContextMoves(nodes, flatNode)
             return (
               <StoryNodeRow
                 key={flatNode.node.id}
                 flatNode={flatNode}
+                tourTarget={index === 0}
                 selected={flatNode.node.id === selectedNodeId}
                 active={activeSnippetIds.has(flatNode.node.id)}
                 hasActiveSnippets={activeSnippetIds.size > 0}
@@ -795,6 +796,7 @@ function StoryTree({
 
 function StoryNodeRow({
   flatNode,
+  tourTarget,
   selected,
   active,
   hasActiveSnippets,
@@ -816,6 +818,8 @@ function StoryNodeRow({
   onToggleParallel
 }: {
   flatNode: FlatTreeNode
+  /** Marks the row the gesture tour points at. */
+  tourTarget: boolean
   selected: boolean
   active: boolean
   hasActiveSnippets: boolean
@@ -862,6 +866,7 @@ function StoryNodeRow({
       )}
       style={{ paddingLeft: `${flatNode.depth * 18}px` }}
       data-snippet-id={node.id}
+      data-tour={tourTarget ? 'editor-story-first-row' : undefined}
       onContextMenu={
         touchMode
           ? (event: ReactMouseEvent<HTMLDivElement>): void => {

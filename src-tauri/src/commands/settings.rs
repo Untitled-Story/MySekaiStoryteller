@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -78,10 +79,16 @@ pub struct ShortcutSettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnboardingSettings {
+    /// Version of each product tour the user has completed, by tour id. A tour is shown again
+    /// when the app's current version of it is higher. Ids this build does not know are kept.
     #[serde(default)]
-    pub main_tour_completed: bool,
-    #[serde(default)]
-    pub editor_tour_completed: bool,
+    pub completed_tours: BTreeMap<String, u32>,
+    // Settings written before the tours were versioned stored one flag per tour, and before that a
+    // version number. They are read for the migration and never written again.
+    #[serde(default, rename = "mainTourCompleted", skip_serializing)]
+    legacy_main_tour_completed: bool,
+    #[serde(default, rename = "editorTourCompleted", skip_serializing)]
+    legacy_editor_tour_completed: bool,
     #[serde(default, rename = "mainTourVersion", skip_serializing)]
     legacy_main_tour_version: u32,
     #[serde(default, rename = "editorTourVersion", skip_serializing)]
@@ -90,8 +97,21 @@ pub struct OnboardingSettings {
 
 impl OnboardingSettings {
     fn migrate_legacy(&mut self) {
-        self.main_tour_completed |= self.legacy_main_tour_version > 0;
-        self.editor_tour_completed |= self.legacy_editor_tour_version > 0;
+        let legacy_completed = [
+            (
+                "main",
+                self.legacy_main_tour_completed || self.legacy_main_tour_version > 0,
+            ),
+            (
+                "editor",
+                self.legacy_editor_tour_completed || self.legacy_editor_tour_version > 0,
+            ),
+        ];
+        for (tour, completed) in legacy_completed {
+            if completed {
+                self.completed_tours.entry(tour.to_string()).or_insert(1);
+            }
+        }
     }
 }
 
@@ -381,15 +401,36 @@ mod tests {
         assert_eq!(settings.shortcuts.player.exit_fullscreen.key, "Escape");
         assert_eq!(settings.shortcuts.player.close.key, "w");
         assert_eq!(settings.language, "system");
-        assert!(!settings.onboarding.main_tour_completed);
-        assert!(!settings.onboarding.editor_tour_completed);
+        assert!(settings.onboarding.completed_tours.is_empty());
         assert!(settings.updates.auto_check);
         assert_eq!(settings.updates.last_checked_at, 0);
         assert!(settings.updates.skipped_version.is_none());
     }
 
     #[test]
-    fn completed_legacy_tours_migrate_to_completion_flags() {
+    fn completed_tour_flags_migrate_to_tour_versions() {
+        let mut settings: AppSettings = serde_json::from_str(
+            r#"{
+                "onboarding": {
+                    "mainTourCompleted": true,
+                    "editorTourCompleted": false
+                }
+            }"#,
+        )
+        .expect("settings should parse");
+
+        settings.onboarding.migrate_legacy();
+
+        assert_eq!(settings.onboarding.completed_tours.get("main"), Some(&1));
+        assert_eq!(settings.onboarding.completed_tours.get("editor"), None);
+        let serialized: String =
+            serde_json::to_string(&settings).expect("settings should serialize");
+        assert!(!serialized.contains("mainTourCompleted"));
+        assert!(!serialized.contains("editorTourCompleted"));
+    }
+
+    #[test]
+    fn completed_legacy_tour_versions_migrate_to_tour_versions() {
         let mut settings: AppSettings = serde_json::from_str(
             r#"{
                 "onboarding": {
@@ -402,12 +443,37 @@ mod tests {
 
         settings.onboarding.migrate_legacy();
 
-        assert!(settings.onboarding.main_tour_completed);
-        assert!(!settings.onboarding.editor_tour_completed);
+        assert_eq!(settings.onboarding.completed_tours.get("main"), Some(&1));
+        assert_eq!(settings.onboarding.completed_tours.get("editor"), None);
         let serialized: String =
             serde_json::to_string(&settings).expect("settings should serialize");
         assert!(!serialized.contains("mainTourVersion"));
         assert!(!serialized.contains("editorTourVersion"));
+    }
+
+    #[test]
+    fn migration_keeps_a_newer_stored_tour_version() {
+        let mut settings: AppSettings = serde_json::from_str(
+            r#"{
+                "onboarding": {
+                    "mainTourCompleted": true,
+                    "completedTours": { "main": 3, "someFutureTour": 2 }
+                }
+            }"#,
+        )
+        .expect("settings should parse");
+
+        settings.onboarding.migrate_legacy();
+
+        assert_eq!(settings.onboarding.completed_tours.get("main"), Some(&3));
+        assert_eq!(
+            settings.onboarding.completed_tours.get("someFutureTour"),
+            Some(&2)
+        );
+        let serialized: String =
+            serde_json::to_string(&settings).expect("settings should serialize");
+        assert!(serialized.contains("\"completedTours\""));
+        assert!(serialized.contains("someFutureTour"));
     }
 
     #[test]

@@ -14,7 +14,11 @@ import type {
   UpdateSettings
 } from './types'
 import type { OnboardingSettings } from '@/onboarding/types'
-import { DEFAULT_ONBOARDING, normalizeOnboardingSettings } from '@/onboarding/types'
+import {
+  DEFAULT_ONBOARDING,
+  normalizeOnboardingSettings,
+  onboardingSettingsEqual
+} from '@/onboarding/types'
 import { defaultPlaybackFont, normalizePlaybackFont } from './fonts'
 import { defaultShortcutSettings, normalizeShortcutSettings } from './shortcuts'
 import { describeError, logger } from '@/lib/logger'
@@ -168,13 +172,7 @@ export function useSettingsState(): SettingsHook {
       setLanguage(normalizeAppLanguage(event.payload.language))
       setDeveloperMode(Boolean(event.payload.developerMode))
       setOnboarding((current: OnboardingSettings): OnboardingSettings => {
-        if (
-          current.mainTourCompleted === nextOnboarding.mainTourCompleted &&
-          current.editorTourCompleted === nextOnboarding.editorTourCompleted
-        ) {
-          return current
-        }
-        return nextOnboarding
+        return onboardingSettingsEqual(current, nextOnboarding) ? current : nextOnboarding
       })
     }).then((dispose: () => void): void => {
       if (disposed) dispose()

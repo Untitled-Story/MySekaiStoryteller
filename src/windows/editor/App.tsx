@@ -125,7 +125,8 @@ import {
 import { moveSnippetSubtree, type SnippetDropPlacement } from './editorTree'
 import { localizeAssetKind } from './editorLocalization'
 import { EditorProductTour } from '@/onboarding/EditorProductTour'
-import { normalizeOnboardingSettings } from '@/onboarding/types'
+import { GestureProductTour } from '@/onboarding/GestureProductTour'
+import { isTourDue, normalizeOnboardingSettings } from '@/onboarding/types'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/i18n'
 
@@ -185,11 +186,13 @@ const SAVE_RETRY_DELAY_MS: number = 600
 export default function App({
   settings,
   onCompleteEditorTour,
+  onCompleteGestureTour,
   preferredProjectName = null,
   embedInShell = false
 }: {
   settings: AppSettings | null
   onCompleteEditorTour: () => void
+  onCompleteGestureTour: () => void
   preferredProjectName?: string | null
   embedInShell?: boolean
 }): JSX.Element {
@@ -204,6 +207,13 @@ export default function App({
   // The panel below the tabs swaps one render behind the tab indicator, so mounting a heavy
   // panel does not delay the indicator's first frame.
   const phonePanel: 'outline' | 'properties' = useDeferredValue(mobileBottomTab)
+  // Whether the editor tour was already done when the settings arrived. Someone who has just
+  // finished it gets the gesture tour the next time, so it does not interrupt the first preview.
+  const [editorTourDoneOnLoad, setEditorTourDoneOnLoad] = useState<boolean | null>(null)
+  useEffect((): void => {
+    if (settings === null || editorTourDoneOnLoad !== null) return
+    setEditorTourDoneOnLoad(!isTourDue(normalizeOnboardingSettings(settings.onboarding), 'editor'))
+  }, [settings, editorTourDoneOnLoad])
 
   const [history, dispatchHistory] = useReducer(
     editorHistoryReducer,
@@ -1756,9 +1766,21 @@ export default function App({
 
       <EditorProductTour
         active={
-          settings !== null && !normalizeOnboardingSettings(settings.onboarding).editorTourCompleted
+          settings !== null && isTourDue(normalizeOnboardingSettings(settings.onboarding), 'editor')
         }
         onComplete={onCompleteEditorTour}
+      />
+      <GestureProductTour
+        active={
+          touchMode &&
+          settings !== null &&
+          editorTourDoneOnLoad === true &&
+          isTourDue(normalizeOnboardingSettings(settings.onboarding), 'gesture') &&
+          story.snippets.length > 0 &&
+          // The story tree is out of sight while the phone shows the properties.
+          (!phoneLayout || mobileBottomTab === 'outline')
+        }
+        onComplete={onCompleteGestureTour}
       />
 
       {editorNotice && (

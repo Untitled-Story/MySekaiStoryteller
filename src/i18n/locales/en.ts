@@ -302,6 +302,32 @@ export const en: LocaleShape = {
     youDescription: 'Thank you for bringing every story to life.'
   },
   onboarding: {
+    exploreTitle: 'Worth a look',
+    exploreDescription: 'A few features worth knowing about. It only takes a moment.',
+    exploreModelsTitle: 'Model management',
+    exploreModelsDescription:
+      'All the models your projects share live here. Import, preview, rename or delete them.',
+    exploreDownloadTitle: 'Model downloads',
+    exploreDownloadDescription:
+      'Download ready-made Live2D models from sekai.best. You can preview one before you download it.',
+    exploreExtensionsTitle: 'Extensions',
+    exploreExtensionsDescription:
+      'Install extensions to add features to the editor and the player.',
+    exploreMoreTitle: 'Find them here',
+    exploreMoreDescription: 'Model management, model downloads and extensions are in here.',
+    gestureIntroTitle: 'Touch gestures',
+    gestureIntroDescription:
+      'On a touch screen, each gesture stands for a mouse action. They work the same way in the project, model and asset lists.',
+    gestureTapTitle: 'Tap',
+    gestureTapDescription: 'Selects a snippet and plays the preview up to it, like a click.',
+    gestureDoubleTapTitle: 'Double tap',
+    gestureDoubleTapDescription: 'Opens the snippet so you can edit it.',
+    gestureLongPressTitle: 'Long press, then let go',
+    gestureLongPressDescription:
+      'Opens the action menu: duplicate, delete, move and more. It is the right click.',
+    gestureDragTitle: 'Long press, then drag',
+    gestureDragDescription:
+      'Without lifting your finger, drag the snippet to reorder it. Drop it on a Parallel snippet to put it inside.',
     welcomeTitle: 'Welcome to MySekaiStoryteller',
     welcomeDescription:
       'A fan story editor made for Project SEKAI.<br />Let’s take a minute to look around.',

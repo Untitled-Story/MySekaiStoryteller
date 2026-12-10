@@ -29,6 +29,28 @@ type SidebarNavItem = {
 
 export type LeftSidebarMode = 'rail' | 'drawer' | 'bottom'
 
+/**
+ * The element ids the product tours point at; the other destinations have no tour step. The
+ * drawer stays mounted while it is closed, off screen, so its entries are not targets: the tours
+ * point at the menu button instead.
+ */
+function navTourTarget(to: string, mode: LeftSidebarMode): string | undefined {
+  if (to === '/projects') return 'main-projects'
+  if (to === '/settings') return 'main-settings'
+  if (mode === 'drawer') return undefined
+
+  switch (to) {
+    case '/models':
+      return 'main-models'
+    case '/model-download':
+      return 'main-model-download'
+    case '/extensions':
+      return 'main-extensions'
+    default:
+      return undefined
+  }
+}
+
 /** Destinations the bottom bar shows directly; the others sit behind its More button. */
 const BOTTOM_BAR_PATHS: readonly string[] = ['/', '/projects', '/settings', '/about']
 
@@ -84,13 +106,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
               <NavLink
                 key={to}
                 to={to}
-                data-tour={
-                  to === '/projects'
-                    ? 'main-projects'
-                    : to === '/settings'
-                      ? 'main-settings'
-                      : undefined
-                }
+                data-tour={navTourTarget(to, mode)}
                 draggable={false}
                 aria-current={isActive ? 'page' : undefined}
                 className={itemClassName(isActive)}
@@ -102,6 +118,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
           })}
           <button
             type="button"
+            data-tour="main-more"
             aria-haspopup="dialog"
             aria-expanded={moreOpen}
             className={itemClassName(moreActive)}
@@ -137,6 +154,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
             variant="ghost"
             size="icon"
             className="size-9"
+            data-tour="main-more"
             aria-label={drawerOpen ? t('nav.closeMenu') : t('nav.openMenu')}
             onClick={(): void => setDrawerOpen((open: boolean): boolean => !open)}
           >
@@ -171,13 +189,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
                 <NavLink
                   key={to}
                   to={to}
-                  data-tour={
-                    to === '/projects'
-                      ? 'main-projects'
-                      : to === '/settings'
-                        ? 'main-settings'
-                        : undefined
-                  }
+                  data-tour={navTourTarget(to, mode)}
                   draggable={false}
                   aria-current={isActive ? 'page' : undefined}
                   className={cn(
@@ -248,13 +260,7 @@ export default function LeftSidebar({ mode = 'rail' }: { mode?: LeftSidebarMode 
             <NavLink
               key={to}
               to={to}
-              data-tour={
-                to === '/projects'
-                  ? 'main-projects'
-                  : to === '/settings'
-                    ? 'main-settings'
-                    : undefined
-              }
+              data-tour={navTourTarget(to, mode)}
               draggable={false}
               aria-current={isActive ? 'page' : undefined}
               className={cn(
