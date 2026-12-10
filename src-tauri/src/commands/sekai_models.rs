@@ -83,7 +83,7 @@ struct Fetcher {
 
 impl Fetcher {
     fn new() -> Result<Self, String> {
-        let client = reqwest::Client::builder()
+        let client = crate::http::client_builder()
             .timeout(REQUEST_TIMEOUT)
             .user_agent(concat!("MySekaiStoryteller/", env!("CARGO_PKG_VERSION")))
             // Assets are fetched from one fixed host; a redirect elsewhere is an error.
@@ -228,13 +228,13 @@ pub async fn list_sekai_models(
         }
     }
 
-    let fetched = async {
+    let fetched = run_guarded(async {
         let fetcher = Fetcher::new()?;
         fetcher
             .get_exact(MODEL_LIST_ENDPOINT)
             .await?
             .ok_or_else(|| "模型列表不存在".to_string())
-    }
+    })
     .await;
     match fetched {
         Ok(bytes) => {
@@ -277,6 +277,13 @@ pub async fn prepare_sekai_model_preview(
 ) -> Result<SekaiModelPreview, String> {
     validate_item(&model)?;
     let _guard = DownloadGuard::acquire()?;
+    run_guarded(prepare_preview(app, model)).await
+}
+
+async fn prepare_preview(
+    app: AppHandle,
+    model: SekaiModelItem,
+) -> Result<SekaiModelPreview, String> {
     let cached = ensure_cached(&app, &model, false).await?;
 
     let entry: Value = fs::read(cached.model_dir.join(&cached.entry_name))
@@ -311,7 +318,9 @@ pub async fn download_sekai_model(
         model.model_name
     );
 
-    let result = async {
+    let (task_app, task_model) = (app.clone(), model.clone());
+    let result = run_guarded(async move {
+        let (app, model) = (task_app, task_model);
         let cached = ensure_cached(&app, &model, true).await?;
         let (import_app, entry_path, display_name) = (
             app.clone(),
@@ -324,7 +333,7 @@ pub async fn download_sekai_model(
         );
         run_blocking(move || import_global_model(import_app, entry_path, Some(display_name), None))
             .await
-    }
+    })
     .await;
 
     match &result {
@@ -342,6 +351,16 @@ pub async fn download_sekai_model(
         ),
     }
     result
+}
+
+/// Runs the work as its own task. A panic inside a command leaves the frontend call pending
+/// forever, whereas here it comes back as an error.
+async fn run_guarded<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn(work)
+        .await
+        .map_err(|error| format!("后台任务异常结束: {error}"))?
 }
 
 /// Runs blocking file work on the blocking pool; a synchronous command would run on the UI thread.
