@@ -115,6 +115,19 @@ impl OnboardingSettings {
     }
 }
 
+/// The agreement the user accepted. The app bundles the agreement of its own version, so a new
+/// version of the agreement is asked for again after an update.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgreementSettings {
+    /// Version of the accepted agreement; absent until one is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_version: Option<String>,
+    /// Unix timestamp (ms) of the acceptance.
+    #[serde(default)]
+    pub accepted_at: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InteractionSettings {
@@ -179,6 +192,8 @@ pub struct AppSettings {
     pub shortcuts: ShortcutSettings,
     #[serde(default)]
     pub onboarding: OnboardingSettings,
+    #[serde(default)]
+    pub agreement: AgreementSettings,
     #[serde(default)]
     pub interaction: InteractionSettings,
     #[serde(default)]
@@ -402,9 +417,27 @@ mod tests {
         assert_eq!(settings.shortcuts.player.close.key, "w");
         assert_eq!(settings.language, "system");
         assert!(settings.onboarding.completed_tours.is_empty());
+        assert!(settings.agreement.accepted_version.is_none());
         assert!(settings.updates.auto_check);
         assert_eq!(settings.updates.last_checked_at, 0);
         assert!(settings.updates.skipped_version.is_none());
+    }
+
+    #[test]
+    fn accepted_agreement_round_trips() {
+        let settings: AppSettings = serde_json::from_str(
+            r#"{ "agreement": { "acceptedVersion": "2026.12.11", "acceptedAt": 1790000000000 } }"#,
+        )
+        .expect("settings should parse");
+
+        assert_eq!(
+            settings.agreement.accepted_version.as_deref(),
+            Some("2026.12.11")
+        );
+        assert_eq!(settings.agreement.accepted_at, 1_790_000_000_000);
+        let serialized: String =
+            serde_json::to_string(&settings).expect("settings should serialize");
+        assert!(serialized.contains("\"acceptedVersion\":\"2026.12.11\""));
     }
 
     #[test]
