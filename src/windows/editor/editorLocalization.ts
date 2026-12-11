@@ -1,4 +1,5 @@
 import { i18n } from '@/i18n'
+import type { ExtensionSnippetHandler } from '@/story/extensionHooks'
 import { richTextPlainText } from '@/story/richTextMarkup'
 import {
   formatExtensionSnippetKey,
@@ -133,7 +134,10 @@ export function localizeSnippetSummary(snippet: SnippetData): string {
     case 'RemoveEffect':
       return `${snippet.data.effectId} · ${snippet.data.duration}s`
     case 'ext': {
-      const handler = getExtensionSnippetHandler(snippet.extension, snippet.name)
+      const handler: ExtensionSnippetHandler | undefined = getExtensionSnippetHandler(
+        snippet.extension,
+        snippet.name
+      )
       if (handler?.summary) {
         try {
           return handler.summary(snippet)
@@ -141,7 +145,7 @@ export function localizeSnippetSummary(snippet: SnippetData): string {
           // Fall back to qualified name if extension summary throws.
         }
       }
-      const qualified = formatExtensionSnippetKey(snippet.extension, snippet.name)
+      const qualified: string = formatExtensionSnippetKey(snippet.extension, snippet.name)
       return handler
         ? qualified
         : i18n.t('extensions.missingSnippetPlaceholder', {

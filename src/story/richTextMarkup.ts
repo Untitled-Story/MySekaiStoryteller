@@ -43,7 +43,7 @@ type OpenEntry = {
   index: number
 }
 
-const TAG_PATTERN: RegExp = /\\\[|\[(color|size)=([^\][\s]+)\]|\[\/(color|size)\]/g
+const TAG_PATTERN: RegExp = /\\[[\\]|\[(color|size)=([^\][\s]+)\]|\[\/(color|size)\]/g
 const COLOR_PATTERN: RegExp = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 const SIZE_PATTERN: RegExp = /^(?:\d+\.?\d*|\.\d+)$/
 const MIN_SIZE: number = 0.5
@@ -62,8 +62,8 @@ function isValidTagValue(tag: RichTextTag, value: string): boolean {
 /**
  * Splits markup into text, open and close tokens. This is the single definition of what counts
  * as a tag: tags with invalid values, closing tags without an opener and any other bracket text
- * are text tokens, `\[` is a text token holding `[`, and matching open and close tokens point at
- * each other. Unclosed tags have `match === -1`.
+ * are text tokens, `\[` and `\\` are text tokens holding `[` and `\`, and matching open and close
+ * tokens point at each other. Unclosed tags have `match === -1`.
  */
 export function tokenizeRichText(markup: string): RichTextToken[] {
   const tokens: RichTextToken[] = []
@@ -80,8 +80,8 @@ export function tokenizeRichText(markup: string): RichTextToken[] {
     pushText(markup.slice(cursor, start), cursor, start)
     cursor = end
 
-    if (match[0] === '\\[') {
-      pushText('[', start, end)
+    if (match[0].startsWith('\\')) {
+      pushText(match[0][1], start, end)
     } else if (match[1]) {
       const tag: RichTextTag = match[1] as RichTextTag
       if (isValidTagValue(tag, match[2])) {
@@ -122,24 +122,22 @@ export function tokenizeRichText(markup: string): RichTextToken[] {
  */
 export function parseRichText(markup: string): RichTextSpan[] {
   const spans: RichTextSpan[] = []
-  const active: OpenEntry[] = []
-  const tokens: RichTextToken[] = tokenizeRichText(markup)
+  // Open tags per kind, innermost last, so the style at any point is the last entry of each.
+  const colors: OpenEntry[] = []
+  const sizes: OpenEntry[] = []
 
-  tokens.forEach((token: RichTextToken, index: number): void => {
+  tokenizeRichText(markup).forEach((token: RichTextToken, index: number): void => {
     if (token.kind === 'open') {
-      active.push({ token, index })
+      ;(token.tag === 'color' ? colors : sizes).push({ token, index })
     } else if (token.kind === 'close') {
-      const position: number = active.findIndex(
-        (entry: OpenEntry): boolean => entry.index === token.match
-      )
-      if (position >= 0) active.splice(position, 1)
+      const entries: OpenEntry[] = token.tag === 'color' ? colors : sizes
+      let position: number = entries.length - 1
+      while (position >= 0 && entries[position].index !== token.match) position--
+      if (position >= 0) entries.splice(position, 1)
     } else {
-      let color: string | undefined
-      let size: number | undefined
-      for (const entry of active) {
-        if (entry.token.tag === 'color') color = entry.token.value
-        else size = Number(entry.token.value)
-      }
+      const color: string | undefined = colors[colors.length - 1]?.token.value
+      const sizeValue: string | undefined = sizes[sizes.length - 1]?.token.value
+      const size: number | undefined = sizeValue === undefined ? undefined : Number(sizeValue)
       const previous: RichTextSpan | undefined = spans[spans.length - 1]
       if (previous && previous.color === color && previous.size === size)
         previous.text += token.text
@@ -148,6 +146,11 @@ export function parseRichText(markup: string): RichTextSpan[] {
   })
 
   return spans
+}
+
+/** Escapes `[` and `\` so that text survives being written into markup unchanged. */
+export function escapeRichText(text: string): string {
+  return text.replace(/[[\\]/g, '\\$&')
 }
 
 /** The markup with every recognised tag removed. */

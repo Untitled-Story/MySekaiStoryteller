@@ -12,7 +12,8 @@ export type RichDialogueTextOptions = {
 }
 
 const CJK_PATTERN: RegExp = /[⺀-鿿豈-﫿＀-￯]/
-const WHITESPACE_PATTERN: RegExp = /\s/
+// Matches what Pixi treats as breaking spaces: not the non-breaking spaces U+00A0, U+2007, U+202F.
+const WHITESPACE_PATTERN: RegExp = /[^\S\u00a0\u2007\u202f]/
 
 type Glyph = {
   char: string

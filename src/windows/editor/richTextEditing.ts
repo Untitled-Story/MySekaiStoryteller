@@ -1,4 +1,5 @@
 import {
+  escapeRichText,
   parseRichText,
   tokenizeRichText,
   type RichTextSpan,
@@ -63,11 +64,11 @@ function findWrappers(
 }
 
 /**
- * Wraps the selection in `[tag=tagValue]..[/tag]`. When the selection is already wrapped by this
- * tag (inside or directly around it, even with other kinds of tags in between) that tag's value is
- * replaced instead of nesting another pair, so applying repeatedly, for example while dragging a
- * colour picker, never grows the markup. An empty selection inserts an empty pair and puts the
- * caret between the tags.
+ * Sets one tag on the selection. When the selection is exactly wrapped by that tag, and holds no
+ * other pair of it, the wrapper's value is replaced, so applying repeatedly (for example while
+ * dragging a colour picker) never grows the markup. Otherwise the tag pairs that overlap the
+ * selection are rewritten so the new value also replaces any older value inside the selection.
+ * An empty selection inserts an empty pair and puts the caret between the tags.
  */
 export function applyRichTextTag(
   value: string,
@@ -77,20 +78,28 @@ export function applyRichTextTag(
   tagValue: string
 ): RichTextEdit {
   const open: string = `[${tag}=${tagValue}]`
+  const tokens: RichTextToken[] = tokenizeRichText(value)
   const {
     wrappers,
     contentStart,
     contentEnd
   }: { wrappers: Wrapper[]; contentStart: number; contentEnd: number } = findWrappers(
-    tokenizeRichText(value),
+    tokens,
     start,
     end
   )
   const existing: Wrapper | undefined = wrappers.find(
     (wrapper: Wrapper): boolean => wrapper.tag === tag
   )
+  const innerPairs: boolean = tokens.some(
+    (token: RichTextToken): boolean =>
+      token.kind === 'open' &&
+      token.tag === tag &&
+      token.start >= contentStart &&
+      token.start < contentEnd
+  )
 
-  if (existing) {
+  if (existing && !innerPairs) {
     const delta: number = open.length - (existing.openEnd - existing.openStart)
     return {
       value: value.slice(0, existing.openStart) + open + value.slice(existing.openEnd),
@@ -99,12 +108,21 @@ export function applyRichTextTag(
     }
   }
 
-  const selected: string = value.slice(start, end)
-  return {
-    value: value.slice(0, start) + open + selected + `[/${tag}]` + value.slice(end),
-    selectionStart: start + open.length,
-    selectionEnd: start + open.length + selected.length
+  if (start === end) {
+    return {
+      value: value.slice(0, start) + open + `[/${tag}]` + value.slice(end),
+      selectionStart: start + open.length,
+      selectionEnd: start + open.length
+    }
   }
+
+  return restyleSelection(
+    value,
+    start,
+    end,
+    (span: RichTextSpan): RichTextSpan =>
+      tag === 'color' ? { ...span, color: tagValue } : { ...span, size: Number(tagValue) }
+  )
 }
 
 /** Number of plain characters that come before the raw offset `index`. */
@@ -144,10 +162,6 @@ function rawOffsetAtPlain(
   return length
 }
 
-function escapeText(text: string): string {
-  return text.replace(/\[/g, '\\[')
-}
-
 /** Writes spans back as markup: colour wraps runs of equal colour, size wraps each run. */
 function serializeSpans(spans: readonly RichTextSpan[]): string {
   let output: string = ''
@@ -161,7 +175,7 @@ function serializeSpans(spans: readonly RichTextSpan[]): string {
       output += `[color=${span.color}]`
       openColor = span.color
     }
-    const text: string = escapeText(span.text)
+    const text: string = escapeRichText(span.text)
     output += span.size === undefined ? text : `[size=${span.size}]${text}[/size]`
   }
   if (openColor !== undefined) output += '[/color]'
@@ -202,7 +216,7 @@ function restyleSpans(
   return result
 }
 
-/** Widens `[start, end)` to whole tags and to every tag pair that overlaps it. */
+/** Widens `[start, end)` to whole tags and escapes, and to every tag pair that overlaps it. */
 function expandToWholeWrappers(
   tokens: readonly RichTextToken[],
   length: number,
@@ -214,7 +228,19 @@ function expandToWholeWrappers(
   for (let changed: boolean = true; changed; ) {
     changed = false
     for (const token of tokens) {
-      if (token.kind === 'text') continue
+      if (token.kind === 'text') {
+        // An escape such as `\[` is two characters standing for one; never cut it in half.
+        if (token.text.length === token.end - token.start) continue
+        if (token.start < regionStart && regionStart < token.end) {
+          regionStart = token.start
+          changed = true
+        }
+        if (token.start < regionEnd && regionEnd < token.end) {
+          regionEnd = token.end
+          changed = true
+        }
+        continue
+      }
       // An open tag covers everything up to its close tag, or to the end when it is never closed.
       const tokenEnd: number =
         token.kind === 'open' ? (token.match >= 0 ? tokens[token.match].end : length) : token.end
@@ -233,10 +259,16 @@ function expandToWholeWrappers(
 }
 
 /**
- * Removes colour and size from the selected text only. Tag pairs that cross the selection are
- * rewritten, so text outside the selection keeps its formatting and no orphan tags are left.
+ * Rewrites the tag pairs that overlap `[start, end)` after changing the style of the selected
+ * text with `restyle`. Text outside the selection keeps its formatting, no orphan tags are left,
+ * and the visible text does not change.
  */
-export function clearRichTextTags(value: string, start: number, end: number): RichTextEdit {
+function restyleSelection(
+  value: string,
+  start: number,
+  end: number,
+  restyle: (span: RichTextSpan) => RichTextSpan
+): RichTextEdit {
   const region: { start: number; end: number } = expandToWholeWrappers(
     tokenizeRichText(value),
     value.length,
@@ -247,14 +279,11 @@ export function clearRichTextTags(value: string, start: number, end: number): Ri
   const innerTokens: RichTextToken[] = tokenizeRichText(inner)
   const plainStart: number = plainOffsetAt(innerTokens, start - region.start)
   const plainEnd: number = plainOffsetAt(innerTokens, end - region.start)
+  // A selection without visible characters has nothing to restyle.
+  if (plainStart === plainEnd) return { value, selectionStart: start, selectionEnd: end }
 
   const rewritten: string = serializeSpans(
-    restyleSpans(
-      parseRichText(inner),
-      plainStart,
-      plainEnd,
-      (span: RichTextSpan): RichTextSpan => ({ text: span.text })
-    )
+    restyleSpans(parseRichText(inner), plainStart, plainEnd, restyle)
   )
   const rewrittenTokens: RichTextToken[] = tokenizeRichText(rewritten)
 
@@ -267,21 +296,25 @@ export function clearRichTextTags(value: string, start: number, end: number): Ri
   }
 }
 
-/** True when clearing would change something: the selection holds tags or formatted text. */
+/** Removes colour and size from the selected text only. */
+export function clearRichTextTags(value: string, start: number, end: number): RichTextEdit {
+  return restyleSelection(
+    value,
+    start,
+    end,
+    (span: RichTextSpan): RichTextSpan => ({
+      text: span.text
+    })
+  )
+}
+
+/** True when the selection holds visible text that carries a colour or a size. */
 export function canClearRichTextFormatting(value: string, start: number, end: number): boolean {
   if (start >= end) return false
   const tokens: RichTextToken[] = tokenizeRichText(value)
-  if (
-    tokens.some(
-      (token: RichTextToken): boolean =>
-        token.kind !== 'text' && token.start < end && token.end > start
-    )
-  ) {
-    return true
-  }
-
   const plainStart: number = plainOffsetAt(tokens, start)
   const plainEnd: number = plainOffsetAt(tokens, end)
+
   let offset: number = 0
   for (const span of parseRichText(value)) {
     const spanEnd: number = offset + span.text.length
