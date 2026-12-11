@@ -41,6 +41,7 @@ import {
   getAssetOptionLabel,
   NODE_PRESENTATIONS,
   TONE_CLASS_NAMES,
+  type EditorAssetItem,
   type EditorAssetSelection
 } from './editorCatalog'
 import {
@@ -61,6 +62,7 @@ import {
   localizeSnippetPlaceholder
 } from './editorLocalization'
 import { i18n } from '@/i18n'
+import { RichTextField } from './RichTextField'
 
 type ValueAtPath = unknown
 
@@ -370,9 +372,33 @@ function SnippetField({
     )
   }
 
+  if (field.kind === 'richtext') {
+    const textValue: string = typeof value === 'string' ? value : ''
+    return (
+      <FieldGroup label={localizedLabel}>
+        <RichTextField
+          label={localizedLabel}
+          value={textValue}
+          placeholder={localizeSnippetPlaceholder(field.placeholder)}
+          tourId={
+            node.type === 'Talk' && field.path.join('.') === 'data.content'
+              ? 'editor-talk-content'
+              : undefined
+          }
+          onChange={(nextValue: string, merge: boolean): void =>
+            onValueChange(field.path, nextValue, merge)
+          }
+          onBlur={onInputBlur}
+        />
+      </FieldGroup>
+    )
+  }
+
   if (field.kind === 'text' || field.kind === 'textarea') {
     const textValue: string = typeof value === 'string' ? value : ''
-    const onChange = (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+    const onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => void = (
+      event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
+    ): void => {
       const nextValue: string = event.currentTarget.value
       onValueChange(field.path, field.optional && !nextValue ? undefined : nextValue, true)
     }
@@ -446,7 +472,7 @@ function SnippetField({
 
   if (field.kind === 'asset') {
     const selectedKey: string = typeof value === 'string' ? value : ''
-    const assetOptions = getAssetItems(assets, field.assetKind)
+    const assetOptions: EditorAssetItem[] = getAssetItems(assets, field.assetKind)
     const hasMissingSelection: boolean =
       Boolean(selectedKey) && !assetOptions.some((asset): boolean => asset.key === selectedKey)
     return (
@@ -481,7 +507,9 @@ function SnippetField({
   }
 
   if (field.kind === 'position') {
-    const position = isPosition(value) ? value : { side: 'Center', offset: 0 }
+    const position: { side: string; offset: number } = isPosition(value)
+      ? value
+      : { side: 'Center', offset: 0 }
     return (
       <FieldGroup label={localizedLabel}>
         <div className="grid grid-cols-[1fr_88px] gap-2">
