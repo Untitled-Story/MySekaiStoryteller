@@ -295,6 +295,16 @@ export const ja: typeof en = {
     you: 'このアプリを使っているあなたへ',
     youDescription: 'すべての物語を生み出してくれて、ありがとう。'
   },
+  agreement: {
+    languageSwitch: '契約書の言語',
+    title: 'はじめる前に',
+    intro: '以下の契約書をお読みください。最後までスクロールすると「同意する」を押せます。',
+    languageNote: 'この契約書は中国語と英語のみ提供しています。',
+    scrollHint: '最後までスクロールすると続けられます。',
+    readHint: '最後まで読みました。',
+    declineHint: '同意しない場合はアプリを閉じてください。同意しないと使用できません。',
+    agree: '同意して続ける'
+  },
   onboarding: {
     ...en.onboarding,
     exploreTitle: 'ぜひチェックしてほしい機能',

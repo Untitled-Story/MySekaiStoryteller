@@ -286,6 +286,16 @@ export const zhHK: LocaleShape = {
     you: '還有使用這個程式的你',
     youDescription: '謝謝你，讓每一個故事都真實發生。'
   },
+  agreement: {
+    languageSwitch: '協議語言',
+    title: '開始之前',
+    intro: '請閱讀下面的協議，捲動到末尾後才能按「同意」。',
+    languageNote: '本協議僅提供中文和英文版本。',
+    scrollHint: '請捲動到協議末尾後繼續。',
+    readHint: '已閱讀到末尾。',
+    declineHint: '如果不同意，請關閉應用程式；未同意協議無法使用本軟體。',
+    agree: '同意並繼續'
+  },
   onboarding: {
     exploreTitle: '值得一看',
     exploreDescription: '介紹幾個值得了解的功能，只需要一點時間。',

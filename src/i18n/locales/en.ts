@@ -301,6 +301,16 @@ export const en: LocaleShape = {
     you: 'And you, using this app',
     youDescription: 'Thank you for bringing every story to life.'
   },
+  agreement: {
+    languageSwitch: 'Language of the agreement',
+    title: 'Before you start',
+    intro: 'Please read the agreement below. You can accept it once you have scrolled to the end.',
+    languageNote: 'This agreement is only available in English and Chinese.',
+    scrollHint: 'Scroll to the end of the agreement to continue.',
+    readHint: 'You have reached the end.',
+    declineHint: 'If you do not agree, close the app. It cannot be used without accepting.',
+    agree: 'Agree and continue'
+  },
   onboarding: {
     exploreTitle: 'Worth a look',
     exploreDescription: 'A few features worth knowing about. It only takes a moment.',
