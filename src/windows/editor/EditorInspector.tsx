@@ -61,6 +61,7 @@ import {
   localizeSnippetPlaceholder
 } from './editorLocalization'
 import { i18n } from '@/i18n'
+import { RichTextField } from './RichTextField'
 
 type ValueAtPath = unknown
 
@@ -363,6 +364,28 @@ function SnippetField({
           emptyText={options.length === 0 ? t('editor.modelNoIndex') : t('editor.modelNoMatch')}
           onChange={(nextValue: string): void =>
             onValueChange(field.path, field.optional && !nextValue ? undefined : nextValue, true)
+          }
+          onBlur={onInputBlur}
+        />
+      </FieldGroup>
+    )
+  }
+
+  if (field.kind === 'richtext') {
+    const textValue: string = typeof value === 'string' ? value : ''
+    return (
+      <FieldGroup label={localizedLabel}>
+        <RichTextField
+          label={localizedLabel}
+          value={textValue}
+          placeholder={localizeSnippetPlaceholder(field.placeholder)}
+          tourId={
+            node.type === 'Talk' && field.path.join('.') === 'data.content'
+              ? 'editor-talk-content'
+              : undefined
+          }
+          onChange={(nextValue: string, merge: boolean): void =>
+            onValueChange(field.path, nextValue, merge)
           }
           onBlur={onInputBlur}
         />

@@ -1,4 +1,5 @@
 import { i18n } from '@/i18n'
+import { richTextPlainText } from '@/story/richTextMarkup'
 import {
   formatExtensionSnippetKey,
   getExtensionSnippetHandler,
@@ -112,7 +113,7 @@ export function localizeSnippetSummary(snippet: SnippetData): string {
     case 'LayoutClear':
       return snippet.data.model || i18n.t('editor.noModelSelected')
     case 'Talk':
-      return `${snippet.data.speaker || i18n.t('editor.unnamed')}: ${truncateSummary(snippet.data.content)}`
+      return `${snippet.data.speaker || i18n.t('editor.unnamed')}: ${truncateSummary(richTextPlainText(snippet.data.content))}`
     case 'HideTalk':
       return i18n.t('editor.hideTalkSummary')
     case 'Move':
