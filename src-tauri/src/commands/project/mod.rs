@@ -601,17 +601,15 @@ pub(crate) fn write_picked_destination(
 /// Copy `source_file` into `destination` via a sibling temporary file in the destination
 /// directory so an existing target is never partially overwritten on cross-filesystem I/O errors.
 fn atomic_copy_to_local_destination(source_file: &Path, destination: &Path) -> Result<(), String> {
+    if destination.is_dir() {
+        return Err("导出目标路径是目录，无法覆盖写入".into());
+    }
     let parent = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|error| format!("创建导出目录失败: {error}"))?;
 
-    let base_name = destination
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("export");
     let pid = std::process::id();
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -621,7 +619,8 @@ fn atomic_copy_to_local_destination(source_file: &Path, destination: &Path) -> R
     let mut temp_path: Option<PathBuf> = None;
     let mut temp_file: Option<fs::File> = None;
     for attempt in 0u32..32 {
-        let candidate = parent.join(format!(".{base_name}.mss-tmp-{pid}-{nonce:x}-{attempt}"));
+        // Use a fixed short prefix so long target filenames never exceed filesystem NAME_MAX.
+        let candidate = parent.join(format!(".mss-tmp-{pid}-{nonce:x}-{attempt}"));
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -658,16 +657,21 @@ fn atomic_copy_to_local_destination(source_file: &Path, destination: &Path) -> R
         return Err(error);
     }
 
+    if destination.is_dir() {
+        let _ = fs::remove_file(&temp_path);
+        return Err("导出目标路径是目录，无法覆盖写入".into());
+    }
+
     match fs::rename(&temp_path, destination) {
         Ok(()) => Ok(()),
         Err(primary_error) => {
             // Windows rejects renaming onto an existing file; rotate via a sibling backup so
-            // the original file is restored if replacement fails.
-            if !destination.exists() {
+            // the original file is restored if replacement fails. Never rotate a directory.
+            if !destination.is_file() {
                 let _ = fs::remove_file(&temp_path);
                 return Err(format!("写入导出文件失败: {primary_error}"));
             }
-            let backup_path = parent.join(format!(".{base_name}.mss-bak-{pid}-{nonce:x}"));
+            let backup_path = parent.join(format!(".mss-bak-{pid}-{nonce:x}"));
             if let Err(backup_error) = fs::rename(destination, &backup_path) {
                 let _ = fs::remove_file(&temp_path);
                 return Err(format!("写入导出文件失败: {backup_error}"));
@@ -952,6 +956,20 @@ mod tests {
         // Successful copy replaces destination completely.
         atomic_copy_to_local_destination(&src, &dst).unwrap();
         assert_eq!(fs::read(&dst).unwrap(), b"new-video-bytes");
+
+        // Directory target must be rejected without touching its contents.
+        let dir_target = dir.join("existing-dir.mp4");
+        fs::create_dir_all(&dir_target).unwrap();
+        let inner_file = dir_target.join("keep.txt");
+        fs::write(&inner_file, b"keep-me").unwrap();
+        assert!(atomic_copy_to_local_destination(&src, &dir_target).is_err());
+        assert_eq!(fs::read(&inner_file).unwrap(), b"keep-me");
+
+        // Long target filenames (near 255-byte NAME_MAX) must not fail temp file creation.
+        let long_name = format!("{}.mp4", "a".repeat(230));
+        let long_dst = dir.join(long_name);
+        atomic_copy_to_local_destination(&src, &long_dst).unwrap();
+        assert_eq!(fs::read(&long_dst).unwrap(), b"new-video-bytes");
 
         // No temporary sibling files remain.
         let remaining: Vec<String> = fs::read_dir(&dir)

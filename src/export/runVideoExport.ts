@@ -179,7 +179,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       PromiseSettledResult<StoryEffectLibrary>
     ] = await Promise.allSettled([
       loadPlaybackFontFamily(settings, dataPath),
-      decodeProjectVoices(projectPath, assets, referencedVoices),
+      decodeProjectVoices(projectPath, assets, referencedVoices, signal),
       preloadStoryModels({
         app,
         dataPath,
@@ -569,7 +569,7 @@ type EngineSelectionResult = {
   webCodecsSupport: WebCodecsSupportStatus | null
 }
 
-function ffmpegSupportsConfig(
+export function ffmpegSupportsConfig(
   caps: FfmpegCapabilities,
   config: VideoExportConfig,
   hasAudioTrack: boolean

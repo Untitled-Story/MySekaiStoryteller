@@ -396,9 +396,9 @@ export async function createWebCodecsPipeline(params: {
         videoSource.close()
         await output.finalize()
         throwIfCancelled()
-        // Point of no return: commit the muxed file to the user destination.
-        closed = true
+        // Notify before locking `closed` so a throwing callback still cleans up the session.
         options?.onCommitting?.()
+        closed = true
         return await finishExportSession(session.sessionId, destinationPath, hasAudioTrack)
       } catch (error: unknown) {
         if (!aborted) {

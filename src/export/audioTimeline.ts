@@ -75,7 +75,8 @@ export function computeMouthOpenFromSamples(
 export async function decodeProjectVoices(
   projectPath: string,
   assets: ProjectAssets,
-  referencedVoices?: ReadonlySet<string>
+  referencedVoices?: ReadonlySet<string>,
+  signal?: AbortSignal
 ): Promise<Map<string, AudioBuffer>> {
   const voiceEntries: readonly [string, { path: string }][] = Object.entries(assets.voices).filter(
     ([voiceKey]: readonly [string, { path: string }]): boolean =>
@@ -88,11 +89,14 @@ export async function decodeProjectVoices(
   await Promise.all(
     voiceEntries.map(async ([voiceKey]: readonly [string, { path: string }]): Promise<void> => {
       const resolved: { url: string } = resolveVoiceUrl(projectPath, assets, voiceKey)
-      const response: Response = await fetch(resolved.url)
+      const response: Response = await fetch(resolved.url, { signal })
       if (!response.ok) {
         throw new Error(`Failed to load voice asset (${voiceKey}): HTTP ${response.status}`)
       }
       const arrayBuffer: ArrayBuffer = await response.arrayBuffer()
+      if (signal?.aborted) {
+        throw new DOMException('Video export cancelled', 'AbortError')
+      }
       const decoded: AudioBuffer = await decodeCtx.decodeAudioData(arrayBuffer)
       result.set(voiceKey, decoded)
     })

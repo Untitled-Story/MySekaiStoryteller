@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::ipc::Request;
@@ -48,12 +49,43 @@ const WRITER_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REPEAT_BATCH_COUNT: u32 = 100_000;
 
 #[derive(Default)]
+struct FinishCancelState {
+    cancelled: AtomicBool,
+    committing: AtomicBool,
+}
+
+impl FinishCancelState {
+    fn request_cancel(&self) -> bool {
+        if self.committing.load(Ordering::Acquire) {
+            return false;
+        }
+        self.cancelled.store(true, Ordering::Release);
+        true
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    fn try_enter_commit(&self) -> bool {
+        self.committing.store(true, Ordering::Release);
+        !self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Default)]
 pub struct VideoExportSessions {
     inner: Mutex<HashMap<String, ExportSessionEntry>>,
+    finishing: Arc<Mutex<HashMap<String, Arc<FinishCancelState>>>>,
 }
 
 impl VideoExportSessions {
     pub fn cleanup_all(&self) {
+        if let Ok(finishing) = self.finishing.lock() {
+            for state in finishing.values() {
+                state.request_cancel();
+            }
+        }
         let entries: Vec<ExportSessionEntry> = {
             let Ok(mut map) = self.inner.lock() else {
                 return;
@@ -834,139 +866,222 @@ pub async fn export_finish_session(
             .ok_or_else(|| "视频导出会话不存在或已被取消".to_string())?
     };
 
-    tauri::async_runtime::spawn_blocking(move || match entry {
-        ExportSessionEntry::WebCodecs(arc) => {
-            let (session_dir, output_path, bytes_written, lock_file) = {
+    let finish_cancel = Arc::new(FinishCancelState::default());
+    if let Ok(mut finishing) = sessions.finishing.lock() {
+        finishing.insert(session_id.clone(), Arc::clone(&finish_cancel));
+    }
+    let finishing_registry = Arc::clone(&sessions.finishing);
+    let session_id_for_cleanup = session_id.clone();
+
+    struct FinishingGuard {
+        registry: Arc<Mutex<HashMap<String, Arc<FinishCancelState>>>>,
+        session_id: String,
+    }
+    impl Drop for FinishingGuard {
+        fn drop(&mut self) {
+            if let Ok(mut map) = self.registry.lock() {
+                map.remove(&self.session_id);
+            }
+        }
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let _finishing_guard = FinishingGuard {
+            registry: finishing_registry,
+            session_id: session_id_for_cleanup,
+        };
+        match entry {
+            ExportSessionEntry::WebCodecs(arc) => {
+                let (session_dir, output_path, bytes_written, lock_file) = {
+                    let mut session = arc
+                        .lock()
+                        .map_err(|_| "WebCodecs 导出会话锁已损坏".to_string())?;
+                    let dir = session.session_dir.clone();
+                    let out = session.output_path.clone();
+                    let lock = session.lock_file.take();
+                    // Close the file handle before renaming/deleting on Windows (avoids ERROR_SHARING_VIOLATION).
+                    if let Some(file) = session.file.take() {
+                        if let Err(error) = file.sync_all() {
+                            drop(file);
+                            drop(lock);
+                            let _ = fs::remove_dir_all(&dir);
+                            return Err(format!("刷新导出缓存文件失败: {error}"));
+                        }
+                        drop(file);
+                    }
+                    (dir, out, session.bytes_written, lock)
+                };
+                let _temp_guard = TempDirGuard::with_lock(session_dir, lock_file);
+                let size = fs::metadata(&output_path)
+                    .map(|m| m.len())
+                    .unwrap_or(bytes_written);
+                if size == 0 {
+                    return Err("导出的视频文件为空".into());
+                }
+                if !finish_cancel.try_enter_commit() {
+                    return Err("视频导出已取消".into());
+                }
+                move_picked_destination(&app, &destination_path, &output_path)?;
+                Ok(FinishExportResponse {
+                    output_path: destination_path,
+                    file_size_bytes: size,
+                })
+            }
+            #[cfg(desktop)]
+            ExportSessionEntry::Ffmpeg(arc) => {
                 let mut session = arc
                     .lock()
-                    .map_err(|_| "WebCodecs 导出会话锁已损坏".to_string())?;
-                let dir = session.session_dir.clone();
-                let out = session.output_path.clone();
-                let lock = session.lock_file.take();
-                // Close the file handle before renaming/deleting on Windows (avoids ERROR_SHARING_VIOLATION).
-                if let Some(file) = session.file.take() {
-                    if let Err(error) = file.sync_all() {
-                        drop(file);
-                        drop(lock);
-                        let _ = fs::remove_dir_all(&dir);
-                        return Err(format!("刷新导出缓存文件失败: {error}"));
+                    .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
+                let _temp_guard =
+                    TempDirGuard::with_lock(session.session_dir.clone(), session.lock_file.take());
+                session.frame_tx.take();
+
+                if !session.batch_queue.is_empty() {
+                    if let Some(mut child) = session.child.take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
                     }
-                    drop(file);
+                    if let Some(handle) = session.writer_handle.take() {
+                        let _ = handle.join();
+                    }
+                    if let Some(handle) = session.stderr_handle.take() {
+                        let _ = handle.join();
+                    }
+                    return Err("视频帧批次缺失，导出已中止".into());
                 }
-                (dir, out, session.bytes_written, lock)
-            };
-            let _temp_guard = TempDirGuard::with_lock(session_dir, lock_file);
-            let size = fs::metadata(&output_path)
-                .map(|m| m.len())
-                .unwrap_or(bytes_written);
-            if size == 0 {
-                return Err("导出的视频文件为空".into());
-            }
-            move_picked_destination(&app, &destination_path, &output_path)?;
-            Ok(FinishExportResponse {
-                output_path: destination_path,
-                file_size_bytes: size,
-            })
-        }
-        #[cfg(desktop)]
-        ExportSessionEntry::Ffmpeg(arc) => {
-            let mut session = arc
-                .lock()
-                .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
-            let _temp_guard =
-                TempDirGuard::with_lock(session.session_dir.clone(), session.lock_file.take());
-            session.frame_tx.take();
 
-            if !session.batch_queue.is_empty() {
-                if let Some(mut child) = session.child.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                if let Some(handle) = session.writer_handle.take() {
-                    let _ = handle.join();
-                }
-                if let Some(handle) = session.stderr_handle.take() {
-                    let _ = handle.join();
-                }
-                return Err("视频帧批次缺失，导出已中止".into());
-            }
-
-            let writer_result = if let Some(handle) = session.writer_handle.take() {
-                match handle.join() {
-                    Ok(res) => res,
-                    Err(_) => {
-                        if let Some(mut child) = session.child.take() {
-                            let _ = child.kill();
-                            let _ = child.wait();
+                let writer_result = if let Some(handle) = session.writer_handle.take() {
+                    match handle.join() {
+                        Ok(res) => res,
+                        Err(_) => {
+                            if let Some(mut child) = session.child.take() {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                            }
+                            if let Some(err_handle) = session.stderr_handle.take() {
+                                let _ = err_handle.join();
+                            }
+                            return Err("FFmpeg 管道写入线程崩溃".into());
                         }
-                        if let Some(err_handle) = session.stderr_handle.take() {
-                            let _ = err_handle.join();
-                        }
-                        return Err("FFmpeg 管道写入线程崩溃".into());
                     }
-                }
-            } else {
-                Ok(())
-            };
-
-            let stderr_text = if let Some(handle) = session.stderr_handle.take() {
-                handle.join().unwrap_or_default()
-            } else {
-                String::new()
-            };
-
-            if let Some(mut child) = session.child.take() {
-                let status = child
-                    .wait()
-                    .map_err(|error| format!("等待 FFmpeg 完成失败: {error}"))?;
-                if !status.success() {
-                    let tail = tail_lines(&stderr_text, 12);
-                    return Err(format!("FFmpeg 视频编码失败 ({status}): {tail}"));
-                }
-            }
-
-            writer_result?;
-
-            let source_file =
-                if has_audio && session.audio_codec != "none" && session.wav_path.is_file() {
-                    let mux_args = build_ffmpeg_mux_args(
-                        &session.video_only_path,
-                        &session.wav_path,
-                        &session.final_path,
-                        &session.container,
-                        &session.audio_codec,
-                    )?;
-                    let mut mux_cmd = configure_ffmpeg_command(&session.ffmpeg_path);
-                    let output = mux_cmd
-                        .args(&mux_args)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::piped())
-                        .output()
-                        .map_err(|error| format!("启动 FFmpeg 音视频混流失败: {error}"))?;
-                    if !output.status.success() {
-                        let stderr_tail = tail_lines(&String::from_utf8_lossy(&output.stderr), 12);
-                        return Err(format!(
-                            "FFmpeg 音视频混流失败 ({}): {stderr_tail}",
-                            output.status
-                        ));
-                    }
-                    &session.final_path
                 } else {
-                    &session.video_only_path
+                    Ok(())
                 };
 
-            let size = fs::metadata(source_file).map(|m| m.len()).unwrap_or(0);
-            if size == 0 {
-                return Err("FFmpeg 输出文件为空".into());
+                if let Some(mut child) = session.child.take() {
+                    let status = loop {
+                        if finish_cancel.is_cancelled() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            if let Some(handle) = session.stderr_handle.take() {
+                                let _ = handle.join();
+                            }
+                            return Err("视频导出已取消".into());
+                        }
+                        match child.try_wait() {
+                            Ok(Some(status)) => break status,
+                            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                            Err(error) => {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                if let Some(handle) = session.stderr_handle.take() {
+                                    let _ = handle.join();
+                                }
+                                return Err(format!("等待 FFmpeg 完成失败: {error}"));
+                            }
+                        }
+                    };
+                    let stderr_text = if let Some(handle) = session.stderr_handle.take() {
+                        handle.join().unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    if !status.success() {
+                        let tail = tail_lines(&stderr_text, 12);
+                        return Err(format!("FFmpeg 视频编码失败 ({status}): {tail}"));
+                    }
+                } else if let Some(handle) = session.stderr_handle.take() {
+                    let _ = handle.join();
+                }
+
+                writer_result?;
+
+                if finish_cancel.is_cancelled() {
+                    return Err("视频导出已取消".into());
+                }
+
+                let source_file =
+                    if has_audio && session.audio_codec != "none" && session.wav_path.is_file() {
+                        let mux_args = build_ffmpeg_mux_args(
+                            &session.video_only_path,
+                            &session.wav_path,
+                            &session.final_path,
+                            &session.container,
+                            &session.audio_codec,
+                        )?;
+                        let mut mux_cmd = configure_ffmpeg_command(&session.ffmpeg_path);
+                        let mut mux_child = mux_cmd
+                            .args(&mux_args)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::piped())
+                            .spawn()
+                            .map_err(|error| format!("启动 FFmpeg 音视频混流失败: {error}"))?;
+                        let mux_stderr_handle = mux_child.stderr.take().map(|mut pipe| {
+                            std::thread::spawn(move || read_capped_stderr(&mut pipe))
+                        });
+                        let mux_status = loop {
+                            if finish_cancel.is_cancelled() {
+                                let _ = mux_child.kill();
+                                let _ = mux_child.wait();
+                                if let Some(handle) = mux_stderr_handle {
+                                    let _ = handle.join();
+                                }
+                                return Err("视频导出已取消".into());
+                            }
+                            match mux_child.try_wait() {
+                                Ok(Some(status)) => break status,
+                                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                                Err(error) => {
+                                    let _ = mux_child.kill();
+                                    let _ = mux_child.wait();
+                                    if let Some(handle) = mux_stderr_handle {
+                                        let _ = handle.join();
+                                    }
+                                    return Err(format!("等待 FFmpeg 音视频混流失败: {error}"));
+                                }
+                            }
+                        };
+                        let mux_stderr = mux_stderr_handle
+                            .and_then(|handle| handle.join().ok())
+                            .unwrap_or_default();
+                        if !mux_status.success() {
+                            let stderr_tail = tail_lines(&mux_stderr, 12);
+                            return Err(format!(
+                                "FFmpeg 音视频混流失败 ({mux_status}): {stderr_tail}"
+                            ));
+                        }
+                        &session.final_path
+                    } else {
+                        &session.video_only_path
+                    };
+
+                let size = fs::metadata(source_file).map(|m| m.len()).unwrap_or(0);
+                if size == 0 {
+                    return Err("FFmpeg 输出文件为空".into());
+                }
+
+                if !finish_cancel.try_enter_commit() {
+                    return Err("视频导出已取消".into());
+                }
+
+                move_picked_destination(&app, &destination_path, source_file)?;
+
+                Ok(FinishExportResponse {
+                    output_path: destination_path,
+                    file_size_bytes: size,
+                })
             }
-
-            move_picked_destination(&app, &destination_path, source_file)?;
-
-            Ok(FinishExportResponse {
-                output_path: destination_path,
-                file_size_bytes: size,
-            })
         }
     })
     .await
@@ -980,6 +1095,11 @@ pub async fn export_abort_session(
 ) -> Result<(), String> {
     if !is_safe_session_id(&session_id) {
         return Ok(());
+    }
+    if let Ok(finishing) = sessions.finishing.lock() {
+        if let Some(cancel_state) = finishing.get(&session_id) {
+            cancel_state.request_cancel();
+        }
     }
     let removed = {
         let mut map = sessions

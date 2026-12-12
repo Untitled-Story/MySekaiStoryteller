@@ -334,11 +334,17 @@ export async function createFfmpegPipeline(params: {
         }
 
         throwIfCancelled(activeSignal)
-        // Point of no return: commit the encoded output to the user destination.
+        // Keep the abort listener active through `finishExportSession` because the native side
+        // still drains FFmpeg's encoder and muxes audio; Rust checks cancellation until the
+        // final destination commit and ignores late aborts once committing starts.
+        const response: FinishExportResponse = await finishExportSession(
+          sessionId,
+          destinationPath,
+          hasAudio
+        )
         finished = true
         detachAbortListener()
-        options?.onCommitting?.()
-        return await finishExportSession(sessionId, destinationPath, hasAudio)
+        return response
       } catch (error: unknown) {
         if (!finished) {
           await triggerNativeAbort()
