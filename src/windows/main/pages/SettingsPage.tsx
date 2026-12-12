@@ -35,11 +35,8 @@ import { getRuntimePlatform, isMobileRuntime } from '@/lib/platform'
 import { clearSekaiModelCache, getSekaiModelCacheSize } from '@/modelDownload/api'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/style'
-import {
-  invalidateFfmpegCapabilityCache,
-  probeFfmpegCapabilities,
-  type FfmpegCapabilities
-} from '@/export'
+import { invalidateFfmpegCapabilityCache, probeFfmpegCapabilities } from '@/export/exportApi'
+import type { FfmpegCapabilities } from '@/export/types'
 
 export default function SettingsPage(): JSX.Element {
   const { t } = useTranslation()
