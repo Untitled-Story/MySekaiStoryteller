@@ -741,7 +741,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
             <span>{projectLoadError}</span>
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-5">
             {/* Resolution Presets */}
             <div className="space-y-2">
               <div className="text-sm font-medium">{t('videoExport.resolution')}</div>

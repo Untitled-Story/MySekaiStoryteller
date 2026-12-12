@@ -90,7 +90,7 @@ export function VideoExportProgressPanel({
       )}
 
       {status === 'completed' && result && (
-        <div className="space-y-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-800 dark:text-emerald-200">
+        <div className="min-w-0 space-y-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-800 dark:text-emerald-200">
           <div className="flex items-center gap-2 font-medium">
             <CheckCircle2 className="size-4 shrink-0" />
             <span>{t('videoExport.phaseCompleted')}</span>
@@ -103,7 +103,7 @@ export function VideoExportProgressPanel({
               engine: resultEngineLabel
             })}
           </div>
-          <div className="truncate text-xs opacity-75" title={result.outputPath}>
+          <div className="line-clamp-3 break-all text-xs opacity-75" title={result.outputPath}>
             {result.outputPath}
           </div>
         </div>
@@ -117,9 +117,9 @@ export function VideoExportProgressPanel({
       )}
 
       {status === 'failed' && errorMessage && (
-        <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+        <div className="flex min-w-0 items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
           <XCircle className="mt-0.5 size-4 shrink-0" />
-          <span>{errorMessage}</span>
+          <span className="min-w-0 break-words">{errorMessage}</span>
         </div>
       )}
     </>
