@@ -8,7 +8,7 @@ import {
   useRef,
   useState
 } from 'react'
-import { open as openFileDialog, save as saveFileDialog } from '@tauri-apps/plugin-dialog'
+import { open as openFileDialog, save as saveFileDialog } from '@/lib/dialog'
 import {
   getCurrentWindow,
   type CloseRequestedEvent,

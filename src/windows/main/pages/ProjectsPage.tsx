@@ -21,7 +21,7 @@ import {
   Pin,
   PinOff
 } from 'lucide-react'
-import { open, save } from '@tauri-apps/plugin-dialog'
+import { open, save } from '@/lib/dialog'
 import { useViewportMode, type ViewportMode } from '@/hooks/useViewportMode'
 import { isMobileRuntime } from '@/lib/platform'
 

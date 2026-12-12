@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { runLoggedOperation } from '@/lib/logger'
 import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
 import type { InspectedExtensionPackage, InstalledExtension } from './types'
 
@@ -22,14 +23,24 @@ export async function installExtensionPackage(
   sourcePath: string,
   expectedSha256?: string
 ): Promise<InstalledExtension> {
-  return invoke<InstalledExtension>('install_extension_package', {
-    sourcePath,
-    expectedSha256: expectedSha256 ?? null
-  })
+  return runLoggedOperation(
+    'extension.install_package',
+    { hasExpectedSha256: Boolean(expectedSha256) },
+    (): Promise<InstalledExtension> =>
+      invoke<InstalledExtension>('install_extension_package', {
+        sourcePath,
+        expectedSha256: expectedSha256 ?? null
+      })
+  )
 }
 
 export async function installDevExtension(folderPath: string): Promise<InstalledExtension> {
-  return invoke<InstalledExtension>('install_dev_extension', { folderPath })
+  return runLoggedOperation(
+    'extension.install_dev',
+    {},
+    (): Promise<InstalledExtension> =>
+      invoke<InstalledExtension>('install_dev_extension', { folderPath })
+  )
 }
 
 export async function reloadExtensions(): Promise<void> {
@@ -48,7 +59,11 @@ export async function setExtensionEnabled(
 }
 
 export async function uninstallExtension(extensionId: string): Promise<void> {
-  await invoke<void>('uninstall_extension', { extensionId })
+  await runLoggedOperation(
+    'extension.uninstall',
+    { extensionId },
+    (): Promise<void> => invoke<void>('uninstall_extension', { extensionId })
+  )
 }
 
 export async function getExtensionStorage(

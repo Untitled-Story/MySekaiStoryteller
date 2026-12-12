@@ -26,7 +26,7 @@ import {
 import { useUpdates } from '@/windows/main/hooks/useUpdates'
 import { SettingRow } from '@/windows/main/components/SettingRow'
 import { getDataFonts, getLogPath } from '@/workspace/api'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open } from '@/lib/dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { FileArchive, FolderOpen, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { describeError, logger } from '@/lib/logger'

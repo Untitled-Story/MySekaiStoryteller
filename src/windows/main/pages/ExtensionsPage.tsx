@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { useRef, useState } from 'react'
-import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
+import { open as openFileDialog } from '@/lib/dialog'
 import {
   ArrowUpRight,
   FolderOpen,
