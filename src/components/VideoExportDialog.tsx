@@ -9,7 +9,7 @@ import {
   type JSX
 } from 'react'
 import type { TFunction } from 'i18next'
-import { save } from '@tauri-apps/plugin-dialog'
+import { save } from '@/lib/dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import {
   AlertCircle,

@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { useState } from 'react'
-import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
+import { open as openFileDialog } from '@/lib/dialog'
 import { FileArchive, FileJson } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
