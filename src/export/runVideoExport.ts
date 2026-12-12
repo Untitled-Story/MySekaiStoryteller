@@ -837,12 +837,13 @@ async function settleDispatcher(
 function waitForPaint(): Promise<void> {
   return new Promise<void>((resolve: () => void): void => {
     let settled: boolean = false
+    const timer: number = window.setTimeout((): void => finish(), 120)
     const finish = (): void => {
       if (settled) return
       settled = true
+      window.clearTimeout(timer)
       resolve()
     }
-    window.setTimeout(finish, 120)
     requestAnimationFrame((): void => {
       requestAnimationFrame(finish)
     })

@@ -31,9 +31,7 @@ pub fn run() {
         })
         .filter(|metadata| metadata.target().starts_with(WEBVIEW_TARGET)),
     ];
-    // On Android the stdout target ends up in logcat, which is the only way to read the frontend log of a
-    // release build with `adb logcat`.
-    if cfg!(debug_assertions) || cfg!(target_os = "android") {
+    if cfg!(debug_assertions) {
         log_targets.push(Target::new(TargetKind::Stdout));
     }
 
