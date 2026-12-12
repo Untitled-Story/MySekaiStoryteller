@@ -292,6 +292,12 @@ pub struct FfmpegCapabilities {
     pub custom_path_invalid: bool,
     pub hardware_encoders: Vec<String>,
     pub software_encoders: Vec<String>,
+    #[serde(default = "default_true")]
+    pub supports_nv16_input: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -309,6 +315,8 @@ pub struct StartExportRequest {
     pub bitrate_kbps: Option<u32>,
     pub crf: Option<u8>,
     pub hardware_accel: bool,
+    #[serde(default)]
+    pub transparent_alpha: bool,
     pub ffmpeg_path: Option<String>,
 }
 
@@ -408,7 +416,7 @@ pub async fn export_start_session(
                     let selected_encoder = select_ffmpeg_encoder(
                         &request.video_codec,
                         request.hardware_accel,
-                        request.pixel_format == "rgba",
+                        request.transparent_alpha,
                         request.crf.is_some(),
                         &caps.hardware_encoders,
                         &caps.software_encoders,
@@ -1037,6 +1045,7 @@ mod tests {
             bitrate_kbps: Some(100_000),
             crf: None,
             hardware_accel: true,
+            transparent_alpha: false,
             ffmpeg_path: None,
         }
     }
@@ -1194,6 +1203,7 @@ mod tests {
         req.video_codec = "prores".to_string();
         req.audio_codec = "pcm_s16le".to_string();
         req.pixel_format = "rgba".to_string();
+        req.transparent_alpha = true;
 
         let video_args =
             build_ffmpeg_video_args(&req, "prores_ks", Path::new("/tmp/v.mov")).unwrap();
@@ -1201,6 +1211,33 @@ mod tests {
         assert!(video_args
             .windows(2)
             .any(|w| w == ["-pix_fmt", "yuva444p10le"]));
+
+        // Non-transparent RGBA fallback (e.g. non-multiple-of-4 width) must not trigger alpha mode.
+        let mut opaque_rgba_req = sample_request();
+        opaque_rgba_req.width = 1922;
+        opaque_rgba_req.height = 1080;
+        opaque_rgba_req.video_codec = "h264".to_string();
+        opaque_rgba_req.pixel_format = "rgba".to_string();
+        opaque_rgba_req.transparent_alpha = false;
+        assert!(validate_export_request(&opaque_rgba_req).is_ok());
+        assert_eq!(
+            select_ffmpeg_encoder(
+                "h264",
+                false,
+                opaque_rgba_req.transparent_alpha,
+                false,
+                &[],
+                &["libx264".to_string()]
+            )
+            .as_deref(),
+            Some("libx264")
+        );
+        let opaque_prores_args =
+            build_ffmpeg_video_args(&opaque_rgba_req, "prores_ks", Path::new("/tmp/v_opaque.mov"))
+                .unwrap();
+        assert!(opaque_prores_args
+            .windows(2)
+            .any(|w| w == ["-pix_fmt", "yuv444p10le"]));
 
         let mux_args = build_ffmpeg_mux_args(
             Path::new("/tmp/v.mov"),
@@ -1388,5 +1425,24 @@ mod tests {
         assert!(!locked_dir.exists(), "dir should be deleted after lock release");
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn detects_nv16_input_support_from_pix_fmts_output() {
+        use super::ffmpeg::parse_pix_fmts_supports_nv16_input;
+
+        let ffmpeg6 = "\
+Pixel formats:
+IO... nv12                   3             12      8-8-8
+IO... nv16                   3             16      8-8-8
+";
+        assert!(parse_pix_fmts_supports_nv16_input(ffmpeg6));
+
+        let ffmpeg5 = "\
+Pixel formats:
+IO... nv12                   3             12      8-8-8
+.O... nv16                   3             16      8-8-8
+";
+        assert!(!parse_pix_fmts_supports_nv16_input(ffmpeg5));
     }
 }

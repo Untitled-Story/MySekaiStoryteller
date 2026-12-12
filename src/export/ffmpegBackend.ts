@@ -31,6 +31,7 @@ export async function createFfmpegPipeline(params: {
   config: VideoExportConfig
   appCanvas: HTMLCanvasElement
   destinationPath: string
+  allowNv16?: boolean
   sharedGl?: WebGL2RenderingContext
   getSourceTexture?: () => WebGLTexture | null
   resetRendererState?: () => void
@@ -40,6 +41,7 @@ export async function createFfmpegPipeline(params: {
     config,
     appCanvas,
     destinationPath,
+    allowNv16,
     sharedGl,
     getSourceTexture,
     resetRendererState,
@@ -51,6 +53,7 @@ export async function createFfmpegPipeline(params: {
     config.transparentAlpha,
     {
       chromaMode: resolveChromaMode(config.renderQuality, config.videoCodec),
+      allowNv16,
       ...(sharedGl
         ? {
             sharedGl,
@@ -60,38 +63,6 @@ export async function createFfmpegPipeline(params: {
         : {})
     }
   )
-
-  let sessionId: string | null = null
-  let selectedEncoder: string | null = null
-  try {
-    const startRes: StartExportResponse = await startExportSession({
-      mode: 'ffmpeg',
-      container: config.container,
-      videoCodec: config.videoCodec,
-      audioCodec: config.audioCodec,
-      pixelFormat: packer.pixelFormat,
-      width: config.width,
-      height: config.height,
-      fps: config.fps,
-      bitrateKbps: Math.round(config.bitrateMbps * 1000),
-      crf: !config.hardwareAccel && config.videoCodec !== 'prores' ? config.crf : undefined,
-      hardwareAccel: config.hardwareAccel,
-      ffmpegPath: config.ffmpegPath
-    })
-    sessionId = startRes.sessionId
-    selectedEncoder = startRes.selectedEncoder
-    if (startRes.expectedFrameBytes !== packer.frameBytes) {
-      throw new Error(
-        `Frame byte size mismatch between frontend and backend (${packer.frameBytes} !== ${startRes.expectedFrameBytes})`
-      )
-    }
-  } catch (error: unknown) {
-    if (sessionId) {
-      await abortExportSession(sessionId).catch((): void => undefined)
-    }
-    packer.dispose()
-    throw error
-  }
 
   const packerBatchFrames: number = packer.batchGroupFrames
   const frameBytes: number = packer.frameBytes
@@ -113,11 +84,47 @@ export async function createFfmpegPipeline(params: {
   // 实验结论：在飞深度 2/3/4 对 4K 端到端帧率几乎无影响（50.1 / 51.8 / 52.1 fps，差异在噪声内），
   // 说明瓶颈不在流水线深度。取 3 以兼顾内存与余量（4K yuv444p 下 4 缓冲区约 380 MB）。
   const inFlightLimit: number = IN_FLIGHT_LIMIT
-  // 缓冲区数量 = 在飞上限 + 1，保证"正被 IPC 读取的那批"不会被下一次打包覆盖。
-  const batchBuffers: Uint8Array[] = Array.from(
-    { length: inFlightLimit + 1 },
-    (): Uint8Array => new Uint8Array(ipcBatchBytes)
-  )
+
+  let batchBuffers: Uint8Array[]
+  let sessionId: string | null = null
+  let selectedEncoder: string | null = null
+  try {
+    // Allocate IPC batch buffers before starting the native FFmpeg session so an OOM RangeError
+    // cannot leak a running FFmpeg process or temp session directory.
+    // 缓冲区数量 = 在飞上限 + 1，保证"正被 IPC 读取的那批"不会被下一次打包覆盖。
+    batchBuffers = Array.from(
+      { length: inFlightLimit + 1 },
+      (): Uint8Array => new Uint8Array(ipcBatchBytes)
+    )
+    const startRes: StartExportResponse = await startExportSession({
+      mode: 'ffmpeg',
+      container: config.container,
+      videoCodec: config.videoCodec,
+      audioCodec: config.audioCodec,
+      pixelFormat: packer.pixelFormat,
+      width: config.width,
+      height: config.height,
+      fps: config.fps,
+      bitrateKbps: Math.round(config.bitrateMbps * 1000),
+      crf: !config.hardwareAccel && config.videoCodec !== 'prores' ? config.crf : undefined,
+      hardwareAccel: config.hardwareAccel,
+      transparentAlpha: config.transparentAlpha,
+      ffmpegPath: config.ffmpegPath
+    })
+    sessionId = startRes.sessionId
+    selectedEncoder = startRes.selectedEncoder
+    if (startRes.expectedFrameBytes !== packer.frameBytes) {
+      throw new Error(
+        `Frame byte size mismatch between frontend and backend (${packer.frameBytes} !== ${startRes.expectedFrameBytes})`
+      )
+    }
+  } catch (error: unknown) {
+    if (sessionId) {
+      await abortExportSession(sessionId).catch((): void => undefined)
+    }
+    packer.dispose()
+    throw error
+  }
   let activeBufferIndex: number = 0
   let bufferedFrames: number = 0
   const inFlight: Promise<void>[] = []

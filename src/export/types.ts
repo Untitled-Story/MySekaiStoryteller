@@ -52,6 +52,7 @@ export type FfmpegCapabilities = {
   customPathInvalid: boolean
   hardwareEncoders: string[]
   softwareEncoders: string[]
+  supportsNv16Input?: boolean
 }
 
 export type StartExportResponse = {

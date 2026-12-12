@@ -216,6 +216,8 @@ pub(super) fn validate_export_request(request: &StartExportRequest) -> Result<()
         "nv12" | "nv16" | "yuv444p" | "rgba"
     ) {
         return Err(format!("不支持的像素输入格式: {}", request.pixel_format));
+    } else if request.transparent_alpha && request.pixel_format != "rgba" {
+        return Err("透明背景导出需要 RGBA 原始像素输入".into());
     }
     if let Some(bitrate_kbps) = request.bitrate_kbps {
         if !(100..=500_000).contains(&bitrate_kbps) {

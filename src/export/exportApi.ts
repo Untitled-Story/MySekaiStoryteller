@@ -14,6 +14,7 @@ export type StartExportRequest = {
   bitrateKbps?: number
   crf?: number
   hardwareAccel: boolean
+  transparentAlpha?: boolean
   ffmpegPath?: string
 }
 

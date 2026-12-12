@@ -316,6 +316,8 @@ export type GlFramePackerOptions = {
   sharedGl?: WebGL2RenderingContext
   resetExternalState?: () => void
   flipTextureY?: boolean
+  /** Whether the active FFmpeg build accepts raw `nv16` input (older FFmpeg 5.1 lacks it). */
+  allowNv16?: boolean
   /**
    * 目标色度采样率。决定打包布局与每帧字节数：
    * - '420' → NV12（默认，最小带宽）
@@ -403,6 +405,7 @@ export class GlFramePacker {
       this.layout.renderedWidth === width &&
       this.layout.renderedHeight === height
     const requestedChroma: ChromaMode = options?.chromaMode ?? '420'
+    const allowNv16: boolean = options?.allowNv16 ?? true
     const canPackSemiPlanar: boolean = !transparentAlpha && width % 4 === 0
     const rawMaxTextureSize: unknown = gl.getParameter(gl.MAX_TEXTURE_SIZE)
     const maxTextureSize: number =
@@ -411,12 +414,13 @@ export class GlFramePacker {
     let chosenFormat: 'nv12' | 'nv16' | 'yuv444p' | 'rgba'
     if (transparentAlpha || requestedChroma === '444') {
       chosenFormat = 'rgba'
-    } else if (requestedChroma === '444p' && canPackSemiPlanar && layoutIsFullStage) {
-      // 平面 4:4:4 只在满舞台下启用（带信箱的通用三平面着色器未实现）；
-      // 退化到 RGBA 时画质等价，只是多传字节并在后端多一次格式转换。
-      chosenFormat = 'yuv444p'
-    } else if (requestedChroma === '422' && canPackSemiPlanar) {
-      chosenFormat = 'nv16'
+    } else if (requestedChroma === '444p') {
+      // 平面 4:4:4 只在满舞台且 4 像素对齐下启用；非满舞台退化到 RGBA 保留完整 4:4:4 色度，
+      // 避免落回 4:2:0 NV12 造成静默色度降质。
+      chosenFormat = canPackSemiPlanar && layoutIsFullStage ? 'yuv444p' : 'rgba'
+    } else if (requestedChroma === '422') {
+      // 若当前 FFmpeg 不支持 NV16 输入（如 FFmpeg 5.1），退化到 RGBA 保持不低于 4:2:2 的色度精度。
+      chosenFormat = canPackSemiPlanar && allowNv16 ? 'nv16' : 'rgba'
     } else if (canPackSemiPlanar && height % 2 === 0) {
       chosenFormat = 'nv12'
     } else {
@@ -439,7 +443,12 @@ export class GlFramePacker {
     if (!fitsMaxTexture(chosenFormat)) {
       if (fitsMaxTexture('rgba')) {
         chosenFormat = 'rgba'
-      } else if (chosenFormat === 'yuv444p' && canPackSemiPlanar && fitsMaxTexture('nv16')) {
+      } else if (
+        chosenFormat === 'yuv444p' &&
+        canPackSemiPlanar &&
+        allowNv16 &&
+        fitsMaxTexture('nv16')
+      ) {
         chosenFormat = 'nv16'
       } else if (canPackSemiPlanar && height % 2 === 0 && fitsMaxTexture('nv12')) {
         chosenFormat = 'nv12'
@@ -465,8 +474,24 @@ export class GlFramePacker {
             ? width * height * 3
             : width * height * 2
     this.batchGroupFrames = computeOptimalPboGroupFrames(this.frameBytes)
+    const pboByteLength: number = this.batchGroupFrames * this.frameBytes
+    // Enforce the 420 MiB total PBO budget including the extra active write buffer;
+    // large frames (e.g. 8K RGBA) use a shallower ring instead of exceeding the budget.
+    const maxTotalPboBuffers: number = Math.floor(PBO_RING_BUDGET_BYTES / pboByteLength)
+    if (maxTotalPboBuffers < 2) {
+      throw new Error(
+        `Export frame size (${this.frameBytes} bytes) exceeds GPU PBO ring memory budget`
+      )
+    }
     const baseSlotCount: number = computeOptimalPboSlotCount(this.frameBytes)
-    const inFlightBatches: number = Math.max(2, Math.ceil(baseSlotCount / this.batchGroupFrames))
+    const desiredInFlightBatches: number = Math.max(
+      1,
+      Math.ceil(baseSlotCount / this.batchGroupFrames)
+    )
+    const inFlightBatches: number = Math.max(
+      1,
+      Math.min(desiredInFlightBatches, maxTotalPboBuffers - 1)
+    )
     this.pboSlotCount = inFlightBatches * this.batchGroupFrames
 
     const isFullStage: boolean = layoutIsFullStage
@@ -590,16 +615,33 @@ export class GlFramePacker {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
 
     this.pboRing = []
+    // Clear any prior GL error before checking PBO allocation errors.
+    while (gl.getError() !== gl.NO_ERROR) {
+      // drain error queue
+    }
     // Allocate one extra grouped PBO beyond max in-flight batches so the GPU can write
     // into the active batch PBO while older completed batches drain asynchronously via IPC.
-    const totalPboBuffers: number = Math.ceil(this.pboSlotCount / this.batchGroupFrames) + 1
-    const pboByteLength: number = this.batchGroupFrames * this.frameBytes
-    for (let i = 0; i < totalPboBuffers; i += 1) {
+    const totalPboBuffers: number = inFlightBatches + 1
+    for (let i: number = 0; i < totalPboBuffers; i += 1) {
       const pbo: WebGLBuffer | null = gl.createBuffer()
-      if (!pbo) throw new Error('Failed to allocate WebGL2 PBO buffer')
+      if (!pbo) {
+        this.dispose()
+        throw new Error('Failed to allocate WebGL2 PBO buffer')
+      }
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo)
       gl.bufferData(gl.PIXEL_PACK_BUFFER, pboByteLength, gl.STREAM_READ)
       this.pboRing.push(pbo)
+      if (gl.isContextLost()) {
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+        this.dispose()
+        throw new Error('WebGL2 context lost during PBO allocation')
+      }
+      const allocErr: number = gl.getError()
+      if (allocErr !== gl.NO_ERROR) {
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+        this.dispose()
+        throw new Error(`WebGL2 error during PBO allocation: 0x${allocErr.toString(16)}`)
+      }
     }
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     this.resetExternalState?.()
@@ -725,6 +767,9 @@ export class GlFramePacker {
 
   private packBoundTexture(): void {
     const gl: WebGL2RenderingContext = this.gl
+    if (gl.isContextLost()) {
+      throw new Error('WebGL2 context lost during GPU frame packing')
+    }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer)
     gl.disable(gl.BLEND)
@@ -779,6 +824,11 @@ export class GlFramePacker {
       gl.viewport(0, 0, this.layout.renderedWidth, this.layout.renderedHeight)
     }
 
+    if (gl.isContextLost()) {
+      this.resetExternalState?.()
+      throw new Error('WebGL2 context lost during GPU readPixels')
+    }
+
     // Group multiple frames into each PBO so getBufferSubData drains up to batchGroupFrames at
     // once, slashing synchronous WebKit GPUProcess IPC round-trips while keeping ring async.
     this.activeWriteFrameCount += 1
@@ -805,9 +855,19 @@ export class GlFramePacker {
 
     const byteLength: number = batch.frameCount * this.frameBytes
     const gl: WebGL2RenderingContext = this.gl
+    if (gl.isContextLost()) {
+      throw new Error('WebGL2 context lost during GPU frame readback')
+    }
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pboRing[batch.pboIndex])
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, destinationBuffer, 0, byteLength)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    if (gl.isContextLost()) {
+      throw new Error('WebGL2 context lost during GPU frame readback')
+    }
+    const readbackErr: number = gl.getError()
+    if (readbackErr !== gl.NO_ERROR) {
+      throw new Error(`WebGL2 GPU frame readback failed: 0x${readbackErr.toString(16)}`)
+    }
     this.totalPendingFrames -= batch.frameCount
     return batch.frameCount
   }

@@ -284,6 +284,7 @@ export async function createWebCodecsPipeline(params: {
     bitrateKbps: Math.round(config.bitrateMbps * 1000),
     crf: config.crf,
     hardwareAccel: config.hardwareAccel,
+    transparentAlpha: config.transparentAlpha,
     ffmpegPath: config.ffmpegPath
   })
 

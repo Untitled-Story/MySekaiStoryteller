@@ -94,13 +94,19 @@ pub(super) fn probe_ffmpeg_with_path(
                 custom_path_invalid,
                 hardware_encoders: Vec::new(),
                 software_encoders: Vec::new(),
+                supports_nv16_input: false,
             },
             None,
         );
     };
 
     let (compiled_hw, software_encoders) = read_ffmpeg_encoders(&executable);
-    let hardware_encoders = filter_usable_hardware_encoders(&executable, compiled_hw);
+    let (hardware_encoders, supports_nv16_input) = std::thread::scope(|scope| {
+        let nv16_handle = scope.spawn(|| read_ffmpeg_supports_nv16_input(&executable));
+        let hw = filter_usable_hardware_encoders(&executable, compiled_hw);
+        let nv16 = nv16_handle.join().unwrap_or(false);
+        (hw, nv16)
+    });
 
     let caps = FfmpegCapabilities {
         available: true,
@@ -109,6 +115,7 @@ pub(super) fn probe_ffmpeg_with_path(
         custom_path_invalid,
         hardware_encoders,
         software_encoders,
+        supports_nv16_input,
     };
     (caps, Some(executable))
 }
@@ -127,6 +134,7 @@ pub(super) fn probe_ffmpeg_sync(_custom_path: Option<&str>) -> FfmpegCapabilitie
         custom_path_invalid: false,
         hardware_encoders: Vec::new(),
         software_encoders: Vec::new(),
+        supports_nv16_input: false,
     }
 }
 
@@ -299,6 +307,38 @@ fn read_ffmpeg_encoders(path: &Path) -> (Vec<String>, Vec<String>) {
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     parse_encoder_list(&stdout)
+}
+
+#[cfg(desktop)]
+fn read_ffmpeg_supports_nv16_input(path: &Path) -> bool {
+    let mut cmd = configure_ffmpeg_command(path);
+    cmd.args(["-hide_banner", "-pix_fmts"]);
+    let Some(output) = run_command_with_timeout(&mut cmd, None, FFMPEG_PROBE_TIMEOUT) else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_pix_fmts_supports_nv16_input(&stdout)
+}
+
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+pub(super) fn parse_pix_fmts_supports_nv16_input(stdout: &str) -> bool {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        let mut parts = trimmed.split_whitespace();
+        let Some(flags) = parts.next() else {
+            continue;
+        };
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        if name == "nv16" {
+            return flags.starts_with('I');
+        }
+    }
+    false
 }
 
 #[cfg(desktop)]
@@ -589,20 +629,18 @@ pub(super) fn build_ffmpeg_video_args(
             }
         }
         "prores_videotoolbox" | "prores_ks" => {
-            // 上游像素格式决定 ProRes 档位，避免"付了 4:4:4 体积却只传了降采样色度"：
-            // - rgba   → ProRes 4444 + alpha（yuva444p10le）
-            // - yuv444p → ProRes 4444（yuv444p10le）：输入已是平面 4:4:4，
-            //             ffmpeg 只需做位深提升，省掉一次全分辨率 RGBA→YUV 转换
-            // - nv16   → ProRes 422，输入本身就是 4:2:2
-            // - nv12   → ProRes 422，输入是 4:2:0，由 ffmpeg 上采样到 4:2:2
-            if request.pixel_format == "rgba" {
+            // 透明导出与像素格式解耦：
+            // - transparent_alpha → ProRes 4444 + alpha（yuva444p10le）
+            // - yuv444p / rgba（非透明）→ ProRes 4444（yuv444p10le）
+            // - nv16 / nv12 → ProRes 422（yuv422p10le）
+            if request.transparent_alpha {
                 args.extend([
                     "-profile:v".to_string(),
                     "4".to_string(),
                     "-pix_fmt".to_string(),
                     "yuva444p10le".to_string(),
                 ]);
-            } else if request.pixel_format == "yuv444p" {
+            } else if request.pixel_format == "yuv444p" || request.pixel_format == "rgba" {
                 args.extend([
                     "-profile:v".to_string(),
                     "4".to_string(),
@@ -681,7 +719,7 @@ pub(super) fn build_ffmpeg_video_args(
             }
         }
         "libvpx-vp9" => {
-            let output_pix_fmt = if request.pixel_format == "rgba" {
+            let output_pix_fmt = if request.transparent_alpha {
                 "yuva420p"
             } else {
                 "yuv420p"
