@@ -406,8 +406,14 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         lastProgressReportPerf = nowPerf
       }
 
-      if (nowPerf - lastUiYieldPerf >= uiYieldIntervalMs) {
-        await yieldScheduler.yieldImmediate()
+      const interacting: boolean = yieldScheduler.isUserInteracting()
+      const activeYieldIntervalMs: number = interacting ? 10 : uiYieldIntervalMs
+      if (nowPerf - lastUiYieldPerf >= activeYieldIntervalMs) {
+        if (interacting) {
+          await yieldScheduler.yieldForFrame()
+        } else {
+          await yieldScheduler.yieldImmediate()
+        }
         lastUiYieldPerf = performance.now()
       }
 
@@ -812,12 +818,19 @@ async function flushMicrotasks(rounds: number): Promise<void> {
 type BackgroundYieldScheduler = {
   yieldImmediate: () => Promise<void>
   yieldShort: () => Promise<void>
+  yieldForFrame: () => Promise<void>
+  isUserInteracting: () => boolean
   dispose: () => void
 }
+
+const USER_INTERACTION_COOLDOWN_MS: number = 250
+const USER_INTERACTION_RAF_TIMEOUT_MS: number = 32
 
 /**
  * Yields to the browser event loop without falling into main-thread `setTimeout`
  * 1 Hz background clamping when the window is unfocused or occluded.
+ * During active foreground user input (scrolling / clicks), briefly yields via
+ * `requestAnimationFrame` so UI scrolling stays smooth without slowing unattended exports.
  */
 function createBackgroundYieldScheduler(): BackgroundYieldScheduler {
   const channel: MessageChannel | null =
@@ -826,6 +839,23 @@ function createBackgroundYieldScheduler(): BackgroundYieldScheduler {
   let worker: Worker | null = null
   let workerUrl: string | null = null
   let pendingWorkerResolve: (() => void) | null = null
+  let lastUserInputPerf: number = -Infinity
+
+  const markUserInteraction = (): void => {
+    lastUserInputPerf = performance.now()
+  }
+  const interactionEvents: readonly string[] = [
+    'wheel',
+    'scroll',
+    'pointerdown',
+    'touchstart',
+    'touchmove'
+  ]
+  if (typeof window !== 'undefined') {
+    for (const eventName of interactionEvents) {
+      window.addEventListener(eventName, markUserInteraction, { passive: true, capture: true })
+    }
+  }
 
   if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
     try {
@@ -879,9 +909,38 @@ function createBackgroundYieldScheduler(): BackgroundYieldScheduler {
     return yieldImmediate()
   }
 
+  const isUserInteracting = (): boolean =>
+    typeof document !== 'undefined' &&
+    !document.hidden &&
+    performance.now() - lastUserInputPerf < USER_INTERACTION_COOLDOWN_MS
+
+  const yieldForFrame = (): Promise<void> => {
+    if (typeof requestAnimationFrame !== 'function') {
+      return yieldImmediate()
+    }
+    return new Promise<void>((resolve: () => void): void => {
+      let settled: boolean = false
+      const done = (): void => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(fallbackTimer)
+        window.cancelAnimationFrame(rafId)
+        resolve()
+      }
+      const rafId: number = window.requestAnimationFrame(done)
+      // Safety fallback in case the window hides or stops painting mid-interaction.
+      const fallbackTimer: number = window.setTimeout(done, USER_INTERACTION_RAF_TIMEOUT_MS)
+    })
+  }
+
   const dispose = (): void => {
+    if (typeof window !== 'undefined') {
+      for (const eventName of interactionEvents) {
+        window.removeEventListener(eventName, markUserInteraction, true)
+      }
+    }
     if (pendingWorkerResolve) {
-      const resolve = pendingWorkerResolve
+      const resolve: () => void = pendingWorkerResolve
       pendingWorkerResolve = null
       resolve()
     }
@@ -900,7 +959,7 @@ function createBackgroundYieldScheduler(): BackgroundYieldScheduler {
     }
   }
 
-  return { yieldImmediate, yieldShort, dispose }
+  return { yieldImmediate, yieldShort, yieldForFrame, isUserInteracting, dispose }
 }
 
 /**
