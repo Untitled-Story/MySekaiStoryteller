@@ -2,7 +2,14 @@
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use tauri::AppHandle;
 #[cfg(desktop)]
+use tauri::utils::config::BackgroundThrottlingPolicy;
+#[cfg(desktop)]
 use tauri::{Emitter, Manager, WebviewUrl};
+
+// Must match `app.windows[0].additionalBrowserArgs` in `tauri.conf.json` verbatim:
+// WebView2 requires all windows sharing a user data directory to pass identical browser args.
+#[cfg(desktop)]
+const WINDOWS_ADDITIONAL_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows";
 
 #[tauri::command]
 // Keep dynamic window commands async. A synchronous command can deadlock while
@@ -100,7 +107,10 @@ async fn open_labeled_window(
     }
 
     let url = WebviewUrl::App(project_window_url(html_path, project_name).into());
-    let builder = tauri::WebviewWindowBuilder::new(app, label, url).title(title);
+    let builder = tauri::WebviewWindowBuilder::new(app, label, url)
+        .title(title)
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
+        .additional_browser_args(WINDOWS_ADDITIONAL_BROWSER_ARGS);
 
     let builder = match chrome {
         WindowChrome::Editor => builder.inner_size(1280.0, 720.0),

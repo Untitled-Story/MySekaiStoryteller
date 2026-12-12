@@ -1,5 +1,6 @@
 mod ffmpeg;
 mod io;
+mod power;
 
 use ffmpeg::probe_ffmpeg_sync;
 #[cfg(desktop)]
@@ -11,6 +12,7 @@ use io::{
     container_extension, expected_raw_frame_bytes, export_temp_root, extract_raw_body, header_str,
     is_safe_session_id, move_picked_destination, next_session_id, validate_export_request,
 };
+use power::ExportActivityGuard;
 use serde::{Deserialize, Serialize};
 #[cfg(any(test, desktop))]
 use std::collections::BTreeMap;
@@ -160,6 +162,7 @@ struct WebCodecsSession {
     output_path: PathBuf,
     file: File,
     bytes_written: u64,
+    _activity_guard: ExportActivityGuard,
 }
 
 #[cfg(desktop)]
@@ -183,6 +186,7 @@ struct FfmpegSession {
     last_batch: Option<Arc<Vec<u8>>>,
     /// last_batch 中包含的帧数，用于重复写入时正确累加 frames_written。
     last_batch_frames: u64,
+    _activity_guard: ExportActivityGuard,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -279,6 +283,7 @@ pub async fn export_start_session(
                     output_path,
                     file,
                     bytes_written: 0,
+                    _activity_guard: ExportActivityGuard::acquire("Video export (WebCodecs)"),
                 })));
                 Ok((entry, None))
             }
@@ -391,6 +396,7 @@ pub async fn export_start_session(
                         frames_written: 0,
                         last_batch: None,
                         last_batch_frames: 0,
+                        _activity_guard: ExportActivityGuard::acquire("Video export (FFmpeg)"),
                     })));
                     Ok((entry, Some(selected_encoder)))
                 }

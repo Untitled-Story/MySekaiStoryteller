@@ -2475,6 +2475,8 @@ dependencies = [
  "http",
  "log",
  "mime_guess",
+ "objc2",
+ "objc2-foundation",
  "percent-encoding",
  "reqwest",
  "serde",

@@ -135,6 +135,8 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
   let effectLibrary: StoryEffectLibrary | null = null
   let pipeline: ExportPipeline | null = null
   let renderTarget: RenderTexture | null = null
+  const yieldScheduler: BackgroundYieldScheduler = createBackgroundYieldScheduler()
+  const releaseWebLock: () => void = acquireExportWebLock()
   const releaseWakeLock: () => Promise<void> = await acquireScreenWakeLock()
   const restoreTickers: () => void = suspendInteractivePixiTickers()
 
@@ -323,7 +325,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         }
       : null
 
-    await settleDispatcher(clock, isFinished, signal)
+    await settleDispatcher(clock, isFinished, yieldScheduler, signal)
     await scene.waitForVisualEffectsReady()
     stepAttachedModels(attachedModels, 0)
 
@@ -368,7 +370,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       }
 
       if (nowPerf - lastUiYieldPerf >= uiYieldIntervalMs) {
-        await yieldToBrowser()
+        await yieldScheduler.yieldImmediate()
         lastUiYieldPerf = performance.now()
       }
 
@@ -384,7 +386,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         speechCoordinator.updateAt(clock.elapsedTimeMs)
         const taskCompleted: boolean = clock.step(subMs)
         if (taskCompleted || clock.activeTaskCount === 0) {
-          await settleDispatcher(clock, isFinished, signal)
+          await settleDispatcher(clock, isFinished, yieldScheduler, signal)
           if (storyError) throw storyError
         }
 
@@ -493,6 +495,8 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     } catch {
       // Ignore cleanup errors if init failed partway
     }
+    yieldScheduler.dispose()
+    releaseWebLock()
     restoreTickers()
     await releaseWakeLock()
   }
@@ -649,6 +653,7 @@ async function preloadReferencedMotions(
 async function settleDispatcher(
   clock: StoryRuntime['clock'],
   isFinished: () => boolean,
+  yieldScheduler: BackgroundYieldScheduler,
   signal?: AbortSignal
 ): Promise<void> {
   await flushMicrotasks(2)
@@ -656,11 +661,9 @@ async function settleDispatcher(
   while (!isFinished() && clock.activeTaskCount === 0 && zeroTaskYields < 5000) {
     throwIfAborted(signal)
     if (zeroTaskYields < 4) {
-      await yieldToBrowser()
+      await yieldScheduler.yieldImmediate()
     } else {
-      await new Promise<void>((resolve: () => void): void => {
-        setTimeout(resolve, 1)
-      })
+      await yieldScheduler.yieldShort()
     }
     zeroTaskYields += 1
     await flushMicrotasks(4)
@@ -673,21 +676,137 @@ async function flushMicrotasks(rounds: number): Promise<void> {
   }
 }
 
-const yieldChannel: MessageChannel | null =
-  typeof MessageChannel !== 'undefined' ? new MessageChannel() : null
+type BackgroundYieldScheduler = {
+  yieldImmediate: () => Promise<void>
+  yieldShort: () => Promise<void>
+  dispose: () => void
+}
 
-function yieldToBrowser(): Promise<void> {
-  if (yieldChannel) {
-    return new Promise<void>((resolve: () => void): void => {
-      yieldChannel.port1.onmessage = (): void => {
-        resolve()
+/**
+ * Yields to the browser event loop without falling into main-thread `setTimeout`
+ * 1 Hz background clamping when the window is unfocused or occluded.
+ */
+function createBackgroundYieldScheduler(): BackgroundYieldScheduler {
+  const channel: MessageChannel | null =
+    typeof MessageChannel !== 'undefined' ? new MessageChannel() : null
+
+  let worker: Worker | null = null
+  let workerUrl: string | null = null
+  let pendingWorkerResolve: (() => void) | null = null
+
+  if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+    try {
+      const script: Blob = new Blob(['self.onmessage=()=>setTimeout(()=>self.postMessage(0),2)'], {
+        type: 'text/javascript'
+      })
+      workerUrl = URL.createObjectURL(script)
+      worker = new Worker(workerUrl)
+      worker.onmessage = (): void => {
+        const resolve = pendingWorkerResolve
+        pendingWorkerResolve = null
+        resolve?.()
       }
-      yieldChannel.port2.postMessage(null)
+      worker.onerror = (): void => {
+        const resolve = pendingWorkerResolve
+        pendingWorkerResolve = null
+        resolve?.()
+      }
+    } catch {
+      if (workerUrl) {
+        URL.revokeObjectURL(workerUrl)
+        workerUrl = null
+      }
+      worker = null
+    }
+  }
+
+  const yieldImmediate = (): Promise<void> => {
+    if (channel) {
+      return new Promise<void>((resolve: () => void): void => {
+        channel.port1.onmessage = (): void => {
+          resolve()
+        }
+        channel.port2.postMessage(null)
+      })
+    }
+    return new Promise<void>((resolve: () => void): void => {
+      setTimeout(resolve, 0)
     })
   }
-  return new Promise<void>((resolve: () => void): void => {
-    setTimeout(resolve, 0)
+
+  const yieldShort = (): Promise<void> => {
+    if (worker) {
+      return new Promise<void>((resolve: () => void): void => {
+        pendingWorkerResolve = resolve
+        worker?.postMessage(0)
+      })
+    }
+    return yieldImmediate()
+  }
+
+  const dispose = (): void => {
+    if (pendingWorkerResolve) {
+      const resolve = pendingWorkerResolve
+      pendingWorkerResolve = null
+      resolve()
+    }
+    if (worker) {
+      worker.terminate()
+      worker = null
+    }
+    if (workerUrl) {
+      URL.revokeObjectURL(workerUrl)
+      workerUrl = null
+    }
+    if (channel) {
+      channel.port1.onmessage = null
+      channel.port1.close()
+      channel.port2.close()
+    }
+  }
+
+  return { yieldImmediate, yieldShort, dispose }
+}
+
+/**
+ * Holds a Web Lock while exporting so Chromium/WebKit avoid freezing or discarding
+ * the webview when the window is unfocused.
+ */
+function acquireExportWebLock(): () => void {
+  if (typeof navigator === 'undefined') {
+    return (): void => undefined
+  }
+  const locksApi = (
+    navigator as Navigator & {
+      locks?: {
+        request: (name: string, callback: () => Promise<void>) => Promise<void>
+      }
+    }
+  ).locks
+  if (!locksApi) {
+    return (): void => undefined
+  }
+
+  let releaseLock: (() => void) | null = null
+  let releasedEarly: boolean = false
+  const holdPromise: Promise<void> = new Promise<void>((resolve: () => void): void => {
+    releaseLock = resolve
   })
+
+  void locksApi
+    .request('mss-video-export-active', (): Promise<void> => {
+      if (releasedEarly) {
+        return Promise.resolve()
+      }
+      return holdPromise
+    })
+    .catch((): void => undefined)
+
+  return (): void => {
+    releasedEarly = true
+    releaseLock?.()
+    releaseLock = null
+  }
 }
 
 function stepAttachedModels(instances: readonly StoryModelInstance[], deltaMs: number): void {
