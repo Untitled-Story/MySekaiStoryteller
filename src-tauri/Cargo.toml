@@ -36,6 +36,3 @@ webpki-root-certs = "1"
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-tauri-plugin-webdriver-automation = "0.1.3"
