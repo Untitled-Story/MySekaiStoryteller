@@ -341,15 +341,16 @@ export async function createFfmpegPipeline(params: {
         // final destination commit and ignores late aborts once committing starts. Rust emits
         // an event at that point so the UI can lock cancellation.
         const finishingSessionId: string = sessionId
+        // The event only improves UI feedback; fall back to finish's result if listening fails.
         unlistenCommitting = await listen<string>(
           'video-export-committing',
           (event: { payload: string }): void => {
-            if (event.payload !== finishingSessionId || finished) return
+            if (event.payload !== finishingSessionId || finished || aborted) return
             finished = true
             detachAbortListener()
             options?.onCommitting?.()
           }
-        )
+        ).catch((): null => null)
         const response: FinishExportResponse = await finishExportSession(
           sessionId,
           destinationPath,
