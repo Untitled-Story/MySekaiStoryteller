@@ -13,7 +13,8 @@ type DialogKind = 'open' | 'save'
 /**
  * System file dialogs with the same signatures as `@tauri-apps/plugin-dialog`. Each call logs when the dialog
  * was requested, how long it took to hand back a result, and whether anything was picked, so a picker that
- * never returns shows up as a `started` entry with no `completed`. Titles and paths are not logged.
+ * never returns shows up as a `started` entry with no `completed`. Titles and picked paths are not logged; a
+ * failure entry carries the error message as the platform reports it.
  */
 export function open<T extends OpenDialogOptions>(options?: T): Promise<OpenDialogReturn<T>> {
   return loggedDialog(
