@@ -4,7 +4,13 @@ import type { BackgroundAsset, ModelAsset, ProjectAssets, VoiceAsset } from '@/p
 import { localAssetUrl, projectAssetUrl } from '@/lib/projectAssetUrl'
 import { createStoryScene } from './scene'
 import { StoryPlaybackClock } from './playbackClock'
-import type { ResolvedAsset, StoryModelInstance, StoryRuntime } from './types'
+import type {
+  ResolvedAsset,
+  StoryModelInstance,
+  StoryRuntime,
+  StorySceneApi,
+  StorySpeakHandler
+} from './types'
 import { createBuiltinVisualEffectRegistry, type StoryVisualEffectRegistry } from './vfx'
 import { listExtensionVisualEffects, subscribeStoryExtensionHooks } from './extensionHooks'
 import type { StoryEffectLibrary } from './natsume/library'
@@ -20,6 +26,9 @@ export type CreateStoryRuntimeOptions = {
   effects?: StoryEffectLibrary
   visualEffects?: StoryVisualEffectRegistry
   fontFamily?: string
+  offlineMode?: boolean
+  random?: () => number
+  speakModel?: StorySpeakHandler
   idleFloat?: boolean
 }
 
@@ -33,12 +42,15 @@ export function createStoryRuntime({
   effects,
   visualEffects,
   fontFamily,
+  offlineMode = false,
+  random,
+  speakModel,
   idleFloat
 }: CreateStoryRuntimeOptions): StoryRuntime {
   const ownedVisualEffects: boolean = !visualEffects
   const resolvedVisualEffects: StoryVisualEffectRegistry =
     visualEffects ?? createStoryVisualEffectRegistry(effects)
-  const modelMap = new Map<string, StoryModelInstance>()
+  const modelMap: Map<string, StoryModelInstance> = new Map<string, StoryModelInstance>()
   for (const model of models) {
     modelMap.set(model.key, model)
   }
@@ -49,8 +61,8 @@ export function createStoryRuntime({
     resolveBackgroundUrl(projectPath, assets, backgroundKey)
   const resolveVoice = (voiceKey: string): ResolvedAsset<VoiceAsset> =>
     resolveVoiceUrl(projectPath, assets, voiceKey)
-  const clock = new StoryPlaybackClock(app)
-  const scene = createStoryScene({
+  const clock: StoryPlaybackClock = new StoryPlaybackClock(app, { offlineMode })
+  const scene: StorySceneApi = createStoryScene({
     app,
     clock,
     models: modelMap,
@@ -58,6 +70,9 @@ export function createStoryRuntime({
     resolveVoiceUrl: resolveVoice,
     visualEffects: resolvedVisualEffects,
     fontFamily,
+    offlineMode,
+    random,
+    speakModel,
     idleFloat
   })
   if (ownedVisualEffects) {

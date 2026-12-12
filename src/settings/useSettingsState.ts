@@ -6,6 +6,7 @@ import type {
   AppSettings,
   AppLanguage,
   AppearanceSettings,
+  ExportSettings,
   InteractionSettings,
   PlaybackFontSettings,
   PlaybackSettings,
@@ -37,6 +38,7 @@ export type SettingsHook = {
   /** Whether the agreement bundled with this build was accepted. */
   agreementAccepted: boolean
   interaction: InteractionSettings
+  exportSettings: ExportSettings
   updates: UpdateSettings
   developerMode: boolean
   workspaceDir: string | null
@@ -52,6 +54,7 @@ export type SettingsHook = {
   acceptAgreement: () => void
   setInteraction: (value: InteractionSettings) => void
   setFullscreenMode: (value: boolean) => void
+  setFfmpegPath: (ffmpegPath?: string) => void
   setUpdates: (value: UpdateSettings) => void
   setDeveloperMode: (value: boolean) => void
   setWorkspaceDir: (dir: string) => void
@@ -66,6 +69,10 @@ const DEFAULT_PLAYBACK: PlaybackSettings = {
 
 const DEFAULT_INTERACTION: InteractionSettings = {
   fullscreenMode: false
+}
+
+const DEFAULT_EXPORT: ExportSettings = {
+  ffmpegPath: undefined
 }
 
 const DEFAULT_UPDATES: UpdateSettings = {
@@ -92,6 +99,7 @@ export function useSettingsState(): SettingsHook {
   const [onboarding, setOnboarding] = useState<OnboardingSettings>(DEFAULT_ONBOARDING)
   const [agreement, setAgreement] = useState<AgreementSettings>({ acceptedAt: 0 })
   const [interactionState, setInteractionState] = useState<InteractionSettings>(DEFAULT_INTERACTION)
+  const [exportSettings, setExportSettings] = useState<ExportSettings>(DEFAULT_EXPORT)
   const [updates, setUpdates] = useState<UpdateSettings>(DEFAULT_UPDATES)
   const [developerMode, setDeveloperMode] = useState<boolean>(false)
   const [loaded, setLoaded] = useState(false)
@@ -141,6 +149,7 @@ export function useSettingsState(): SettingsHook {
         setInteractionState({
           fullscreenMode: stored.interaction?.fullscreenMode ?? DEFAULT_INTERACTION.fullscreenMode
         })
+        setExportSettings(normalizeExportSettings(stored.export))
         setUpdates({
           autoCheck: stored.updates?.autoCheck ?? DEFAULT_UPDATES.autoCheck,
           lastCheckedAt: stored.updates?.lastCheckedAt ?? DEFAULT_UPDATES.lastCheckedAt,
@@ -179,7 +188,14 @@ export function useSettingsState(): SettingsHook {
       const nextOnboarding: OnboardingSettings = normalizeOnboardingSettings(
         event.payload.onboarding
       )
+      const nextExport: ExportSettings = normalizeExportSettings(event.payload.export)
       setLanguage(normalizeAppLanguage(event.payload.language))
+      setExportSettings((current: ExportSettings): ExportSettings => {
+        if (current.ffmpegPath === nextExport.ffmpegPath) {
+          return current
+        }
+        return nextExport
+      })
       setDeveloperMode(Boolean(event.payload.developerMode))
       setOnboarding((current: OnboardingSettings): OnboardingSettings => {
         return onboardingSettingsEqual(current, nextOnboarding) ? current : nextOnboarding
@@ -214,6 +230,7 @@ export function useSettingsState(): SettingsHook {
       onboarding,
       agreement,
       interaction: interactionState,
+      export: exportSettings,
       updates,
       developerMode,
       workspaceDir: workspaceDir ?? undefined
@@ -230,6 +247,7 @@ export function useSettingsState(): SettingsHook {
     onboarding,
     agreement,
     interactionState,
+    exportSettings,
     updates,
     developerMode,
     workspaceDir,
@@ -247,6 +265,7 @@ export function useSettingsState(): SettingsHook {
     onboarding,
     agreementAccepted: agreement.acceptedVersion === AGREEMENT_VERSION,
     interaction: interactionState,
+    exportSettings,
     updates,
     developerMode,
     workspaceDir,
@@ -291,6 +310,8 @@ export function useSettingsState(): SettingsHook {
         ...prev,
         fullscreenMode: value
       })),
+    setFfmpegPath: (ffmpegPath?: string): void =>
+      setExportSettings(normalizeExportSettings({ ffmpegPath })),
     setUpdates,
     setDeveloperMode,
     setWorkspaceDir: (dir: string): void => {
@@ -309,6 +330,7 @@ export function useSettingsState(): SettingsHook {
         onboarding,
         agreement,
         interaction: interactionState,
+        export: exportSettings,
         updates,
         developerMode,
         workspaceDir: dir
@@ -321,6 +343,13 @@ export function useSettingsState(): SettingsHook {
           logger.error('settings.workspace_save_failed', { error: describeError(error) })
         })
     }
+  }
+}
+
+function normalizeExportSettings(value: ExportSettings | undefined): ExportSettings {
+  const trimmed: string | undefined = value?.ffmpegPath?.trim()
+  return {
+    ffmpegPath: trimmed && trimmed.length > 0 ? trimmed : undefined
   }
 }
 

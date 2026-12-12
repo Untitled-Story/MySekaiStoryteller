@@ -16,6 +16,7 @@ import { useWindowProjectName } from '@/windows/useWindowProjectName'
 import { cn } from '@/lib/style'
 import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
+import { registerInteractivePixiApp } from '@/lib/pixiTickerControl'
 import {
   createStoryRuntime,
   destroyStoryRuntime,
@@ -293,6 +294,7 @@ export default function App({
     let app: Application | null = null
     let appInitialized = false
     let appDestroyed = false
+    let unregisterApp: (() => void) | null = null
     let mountedCanvas: HTMLCanvasElement | null = null
     let dispatcher: StoryDispatcher | null = null
     let runtime: StoryRuntime | null = null
@@ -330,6 +332,8 @@ export default function App({
     function destroyInitializedApp(): void {
       if (!app || !appInitialized || appDestroyed) return
       appDestroyed = true
+      unregisterApp?.()
+      unregisterApp = null
       destroyPixiApp(app)
     }
 
@@ -347,6 +351,7 @@ export default function App({
         resolution: resolveRenderPrecision(currentStoryInput.settings),
         backgroundAlpha: 0
       })
+      unregisterApp = registerInteractivePixiApp(playerApp)
 
       appInitialized = true
       mountedCanvas = playerApp.canvas

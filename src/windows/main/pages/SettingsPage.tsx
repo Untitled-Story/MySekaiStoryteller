@@ -1,9 +1,10 @@
 import type { ChangeEvent, JSX, MouseEvent as ReactMouseEvent } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/ui/Input'
 import { Switch } from '@/components/ui/Switch'
 import { Button } from '@/components/ui/Button'
 import { useSettings } from '@/settings/useSettings'
+import type { SettingsHook } from '@/settings/useSettingsState'
 import type {
   AppLanguage,
   PlaybackFontSettings,
@@ -34,17 +35,24 @@ import { getRuntimePlatform, isMobileRuntime } from '@/lib/platform'
 import { clearSekaiModelCache, getSekaiModelCacheSize } from '@/modelDownload/api'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/style'
+import {
+  invalidateFfmpegCapabilityCache,
+  probeFfmpegCapabilities,
+  type FfmpegCapabilities
+} from '@/export'
 
 export default function SettingsPage(): JSX.Element {
   const { t } = useTranslation()
   const mobileRuntime: boolean = isMobileRuntime()
   const androidRuntime: boolean = getRuntimePlatform() === 'android'
+  const settings: SettingsHook = useSettings()
   const {
     language,
     appearance,
     playback,
     shortcuts,
     interaction,
+    exportSettings,
     updates,
     developerMode,
     workspaceDir,
@@ -57,14 +65,21 @@ export default function SettingsPage(): JSX.Element {
     setPlaybackFont,
     setShortcuts,
     setFullscreenMode,
+    setFfmpegPath,
     setUpdates,
     setDeveloperMode,
     setWorkspaceDir
-  } = useSettings()
+  } = settings
   const { status: updateStatus, update, checkNow } = useUpdates()
   const [renderPrecisionText, setRenderPrecisionText] = useState<string>(() =>
     renderPrecisionToText(playback.renderPrecision)
   )
+  const [ffmpegPathInput, setFfmpegPathInput] = useState<string>(
+    (): string => exportSettings.ffmpegPath ?? ''
+  )
+  const [ffmpegCaps, setFfmpegCaps] = useState<FfmpegCapabilities | null>(null)
+  const [checkingFfmpeg, setCheckingFfmpeg] = useState<boolean>(false)
+  const ffmpegProbeSeqRef = useRef<number>(0)
   const [dataFonts, setDataFonts] = useState<DataFontInfo[]>([])
   const [logPath, setLogPath] = useState<string>(() => t('settings.logDefault'))
   const [shortcutConflict, setShortcutConflict] = useState<ShortcutConflict | null>(null)
@@ -75,6 +90,50 @@ export default function SettingsPage(): JSX.Element {
   useEffect(() => {
     setRenderPrecisionText(renderPrecisionToText(playback.renderPrecision))
   }, [playback.renderPrecision])
+
+  useEffect((): void => {
+    setFfmpegPathInput(exportSettings.ffmpegPath ?? '')
+  }, [exportSettings.ffmpegPath])
+
+  const checkFfmpegStatus: (customPath?: string, forceRefresh?: boolean) => Promise<void> =
+    useCallback(
+      async (customPath?: string, forceRefresh: boolean = false): Promise<void> => {
+        if (mobileRuntime) return
+        const probeSeq: number = ++ffmpegProbeSeqRef.current
+        if (forceRefresh) {
+          invalidateFfmpegCapabilityCache()
+        }
+        setCheckingFfmpeg(true)
+        try {
+          const caps: FfmpegCapabilities = await probeFfmpegCapabilities(customPath)
+          if (ffmpegProbeSeqRef.current !== probeSeq) return
+          setFfmpegCaps(caps)
+        } catch {
+          if (ffmpegProbeSeqRef.current !== probeSeq) return
+          setFfmpegCaps({
+            available: false,
+            executablePath: null,
+            version: null,
+            customPathInvalid: Boolean(customPath),
+            hardwareEncoders: [],
+            softwareEncoders: []
+          })
+        } finally {
+          if (ffmpegProbeSeqRef.current === probeSeq) {
+            setCheckingFfmpeg(false)
+          }
+        }
+      },
+      [mobileRuntime]
+    )
+
+  useEffect((): (() => void) | undefined => {
+    if (mobileRuntime) return undefined
+    void checkFfmpegStatus(exportSettings.ffmpegPath)
+    return (): void => {
+      ffmpegProbeSeqRef.current += 1
+    }
+  }, [mobileRuntime, exportSettings.ffmpegPath, checkFfmpegStatus])
 
   useEffect(() => {
     let cancelled: boolean = false
@@ -472,6 +531,131 @@ export default function SettingsPage(): JSX.Element {
           </select>
         </SettingRow>
       </div>
+
+      {!mobileRuntime ? (
+        <>
+          <div className="w-full max-w-2xl space-y-1 mt-8 mb-2">
+            <h2 className="text-2xl font-semibold leading-tight">
+              {t('videoExport.settingsTitle')}
+            </h2>
+            <p className="text-sm text-muted-foreground">{t('videoExport.settingsDescription')}</p>
+          </div>
+
+          <div className="w-full max-w-2xl space-y-4">
+            <SettingRow
+              title={t('videoExport.ffmpegPath')}
+              description={t('videoExport.ffmpegPathDescription')}
+            >
+              <div className="flex flex-wrap items-center gap-2 justify-end">
+                <Input
+                  type="text"
+                  aria-label={t('videoExport.ffmpegPath')}
+                  className="h-9 w-56 text-sm"
+                  placeholder={t('videoExport.ffmpegPathPlaceholder')}
+                  value={ffmpegPathInput}
+                  onChange={(e: ChangeEvent<HTMLInputElement>): void =>
+                    setFfmpegPathInput(e.target.value)
+                  }
+                  onBlur={(): void => {
+                    const trimmed: string = ffmpegPathInput.trim()
+                    const normalized: string | undefined = trimmed.length > 0 ? trimmed : undefined
+                    if (normalized !== exportSettings.ffmpegPath) {
+                      setFfmpegPath(normalized)
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={(): void => {
+                    void open({
+                      directory: false,
+                      multiple: false,
+                      title: t('videoExport.ffmpegPath')
+                    })
+                      .then((selected: string | string[] | null): void => {
+                        if (typeof selected === 'string' && selected.trim().length > 0) {
+                          const nextPath: string = selected.trim()
+                          setFfmpegPathInput(nextPath)
+                          setFfmpegPath(nextPath)
+                        }
+                      })
+                      .catch((): void => undefined)
+                  }}
+                >
+                  {t('videoExport.browseFfmpeg')}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!ffmpegPathInput && !exportSettings.ffmpegPath}
+                  onClick={(): void => {
+                    setFfmpegPathInput('')
+                    if (exportSettings.ffmpegPath !== undefined) {
+                      setFfmpegPath(undefined)
+                    }
+                  }}
+                >
+                  {t('videoExport.clearFfmpeg')}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={checkingFfmpeg}
+                  onClick={(): void => {
+                    const trimmed: string = ffmpegPathInput.trim()
+                    const targetPath: string | undefined = trimmed.length > 0 ? trimmed : undefined
+                    if (targetPath !== exportSettings.ffmpegPath) {
+                      invalidateFfmpegCapabilityCache()
+                      setFfmpegPath(targetPath)
+                    } else {
+                      void checkFfmpegStatus(targetPath, true)
+                    }
+                  }}
+                >
+                  {checkingFfmpeg
+                    ? t('videoExport.checkingFfmpeg')
+                    : t('videoExport.recheckFfmpeg')}
+                </Button>
+              </div>
+            </SettingRow>
+
+            <div className="rounded-md border bg-muted/30 px-4 py-3 text-xs space-y-1">
+              {checkingFfmpeg ? (
+                <div className="text-muted-foreground">{t('videoExport.checkingFfmpeg')}</div>
+              ) : ffmpegCaps?.customPathInvalid ? (
+                <div className="text-destructive">{t('videoExport.ffmpegCustomInvalid')}</div>
+              ) : ffmpegCaps?.available ? (
+                <>
+                  <div className="font-medium text-foreground">
+                    {t('videoExport.ffmpegDetected', { version: ffmpegCaps.version ?? '' })}
+                  </div>
+                  {ffmpegCaps.executablePath && (
+                    <div
+                      className="truncate text-muted-foreground"
+                      title={ffmpegCaps.executablePath}
+                    >
+                      {ffmpegCaps.executablePath}
+                    </div>
+                  )}
+                  {ffmpegCaps.hardwareEncoders.length > 0 && (
+                    <div className="text-muted-foreground">
+                      {t('videoExport.ffmpegHwEncoders', {
+                        encoders: ffmpegCaps.hardwareEncoders.join(', ')
+                      })}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-muted-foreground">{t('videoExport.ffmpegMissing')}</div>
+              )}
+            </div>
+          </div>
+        </>
+      ) : null}
 
       {androidRuntime ? (
         <>

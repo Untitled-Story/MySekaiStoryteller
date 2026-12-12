@@ -20,6 +20,7 @@ import {
   CirclePlay,
   Clapperboard,
   Ellipsis,
+  Film,
   LoaderCircle,
   Package,
   Play,
@@ -41,6 +42,7 @@ import {
   AlertDialogTitle
 } from '@/components/ui/AlertDialog'
 import { Button } from '@/components/ui/Button'
+import { VideoExportDialog, type VideoExportProjectData } from '@/components/VideoExportDialog'
 import { Toast, type ToastVariant } from '@/components/ui/Toast'
 import {
   Dialog,
@@ -249,6 +251,7 @@ export default function App({
   const [exportingProject, setExportingProject] = useState<boolean>(false)
   const [editorNotice, setEditorNotice] = useState<EditorNotice | null>(null)
   const [registerModelOpen, setRegisterModelOpen] = useState<boolean>(false)
+  const [videoExportOpen, setVideoExportOpen] = useState<boolean>(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const inputMergeTimerRef = useRef<number | null>(null)
   const storySaveTimerRef = useRef<number | null>(null)
@@ -406,6 +409,7 @@ export default function App({
 
   useEffect((): (() => void) => {
     function runEditorShortcut(event: KeyboardEvent): void {
+      if (videoExportOpen) return
       if (matchesShortcut(event, editorShortcuts.save)) {
         event.preventDefault()
         if (canManualSaveRef.current) void flushEditorWritesRef.current()
@@ -424,7 +428,7 @@ export default function App({
 
     window.addEventListener('keydown', runEditorShortcut, true)
     return (): void => window.removeEventListener('keydown', runEditorShortcut, true)
-  }, [editorShortcuts])
+  }, [editorShortcuts, videoExportOpen])
 
   useEffect((): (() => void) | undefined => {
     if (embedInShell) return undefined
@@ -1403,6 +1407,7 @@ export default function App({
           onActiveSnippetIdsChange={setActiveSnippetIds}
           onPreviewFromBeginning={(): void => requestPreview(null, false)}
           compact={compactChrome}
+          suspended={videoExportOpen}
         />
       </div>
       {assetPreviewSelection ? (
@@ -1587,6 +1592,20 @@ export default function App({
               ) : (
                 <Package className="size-4" />
               )}
+            </Button>
+          )}
+          {phoneLayout ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className={compactChrome ? 'size-9' : 'size-8'}
+              aria-label={t('videoExport.exportVideo')}
+              title={t('videoExport.exportVideo')}
+              disabled={exportingProject || editorSaving}
+              onClick={(): void => setVideoExportOpen(true)}
+            >
+              <Film className="size-4" />
             </Button>
           )}
           <Button
@@ -1839,6 +1858,7 @@ export default function App({
           exporting={exportingProject}
           canExport={!exportingProject && !editorSaving}
           onExport={(): void => void exportCurrentProject()}
+          onExportVideo={(): void => setVideoExportOpen(true)}
           error={visibleError}
         />
       ) : null}
@@ -1910,6 +1930,28 @@ export default function App({
           }
         }}
       />
+      {previewInput && (
+        <VideoExportDialog
+          open={videoExportOpen}
+          onOpenChange={setVideoExportOpen}
+          projectName={previewInput.projectName}
+          loadProjectData={async (): Promise<VideoExportProjectData> => {
+            await flushEditorWrites()
+            const latestSettings: AppSettings | null = await getSettings().catch(
+              (): AppSettings | null => previewInput.settings
+            )
+            return {
+              projectName: previewInput.projectName,
+              story: storyRef.current as StoryData,
+              assets: assetsRef.current,
+              modelRegistry: previewInput.modelRegistry,
+              dataPath: previewInput.dataPath,
+              projectPath: previewInput.projectPath,
+              settings: latestSettings ?? previewInput.settings
+            }
+          }}
+        />
+      )}
     </main>
   )
 }

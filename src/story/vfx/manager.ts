@@ -18,6 +18,8 @@ export type StoryVisualEffectManagerOptions = {
     timeMs: number,
     signal?: AbortSignal
   ): Promise<void>
+  offlineMode?: boolean
+  random?: () => number
 }
 
 export type StoryApplyVisualEffectOptions = {
@@ -47,15 +49,28 @@ export class StoryVisualEffectManager {
   private readonly registry: StoryVisualEffectRegistry
   private readonly resolveTarget: (target: EffectTargetData) => StoryVisualEffectTarget
   private readonly animateLinear: StoryVisualEffectManagerOptions['animateLinear']
+  private readonly offlineMode: boolean
+  private readonly random: () => number
   private destroyed = false
 
-  constructor({ pixi, registry, resolveTarget, animateLinear }: StoryVisualEffectManagerOptions) {
+  constructor({
+    pixi,
+    registry,
+    resolveTarget,
+    animateLinear,
+    offlineMode = false,
+    random = Math.random
+  }: StoryVisualEffectManagerOptions) {
     this.pixi = pixi
     this.ticker = pixi.app.ticker
     this.registry = registry
     this.resolveTarget = resolveTarget
     this.animateLinear = animateLinear
-    this.ticker.add(this.update)
+    this.offlineMode = offlineMode
+    this.random = random
+    if (!this.offlineMode) {
+      this.ticker.add(this.update)
+    }
   }
 
   async apply({
@@ -75,7 +90,8 @@ export class StoryVisualEffectManager {
 
     const target: StoryVisualEffectTarget = this.resolveTarget(targetData)
     const registrations: StoryVisualEffectFactoryRegistration[] = this.registry.resolve(effectName)
-    const supportedTargets = this.registry.getSupportedTargets(effectName)
+    const supportedTargets: readonly StoryVisualEffectTarget['type'][] =
+      this.registry.getSupportedTargets(effectName)
     if (!supportedTargets.includes(target.type)) {
       throw new Error(
         `VFX ${effectName} 不支持 ${target.type} target，仅支持: ${supportedTargets.join(', ')}`
@@ -86,7 +102,8 @@ export class StoryVisualEffectManager {
       app: this.pixi.app,
       pixi: this.pixi,
       target,
-      animateLinear: this.animateLinear
+      animateLinear: this.animateLinear,
+      random: this.random
     }
     const effects: StoryVisualEffect[] = registrations.map(
       (registration: StoryVisualEffectFactoryRegistration): StoryVisualEffect =>
@@ -163,11 +180,34 @@ export class StoryVisualEffectManager {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
-    this.ticker.remove(this.update)
-    for (const effect of this.effects.values()) {
-      destroyManagedEffect(effect)
+    if (!this.offlineMode) {
+      this.ticker.remove(this.update)
     }
+    this.effects.forEach((effect: ManagedVisualEffect): void => {
+      destroyManagedEffect(effect)
+    })
     this.effects.clear()
+  }
+
+  stepMs(deltaMs: number): void {
+    if (this.destroyed) return
+    this.updateAll(deltaMs * 0.06)
+  }
+
+  waitUntilReady(): Promise<void> | void {
+    if (this.effects.size === 0) return
+    let pending: Promise<void>[] | null = null
+    this.effects.forEach((managed: ManagedVisualEffect): void => {
+      managed.effects.forEach((effect: StoryVisualEffect): void => {
+        if (effect.ready) {
+          if (!pending) pending = []
+          pending.push(effect.ready)
+        }
+      })
+    })
+    if (pending) {
+      return Promise.all(pending).then((): void => undefined)
+    }
   }
 
   private async animateProgress(

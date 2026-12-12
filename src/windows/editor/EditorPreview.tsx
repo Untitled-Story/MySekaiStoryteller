@@ -8,6 +8,7 @@ import { ExtensionSlot } from '@/extensions'
 import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { describeError as describeLogError, logger } from '@/lib/logger'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
+import { registerInteractivePixiApp } from '@/lib/pixiTickerControl'
 import type { ModelRegistry } from '@/modelRegistry/schema'
 import type { ProjectAssets } from '@/project/assets'
 import type { AppSettings } from '@/settings/types'
@@ -72,7 +73,8 @@ export function EditorPreview({
   pauseAfterPreviewTarget,
   onPreviewFromBeginning,
   onActiveSnippetIdsChange,
-  compact = false
+  compact = false,
+  suspended = false
 }: {
   input: EditorPreviewInput
   story: EditorStory
@@ -82,6 +84,7 @@ export function EditorPreview({
   onPreviewFromBeginning: () => void
   onActiveSnippetIdsChange: (ids: ReadonlySet<string>) => void
   compact?: boolean
+  suspended?: boolean
 }): JSX.Element {
   const { t } = useTranslation()
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -92,6 +95,9 @@ export function EditorPreview({
   const prefixCacheRef = useRef<StoryStatePrefixCache>(new StoryStatePrefixCache())
   const playbackQueueRef = useRef<Promise<void>>(Promise.resolve())
   const engineLifecycleRef = useRef<Promise<void>>(Promise.resolve())
+  const suspendedRef = useRef<boolean>(suspended)
+  const deferredStartRef = useRef<(() => void) | null>(null)
+  const pausedBySuspendRef = useRef<StoryDispatcher | null>(null)
   const [engine, setEngine] = useState<PreviewEngine | null>(null)
   const [status, setStatus] = useState<PreviewStatus>('idle')
   const [message, setMessage] = useState<string>(() => t('editor.waitingPreview'))
@@ -104,6 +110,7 @@ export function EditorPreview({
     let disposed = false
     let app: Application | null = null
     let appInitialized = false
+    let unregisterApp: (() => void) | null = null
     let runtime: StoryRuntime | null = null
     let preloadedModels: StoryModelInstance[] = []
     let effectLibrary: StoryEffectLibrary | null = null
@@ -127,6 +134,8 @@ export function EditorPreview({
     function destroyResources(): void {
       if (resourcesDestroyed) return
       resourcesDestroyed = true
+      unregisterApp?.()
+      unregisterApp = null
       logger.debug('editor.preview_engine_disposed', {
         projectName: input.projectName,
         durationMs: Math.round(performance.now() - startedAt)
@@ -169,6 +178,7 @@ export function EditorPreview({
           resolution: resolveRenderPrecision(input.settings?.playback?.renderPrecision),
           backgroundAlpha: 0
         })
+        unregisterApp = registerInteractivePixiApp(previewApp)
         appInitialized = true
         if (disposed) return
         stageElement.replaceChildren(previewApp.canvas)
@@ -323,6 +333,23 @@ export function EditorPreview({
 
     async function startPlayback(): Promise<void> {
       if (disposed) return
+      if (suspendedRef.current) {
+        const resumeStart = (): void => {
+          if (disposed || suspendedRef.current) return
+          const queuedResume: Promise<void> = playbackQueueRef.current
+            .catch((): void => undefined)
+            .then(startPlayback)
+          playbackQueueRef.current = queuedResume
+          void queuedResume.catch((error: unknown): void => {
+            logger.error('editor.preview_queue_failed', {
+              projectName: input.projectName,
+              error: describeLogError(error)
+            })
+          })
+        }
+        deferredStartRef.current = resumeStart
+        return
+      }
       dispatcher = new StoryDispatcher(previewEngine.runtime, { onEvent: handleStoryEvent })
       sessionRef.current = { dispatcher, dispose: disposePlayback }
       if (pendingDisposeRef.current === disposePlayback) pendingDisposeRef.current = null
@@ -375,6 +402,7 @@ export function EditorPreview({
     )
     return (): void => {
       window.clearTimeout(timeoutId)
+      deferredStartRef.current = null
       disposePlayback()
     }
   }, [
@@ -411,6 +439,34 @@ export function EditorPreview({
     setStatus('stopped')
     setMessage(t('editor.stopped'))
   }
+
+  useEffect((): void => {
+    suspendedRef.current = suspended
+    if (suspended) {
+      const dispatcher: StoryDispatcher | undefined = sessionRef.current?.dispatcher
+      if (dispatcher && dispatcher.currentStatus === 'running') {
+        dispatcher.pause()
+        pausedBySuspendRef.current = dispatcher
+      }
+      return
+    }
+    const deferredStart: (() => void) | null = deferredStartRef.current
+    if (deferredStart) {
+      deferredStartRef.current = null
+      pausedBySuspendRef.current = null
+      deferredStart()
+      return
+    }
+    const suspendedDispatcher: StoryDispatcher | null = pausedBySuspendRef.current
+    pausedBySuspendRef.current = null
+    if (
+      suspendedDispatcher &&
+      suspendedDispatcher === sessionRef.current?.dispatcher &&
+      suspendedDispatcher.currentStatus === 'paused'
+    ) {
+      suspendedDispatcher.resume()
+    }
+  }, [suspended])
 
   const playing: boolean = status === 'running'
   const paused: boolean = status === 'paused'

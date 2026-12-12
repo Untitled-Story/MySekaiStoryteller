@@ -7,27 +7,50 @@ type ClockTask = {
   cancel(): void
 }
 
+export type StoryPlaybackClockOptions = {
+  offlineMode?: boolean
+}
+
 export class StoryPlaybackClock {
   private readonly app: Application
+  private readonly offlineMode: boolean
   private readonly tasks: Set<ClockTask> = new Set()
+  private readonly taskScratch: ClockTask[] = []
   private readonly resumeWaiters: Set<() => void> = new Set()
-  private readonly tick = (ticker: Ticker): void => this.advance(ticker.elapsedMS)
-  private paused = false
-  private destroyed = false
+  private readonly tick = (ticker: Ticker): void => {
+    this.advance(ticker.elapsedMS)
+  }
+  private paused: boolean = false
+  private destroyed: boolean = false
+  private totalElapsedMs: number = 0
+  private settledDuringAdvance: boolean = false
 
-  constructor(app: Application) {
+  constructor(app: Application, options: StoryPlaybackClockOptions = {}) {
     this.app = app
-    this.app.ticker.add(this.tick)
+    this.offlineMode = options.offlineMode ?? false
+    if (!this.offlineMode) {
+      this.app.ticker.add(this.tick)
+    }
   }
 
   get isPaused(): boolean {
     return this.paused
   }
 
+  get elapsedTimeMs(): number {
+    return this.totalElapsedMs
+  }
+
+  get activeTaskCount(): number {
+    return this.tasks.size
+  }
+
   pause(): void {
     if (this.destroyed || this.paused) return
 
     this.paused = true
+    if (this.offlineMode) return
+
     pauseSekaiLive2DSounds(this)
     this.app.render()
     this.app.ticker.stop()
@@ -37,8 +60,10 @@ export class StoryPlaybackClock {
     if (this.destroyed || !this.paused) return
 
     this.paused = false
-    this.app.ticker.start()
-    resumeSekaiLive2DSounds(this)
+    if (!this.offlineMode) {
+      this.app.ticker.start()
+      resumeSekaiLive2DSounds(this)
+    }
     for (const resolve of this.resumeWaiters) {
       resolve()
     }
@@ -113,8 +138,10 @@ export class StoryPlaybackClock {
   interrupt(): void {
     if (this.destroyed) return
     this.paused = false
-    this.app.ticker.start()
-    resumeSekaiLive2DSounds(this)
+    if (!this.offlineMode) {
+      this.app.ticker.start()
+      resumeSekaiLive2DSounds(this)
+    }
 
     for (const task of [...this.tasks]) {
       task.cancel()
@@ -132,17 +159,37 @@ export class StoryPlaybackClock {
 
     this.interrupt()
     this.destroyed = true
-    this.app.ticker.remove(this.tick)
+    if (!this.offlineMode) {
+      this.app.ticker.remove(this.tick)
+    }
   }
 
-  private advance(rawDeltaMs: number): void {
-    if (this.destroyed || this.paused) return
+  step(deltaMs: number): boolean {
+    return this.advance(deltaMs)
+  }
+
+  private advance(rawDeltaMs: number): boolean {
+    if (this.destroyed || this.paused) return false
 
     // A resumed browser ticker can report the entire paused interval. Cap it to prevent jumps.
-    const deltaMs = Math.min(Math.max(rawDeltaMs, 0), 20)
-    for (const task of [...this.tasks]) {
-      task.tick(deltaMs)
+    const deltaMs = this.offlineMode
+      ? Math.max(rawDeltaMs, 0)
+      : Math.min(Math.max(rawDeltaMs, 0), 20)
+    this.totalElapsedMs += deltaMs
+    this.settledDuringAdvance = false
+    const count: number = this.tasks.size
+    if (count > 0) {
+      const scratch: ClockTask[] = this.taskScratch
+      scratch.length = 0
+      for (const task of this.tasks) {
+        scratch.push(task)
+      }
+      for (let i: number = 0; i < count; i += 1) {
+        scratch[i].tick(deltaMs)
+      }
+      scratch.length = 0
     }
+    return this.settledDuringAdvance
   }
 
   private createTask(
@@ -158,6 +205,7 @@ export class StoryPlaybackClock {
       const settle = (error?: unknown): void => {
         if (settled) return
         settled = true
+        this.settledDuringAdvance = true
         if (task) this.tasks.delete(task)
         signal?.removeEventListener('abort', abort)
         if (error) {

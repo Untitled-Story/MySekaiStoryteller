@@ -22,6 +22,7 @@ import type {
   StoryPixiAccessApi,
   StoryRemoveEffectOptions,
   StorySceneApi,
+  StorySpeakHandler,
   StoryTelopOptions
 } from './types'
 import {
@@ -60,6 +61,9 @@ export type CreateStorySceneOptions = {
   resolveVoiceUrl(voiceKey: string): ResolvedAsset<VoiceAsset>
   visualEffects?: StoryVisualEffectRegistry
   fontFamily?: string
+  offlineMode?: boolean
+  random?: () => number
+  speakModel?: StorySpeakHandler
   /** Floats static portraits up and down. */
   idleFloat?: boolean
 }
@@ -212,9 +216,13 @@ export function createStoryScene({
   resolveVoiceUrl,
   visualEffects = createBuiltinVisualEffectRegistry(),
   fontFamily = DEFAULT_PLAYBACK_FONT_FAMILY,
+  offlineMode = false,
+  random,
+  speakModel,
   idleFloat = false
 }: CreateStorySceneOptions): StorySceneApi {
   app.stage.sortableChildren = true
+  const alphaFilterResolution: number = Math.max(1, app.renderer.resolution)
 
   const layers: StoryLayers = {
     background: createSceneLayer('background'),
@@ -264,16 +272,20 @@ export function createStoryScene({
   }
   app.renderer.on('resize', handleRendererResize)
 
-  if (idleFloat) {
-    let elapsedMs: number = 0
+  let idleFloatElapsedMs: number = 0
+  const advanceIdleFloat = (deltaMs: number): void => {
+    if (!idleFloat || destroyed) return
+    idleFloatElapsedMs += Math.min(Math.max(deltaMs, 0), IDLE_FLOAT_MAX_FRAME_MS)
+    for (const instance of models.values()) {
+      if (instance.model instanceof StaticModelSprite) {
+        applyIdleFloat(instance.model, instance.key, idleFloatElapsedMs, app.screen.height)
+      }
+    }
+  }
+  if (idleFloat && !offlineMode) {
     const floatStaticPortraits = (ticker: Ticker): void => {
       // The ticker stops while the story is paused, so the portraits hold still with it.
-      elapsedMs += Math.min(ticker.deltaMS, IDLE_FLOAT_MAX_FRAME_MS)
-      for (const instance of models.values()) {
-        if (instance.model instanceof StaticModelSprite) {
-          applyIdleFloat(instance.model, instance.key, elapsedMs, app.screen.height)
-        }
-      }
+      advanceIdleFloat(ticker.deltaMS)
     }
     app.ticker.add(floatStaticPortraits)
     disposers.add((): void => {
@@ -294,7 +306,9 @@ export function createStoryScene({
     pixi,
     registry: visualEffects,
     resolveTarget: resolveEffectTarget,
-    animateLinear
+    animateLinear,
+    offlineMode,
+    random
   })
 
   return {
@@ -312,6 +326,13 @@ export function createStoryScene({
     invalidateState(): void {
       restoredState = null
     },
+    stepVisualEffects(deltaMs: number): void {
+      visualEffectManager.stepMs(deltaMs)
+      advanceIdleFloat(deltaMs)
+    },
+    waitForVisualEffectsReady(): Promise<void> | void {
+      return visualEffectManager.waitUntilReady()
+    },
     async restoreState(state: StorySceneState): Promise<void> {
       const previousFastForwarding: boolean = fastForwarding
       fastForwarding = true
@@ -322,7 +343,7 @@ export function createStoryScene({
           for (const instance of models.values()) {
             stopModelMotions(instance.model)
             resetModelParameters(instance.model)
-            ensureAlphaFilter(instance.model).alpha = 0
+            setAlphaFilterValue(ensureAlphaFilter(instance.model, alphaFilterResolution), 0)
             instance.model.visible = false
             instance.model.removeFromParent()
           }
@@ -330,7 +351,7 @@ export function createStoryScene({
           if (backgroundSprite) backgroundSprite.visible = false
           if (dialogueUi || dialogueUiPromise) {
             await this.hideDialogue()
-            resetTelopUi(await getDialogueUi())
+            resetTelopUi(await getDialogueUi(), alphaFilterResolution)
           }
           if (fadeOverlay) await this.fadeIn({ duration: 0 })
           restoredState = createInitialStorySceneState()
@@ -480,13 +501,18 @@ export function createStoryScene({
 
       if (fastForwarding) {
         await applyModelLastFrame(model, options.motion, options.facial)
-        ensureAlphaFilter(model).alpha = 1
+        setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 1)
         return
       }
 
       await playModelLastFrame(model, waitUntil, options.motion, options.facial)
 
-      const showTask = showModelWithFade(model, MODEL_SHOW_TIME_MS, animateLinear)
+      const showTask: Promise<void> = showModelWithFade(
+        model,
+        MODEL_SHOW_TIME_MS,
+        animateLinear,
+        alphaFilterResolution
+      )
       if (options.motion) {
         await closeModelEyes(model, 0, animateLinear)
       }
@@ -504,13 +530,13 @@ export function createStoryScene({
     async clearModel(options: StoryModelClearOptions): Promise<void> {
       const { model } = getModel(options.modelKey)
       if (fastForwarding) {
-        ensureAlphaFilter(model).alpha = 0
+        setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 0)
         await setLayoutHologram(options.modelKey, false)
         model.visible = false
         model.removeFromParent()
         return
       }
-      await hideModelWithFade(model, MODEL_HIDE_TIME_MS, animateLinear)
+      await hideModelWithFade(model, MODEL_HIDE_TIME_MS, animateLinear, alphaFilterResolution)
       await setLayoutHologram(options.modelKey, false)
       model.visible = false
       model.removeFromParent()
@@ -588,7 +614,16 @@ export function createStoryScene({
         : null
       if (modelInstance && options.voiceKey) {
         const resolvedVoice: ResolvedAsset<VoiceAsset> = resolveVoiceUrl(options.voiceKey)
-        waits.push(speakModel(modelInstance.model, resolvedVoice.url))
+        waits.push(
+          speakModel
+            ? speakModel({
+                model: modelInstance.model,
+                modelKey: modelInstance.key,
+                voiceKey: options.voiceKey,
+                voiceUrl: resolvedVoice.url
+              })
+            : speakLive2DModel(modelInstance.model, resolvedVoice.url)
+        )
       }
 
       waits.push(startDisplayDialogueContent(ui, animateLinear))
@@ -603,9 +638,9 @@ export function createStoryScene({
       if (fastForwarding) return
       const ui: DialogueUiState = await getDialogueUi()
       ui.telopText.text = options.content
-      await showTelop(ui, animateLinear)
+      await showTelop(ui, animateLinear, alphaFilterResolution)
       await delayMs(TELOP_HOLD_TIME_MS)
-      await hideTelop(ui, animateLinear)
+      await hideTelop(ui, animateLinear, alphaFilterResolution)
     },
     async fadeOut(options: StoryFadeOutOptions): Promise<void> {
       const overlay: Graphics = getFadeOverlay()
@@ -707,7 +742,7 @@ export function createStoryScene({
   }
 
   function getDialogueUi(): Promise<DialogueUiState> {
-    dialogueUiPromise ??= createDialogueUi(app, layers.ui, fontFamily).then(
+    dialogueUiPromise ??= createDialogueUi(app, layers.ui, fontFamily, alphaFilterResolution).then(
       (createdUi: DialogueUiState): DialogueUiState => {
         dialogueUi = createdUi
         layoutDialogueUi(createdUi, app)
@@ -757,7 +792,7 @@ export function createStoryScene({
     internalModel.extendParallelMotionManager?.(2)
 
     layoutModel(instance)
-    ensureAlphaFilter(model)
+    ensureAlphaFilter(model, alphaFilterResolution)
   }
 
   function layoutModel(instance: StoryModelInstance): void {
@@ -840,7 +875,7 @@ export function createStoryScene({
     if (!state.visible) return
 
     attachModel(modelKey)
-    ensureAlphaFilter(model).alpha = 1
+    setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 1)
     await setLayoutHologram(modelKey, state.hologram)
   }
 
@@ -1007,23 +1042,25 @@ function moveModelBetween(
 function showModelWithFade(
   model: StoryModelDisplay,
   timeMs: number,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
+  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
+  filterResolution: number
 ): Promise<void> {
-  const alphaFilter = ensureAlphaFilter(model)
+  const alphaFilter: AlphaFilter = ensureAlphaFilter(model, filterResolution)
   model.visible = true
   return animateLinear((progress: number): void => {
-    alphaFilter.alpha = progress
+    setAlphaFilterValue(alphaFilter, progress)
   }, timeMs)
 }
 
 function hideModelWithFade(
   model: StoryModelDisplay,
   timeMs: number,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
+  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
+  filterResolution: number
 ): Promise<void> {
-  const alphaFilter: AlphaFilter = ensureAlphaFilter(model)
+  const alphaFilter: AlphaFilter = ensureAlphaFilter(model, filterResolution)
   return animateLinear((progress: number): void => {
-    alphaFilter.alpha = 1 - progress
+    setAlphaFilterValue(alphaFilter, 1 - progress)
   }, timeMs)
 }
 
@@ -1044,7 +1081,8 @@ function calcBackgroundScale(texture: Texture, app: Application): number {
 async function createDialogueUi(
   app: Application,
   layer: Container,
-  fontFamily: string
+  fontFamily: string,
+  filterResolution: number
 ): Promise<DialogueUiState> {
   const [textBackgroundTexture, textUnderlineTexture, telopTexture]: [Texture, Texture, Texture] =
     await Promise.all([
@@ -1073,7 +1111,7 @@ async function createDialogueUi(
     fontFamily
   )
   const { container: telopContainer, text: telopText }: { container: Container; text: Text } =
-    createTelopContainer(telopTexture, screenWidth, screenHeight, fontFamily)
+    createTelopContainer(telopTexture, screenWidth, screenHeight, fontFamily, filterResolution)
 
   root.addChild(
     textBackgroundSprite,
@@ -1117,7 +1155,7 @@ function createTextBackgroundSprite(
   sprite.x = screenWidth / 2
   sprite.y = screenHeight / 2
   sprite.visible = false
-  ensureDisplayAlphaFilter(sprite)
+  sprite.alpha = 0
   return sprite
 }
 
@@ -1132,7 +1170,7 @@ function createTextUnderlineSprite(
   sprite.x = screenWidth / 10
   sprite.y = screenHeight / 1.3
   sprite.visible = false
-  ensureDisplayAlphaFilter(sprite)
+  sprite.alpha = 0
   return sprite
 }
 
@@ -1153,7 +1191,7 @@ function createDialogueText(
   text.x = x
   text.y = screenHeight / 1.27
   text.visible = false
-  ensureDisplayAlphaFilter(text)
+  text.alpha = 0
   return text
 }
 
@@ -1176,7 +1214,7 @@ function createSpeakerText(
   text.x = screenWidth / 9
   text.y = y
   text.visible = false
-  ensureDisplayAlphaFilter(text)
+  text.alpha = 0
   return text
 }
 
@@ -1184,7 +1222,8 @@ function createTelopContainer(
   texture: Texture,
   screenWidth: number,
   screenHeight: number,
-  fontFamily: string
+  fontFamily: string,
+  filterResolution: number
 ): { container: Container; text: Text } {
   const container: Container = new Container()
   const telopSprite: Sprite = new Sprite({ texture })
@@ -1209,7 +1248,7 @@ function createTelopContainer(
   telopText.y = screenHeight / 2 + screenHeight / 300
 
   container.visible = false
-  ensureDisplayAlphaFilter(container)
+  ensureDisplayAlphaFilter(container, filterResolution)
   container.addChild(telopSprite, telopText)
 
   return { container, text: telopText }
@@ -1259,38 +1298,45 @@ function startDisplayDialogueContent(
 ): Promise<void> {
   const contentLength: number = ui.textSprite.length
   const timeMs: number = contentLength * DIALOGUE_CHAR_TIME_MS
+  let previousCharsToShow: number = -1
 
   return animateLinear((progress: number): void => {
     const charsToShow: number = Math.min(Math.floor(progress * contentLength), contentLength)
+    if (charsToShow === previousCharsToShow) {
+      return
+    }
+    previousCharsToShow = charsToShow
     ui.textSprite.reveal(charsToShow)
   }, timeMs)
 }
 
 function showTelop(
   ui: DialogueUiState,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
+  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
+  filterResolution: number
 ): Promise<void> {
   const startX: number = ui.telopContainer.x - 10
   const originalX: number = ui.telopContainer.x
-  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(ui.telopContainer)
+  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(ui.telopContainer, filterResolution)
 
   ui.telopContainer.visible = true
   return animateLinear((progress: number): void => {
-    alphaFilter.alpha = progress
+    setAlphaFilterValue(alphaFilter, progress)
     ui.telopContainer.x = startX + (originalX - startX) * progress
   }, TELOP_SHOW_TIME_MS)
 }
 
 function hideTelop(
   ui: DialogueUiState,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
+  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
+  filterResolution: number
 ): Promise<void> {
   const startX: number = ui.telopContainer.x
   const originalX: number = ui.telopContainer.x + 10
-  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(ui.telopContainer)
+  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(ui.telopContainer, filterResolution)
 
   return animateLinear((progress: number): void => {
-    alphaFilter.alpha = 1 - progress
+    setAlphaFilterValue(alphaFilter, 1 - progress)
     ui.telopContainer.x = startX + (originalX - startX) * progress
   }, TELOP_HIDE_TIME_MS).then((): void => {
     ui.telopContainer.visible = false
@@ -1298,11 +1344,11 @@ function hideTelop(
   })
 }
 
-function resetTelopUi(ui: DialogueUiState): void {
+function resetTelopUi(ui: DialogueUiState, filterResolution: number): void {
   ui.telopContainer.visible = false
   ui.telopContainer.x = 0
   ui.telopText.text = ''
-  ensureDisplayAlphaFilter(ui.telopContainer).alpha = 0
+  setAlphaFilterValue(ensureDisplayAlphaFilter(ui.telopContainer, filterResolution), 0)
 }
 
 function showDisplayObject(
@@ -1310,10 +1356,9 @@ function showDisplayObject(
   timeMs: number,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {
-  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(target)
   target.visible = true
   return animateLinear((progress: number): void => {
-    alphaFilter.alpha = progress
+    target.alpha = progress
   }, timeMs)
 }
 
@@ -1322,9 +1367,8 @@ function hideDisplayObject(
   timeMs: number,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {
-  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(target)
   return animateLinear((progress: number): void => {
-    alphaFilter.alpha = 1 - progress
+    target.alpha = 1 - progress
   }, timeMs).then((): void => {
     target.visible = false
   })
@@ -1532,21 +1576,40 @@ function waitForModelMotion(
   return waitUntil(() => managers[0].isFinished() && managers[1].isFinished())
 }
 
-function ensureAlphaFilter(model: StoryModelDisplay): AlphaFilter {
+function setAlphaFilterValue(filter: AlphaFilter, alpha: number): void {
+  filter.alpha = alpha
+  // Disabling AlphaFilter bypasses it (renders at full opacity), so only disable when fully opaque.
+  filter.enabled = alpha < 0.9999
+}
+
+function ensureAlphaFilter(model: StoryModelDisplay, resolution?: number): AlphaFilter {
   const filters: Filter[] = model.filters ? [...model.filters] : []
   const existing: AlphaFilter | undefined = filters.find(
     (filter: Filter): filter is AlphaFilter => filter instanceof AlphaFilter
   )
-  if (existing) return existing
+  if (existing) {
+    if (resolution !== undefined) {
+      const existingResolution: number =
+        typeof existing.resolution === 'number' ? existing.resolution : 0
+      if (resolution > existingResolution) {
+        existing.resolution = resolution
+      }
+    }
+    return existing
+  }
 
   const alphaFilter: AlphaFilter = new AlphaFilter({ alpha: 0 })
-  alphaFilter.resolution = 2
+  alphaFilter.enabled = true
+  alphaFilter.resolution = resolution ?? 1
   model.filters = [alphaFilter, ...filters]
 
   return alphaFilter
 }
 
-function ensureDisplayAlphaFilter(target: Container | Sprite | Text): AlphaFilter {
+function ensureDisplayAlphaFilter(
+  target: Container | Sprite | Text,
+  resolution?: number
+): AlphaFilter {
   const currentFilters: readonly Filter[] | Filter | null | undefined = target.filters
   const filters: Filter[] = Array.isArray(currentFilters)
     ? [...currentFilters]
@@ -1556,10 +1619,20 @@ function ensureDisplayAlphaFilter(target: Container | Sprite | Text): AlphaFilte
   const existing: AlphaFilter | undefined = filters.find(
     (filter: Filter): filter is AlphaFilter => filter instanceof AlphaFilter
   )
-  if (existing) return existing
+  if (existing) {
+    if (resolution !== undefined) {
+      const existingResolution: number =
+        typeof existing.resolution === 'number' ? existing.resolution : 0
+      if (resolution > existingResolution) {
+        existing.resolution = resolution
+      }
+    }
+    return existing
+  }
 
   const alphaFilter: AlphaFilter = new AlphaFilter({ alpha: 0 })
-  alphaFilter.resolution = 2
+  alphaFilter.enabled = true
+  alphaFilter.resolution = resolution ?? 1
   target.filters = [alphaFilter, ...filters]
 
   return alphaFilter
@@ -1627,9 +1700,8 @@ function resetModelParameters(model: StoryModelDisplay): void {
   }
 }
 
-function speakModel(model: StoryModelDisplay, voiceUrl: string): Promise<void> {
+function speakLive2DModel(model: StoryModelDisplay, voiceUrl: string): Promise<void> {
   if (!isLive2DModel(model)) return playSekaiSound(voiceUrl, VOICE_VOLUME)
-
   const speakableModel: SpeakableSekaiLive2DModel = model as SpeakableSekaiLive2DModel
 
   return new Promise<void>((resolve: () => void, reject: (reason?: unknown) => void): void => {

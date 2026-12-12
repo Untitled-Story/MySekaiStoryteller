@@ -2,11 +2,12 @@ mod commands;
 mod http;
 mod protocol;
 
-use commands::{diagnostics, extensions, file_open, project, sekai_models, settings, window};
+use commands::{
+    diagnostics, extensions, file_open, project, sekai_models, settings, video_export, window,
+};
 use log::LevelFilter;
 #[cfg(desktop)]
 use std::path::PathBuf;
-#[cfg(desktop)]
 use tauri::Manager;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, WEBVIEW_TARGET};
 
@@ -47,6 +48,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .manage(file_open::PendingProjectImports::default())
+        .manage(video_export::VideoExportSessions::default())
         .manage(extensions::ExtensionHttpRequests::default());
 
     #[cfg(desktop)]
@@ -77,6 +79,10 @@ pub fn run() {
                 log::error!(target: "backend::panic", "unhandled panic: {panic_info}");
                 default_panic_hook(panic_info);
             }));
+            let cleanup_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                video_export::cleanup_stale_export_dirs(&cleanup_handle);
+            });
             #[cfg(desktop)]
             {
                 let args: Vec<String> = std::env::args().collect();
@@ -176,6 +182,14 @@ pub fn run() {
             project::assets::delete_project_asset,
             project::story::get_project_story,
             project::story::set_project_story,
+            video_export::probe_ffmpeg_capabilities,
+            video_export::export_start_session,
+            video_export::export_write_chunk,
+            video_export::export_push_video_batch,
+            video_export::export_repeat_video_batch,
+            video_export::export_upload_wav,
+            video_export::export_finish_session,
+            video_export::export_abort_session,
             window::open_editor,
             window::open_player,
         ]);
@@ -186,6 +200,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
     app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(sessions) = app.try_state::<video_export::VideoExportSessions>() {
+                sessions.cleanup_all();
+            }
+            return;
+        }
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = event {
             let paths = urls
@@ -198,7 +218,5 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (app, event);
     });
 }

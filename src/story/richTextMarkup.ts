@@ -67,7 +67,8 @@ function isValidTagValue(tag: RichTextTag, value: string): boolean {
  */
 export function tokenizeRichText(markup: string): RichTextToken[] {
   const tokens: RichTextToken[] = []
-  const openEntries: OpenEntry[] = []
+  const openColors: OpenEntry[] = []
+  const openSizes: OpenEntry[] = []
   let cursor: number = 0
 
   const pushText = (text: string, start: number, end: number): void => {
@@ -93,19 +94,17 @@ export function tokenizeRichText(markup: string): RichTextToken[] {
           end,
           match: -1
         }
-        openEntries.push({ token, index: tokens.length })
+        ;(tag === 'color' ? openColors : openSizes).push({ token, index: tokens.length })
         tokens.push(token)
       } else {
         pushText(match[0], start, end)
       }
     } else {
       const tag: RichTextTag = match[3] as RichTextTag
-      let position: number = openEntries.length - 1
-      while (position >= 0 && openEntries[position].token.tag !== tag) position--
-      if (position < 0) {
+      const entry: OpenEntry | undefined = (tag === 'color' ? openColors : openSizes).pop()
+      if (!entry) {
         pushText(match[0], start, end)
       } else {
-        const [entry]: OpenEntry[] = openEntries.splice(position, 1)
         entry.token.match = tokens.length
         tokens.push({ kind: 'close', tag, start, end, match: entry.index })
       }

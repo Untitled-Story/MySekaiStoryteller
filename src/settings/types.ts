@@ -55,6 +55,10 @@ export type InteractionSettings = {
   fullscreenMode: boolean
 }
 
+export type ExportSettings = {
+  ffmpegPath?: string
+}
+
 export type UpdateSettings = {
   autoCheck: boolean
   lastCheckedAt: number
@@ -76,6 +80,7 @@ export type AppSettings = {
   onboarding: OnboardingSettings
   agreement: AgreementSettings
   interaction: InteractionSettings
+  export?: ExportSettings
   updates: UpdateSettings
   developerMode: boolean
   workspaceDir?: string

@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { LoaderCircle, Package, Save } from 'lucide-react'
+import { Film, LoaderCircle, Package, Save } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ActionSheet } from './ActionSheet'
 
@@ -14,6 +14,7 @@ export function EditorMoreSheet({
   exporting,
   canExport,
   onExport,
+  onExportVideo,
   error
 }: {
   open: boolean
@@ -25,6 +26,7 @@ export function EditorMoreSheet({
   exporting: boolean
   canExport: boolean
   onExport: () => void
+  onExportVideo: () => void
   error: string | null
 }): JSX.Element {
   const { t } = useTranslation()
@@ -51,6 +53,13 @@ export function EditorMoreSheet({
             label: t('projectArchive.export'),
             disabled: !canExport,
             onSelect: onExport
+          },
+          {
+            key: 'exportVideo',
+            icon: <Film />,
+            label: t('videoExport.exportVideo'),
+            disabled: !canExport,
+            onSelect: onExportVideo
           }
         ]
       ]}
