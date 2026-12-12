@@ -3,8 +3,9 @@
 //! - **macOS**: Acquires an `NSProcessInfo` App Nap activity assertion (`NSActivityUserInitiated |
 //!   NSActivityLatencyCritical`) so macOS does not deprioritize the host or WebKit helper
 //!   processes while the window is unfocused or occluded.
-//! - **Windows**: Holds `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` while at
-//!   least one export session is active so the machine does not sleep mid-export.
+//! - **Windows**: Creates a process-wide kernel power request (`PowerCreateRequest` /
+//!   `PowerSetRequest(PowerRequestSystemRequired)`) so sleep prevention survives across Tokio
+//!   blocking worker threads until the guard is dropped.
 //! - **Other platforms**: No-op guard (Android uses Web Screen Wake Lock on the frontend).
 
 #[cfg(target_os = "macos")]
@@ -49,41 +50,87 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::ffi::c_void;
 
-    const ES_CONTINUOUS: u32 = 0x8000_0000;
-    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+    const POWER_REQUEST_CONTEXT_VERSION: u32 = 0;
+    const POWER_REQUEST_CONTEXT_SIMPLE_STRING: u32 = 0x0000_0001;
+    const POWER_REQUEST_SYSTEM_REQUIRED: i32 = 1;
+    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
 
-    static ACTIVE_EXPORTS: AtomicUsize = AtomicUsize::new(0);
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct DetailedReason {
+        localized_reason_module: *mut c_void,
+        localized_reason_id: u32,
+        reason_string_count: u32,
+        reason_strings: *mut *mut u16,
+    }
+
+    #[repr(C)]
+    union ReasonUnion {
+        detailed: DetailedReason,
+        simple_reason_string: *const u16,
+    }
+
+    #[repr(C)]
+    struct ReasonContext {
+        version: u32,
+        flags: u32,
+        reason: ReasonUnion,
+    }
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn SetThreadExecutionState(es_flags: u32) -> u32;
+        fn PowerCreateRequest(context: *const ReasonContext) -> *mut c_void;
+        fn PowerSetRequest(power_request: *mut c_void, request_type: i32) -> i32;
+        fn PowerClearRequest(power_request: *mut c_void, request_type: i32) -> i32;
+        fn CloseHandle(object: *mut c_void) -> i32;
     }
 
+    struct SendPowerHandle(*mut c_void);
+
+    // SAFETY: Windows kernel power request handles are process-wide OS objects that can be
+    // cleared and closed safely from any thread.
+    unsafe impl Send for SendPowerHandle {}
+
     pub struct ExportActivityGuard {
-        active: bool,
+        handle: Option<SendPowerHandle>,
     }
 
     impl ExportActivityGuard {
-        pub fn acquire(_reason: &str) -> Self {
-            if ACTIVE_EXPORTS.fetch_add(1, Ordering::SeqCst) == 0 {
-                unsafe {
-                    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-                }
+        pub fn acquire(reason: &str) -> Self {
+            let mut wide: Vec<u16> = reason.encode_utf16().collect();
+            wide.push(0);
+            let context = ReasonContext {
+                version: POWER_REQUEST_CONTEXT_VERSION,
+                flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+                reason: ReasonUnion {
+                    simple_reason_string: wide.as_ptr(),
+                },
+            };
+            let handle = unsafe { PowerCreateRequest(&context) };
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                return Self { handle: None };
             }
-            Self { active: true }
+            let ok = unsafe { PowerSetRequest(handle, POWER_REQUEST_SYSTEM_REQUIRED) };
+            if ok == 0 {
+                unsafe {
+                    CloseHandle(handle);
+                }
+                return Self { handle: None };
+            }
+            Self {
+                handle: Some(SendPowerHandle(handle)),
+            }
         }
     }
 
     impl Drop for ExportActivityGuard {
         fn drop(&mut self) {
-            if self.active {
-                self.active = false;
-                if ACTIVE_EXPORTS.fetch_sub(1, Ordering::SeqCst) == 1 {
-                    unsafe {
-                        SetThreadExecutionState(ES_CONTINUOUS);
-                    }
+            if let Some(SendPowerHandle(handle)) = self.handle.take() {
+                unsafe {
+                    PowerClearRequest(handle, POWER_REQUEST_SYSTEM_REQUIRED);
+                    CloseHandle(handle);
                 }
             }
         }
