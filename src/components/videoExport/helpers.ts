@@ -80,6 +80,12 @@ export function getContainerLabel(format: VideoContainerFormat): string {
   return format.toUpperCase()
 }
 
+export const CONTAINER_MIME_TYPES: Readonly<Record<VideoContainerFormat, string>> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime'
+}
+
 export function getContainerFileFilter(
   format: VideoContainerFormat,
   t: TFunction

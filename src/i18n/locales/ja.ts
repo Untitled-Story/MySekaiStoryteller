@@ -778,6 +778,8 @@ export const ja: typeof en = {
     fileTypeWebm: 'WebM 動画',
     fileTypeMov: 'QuickTime MOV 動画',
     chooseDestinationFailed: '保存ダイアログを開けませんでした。',
+    savedToGallery: 'ギャラリーの「Movies/MySekaiStoryteller」に保存しました。',
+    createGalleryFailed: 'ギャラリーに動画を作成できませんでした。',
     startExport: '書き出し開始',
     cancelExport: '書き出しを中止',
     cancelling: '中止しています…',
