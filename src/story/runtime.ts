@@ -5,7 +5,9 @@ import { localAssetUrl, projectAssetUrl } from '@/lib/projectAssetUrl'
 import { createStoryScene } from './scene'
 import { StoryPlaybackClock } from './playbackClock'
 import type { ResolvedAsset, StoryModelInstance, StoryRuntime, StorySpeakHandler } from './types'
-import type { StoryVisualEffectRegistry } from './vfx'
+import { createBuiltinVisualEffectRegistry, type StoryVisualEffectRegistry } from './vfx'
+import { listExtensionVisualEffects, subscribeStoryExtensionHooks } from './extensionHooks'
+import type { StoryEffectLibrary } from './natsume/library'
 
 export type CreateStoryRuntimeOptions = {
   app: Application
@@ -14,11 +16,14 @@ export type CreateStoryRuntimeOptions = {
   assets: ProjectAssets
   modelRegistry: ModelRegistry
   models?: Iterable<StoryModelInstance>
+  // Owned by the runtime once passed in; destroyed together with it.
+  effects?: StoryEffectLibrary
   visualEffects?: StoryVisualEffectRegistry
   fontFamily?: string
   offlineMode?: boolean
   random?: () => number
   speakModel?: StorySpeakHandler
+  idleFloat?: boolean
 }
 
 export function createStoryRuntime({
@@ -28,12 +33,17 @@ export function createStoryRuntime({
   assets,
   modelRegistry,
   models = [],
+  effects,
   visualEffects,
   fontFamily,
   offlineMode = false,
   random,
-  speakModel
+  speakModel,
+  idleFloat
 }: CreateStoryRuntimeOptions): StoryRuntime {
+  const ownedVisualEffects: boolean = !visualEffects
+  const resolvedVisualEffects: StoryVisualEffectRegistry =
+    visualEffects ?? createStoryVisualEffectRegistry(effects)
   const modelMap = new Map<string, StoryModelInstance>()
   for (const model of models) {
     modelMap.set(model.key, model)
@@ -52,12 +62,38 @@ export function createStoryRuntime({
     models: modelMap,
     resolveBackgroundUrl: resolveBackground,
     resolveVoiceUrl: resolveVoice,
-    visualEffects,
+    visualEffects: resolvedVisualEffects,
     fontFamily,
     offlineMode,
     random,
-    speakModel
+    speakModel,
+    idleFloat
   })
+  if (ownedVisualEffects) {
+    const trackedExtensionEffects = new Set<string>(
+      listExtensionVisualEffects().map((entry): string => entry.name)
+    )
+    const unsubscribeVfx = subscribeStoryExtensionHooks((): void => {
+      const latest = listExtensionVisualEffects()
+      const latestNames = new Set<string>(latest.map((entry): string => entry.name))
+      for (const name of trackedExtensionEffects) {
+        if (!latestNames.has(name)) {
+          resolvedVisualEffects.unregister(name)
+          trackedExtensionEffects.delete(name)
+        }
+      }
+      for (const entry of latest) {
+        try {
+          resolvedVisualEffects.register(entry)
+          trackedExtensionEffects.add(entry.name)
+        } catch {
+          // Ignore faulty extension VFX registrations so playback continues.
+        }
+      }
+    })
+    scene.pixi.onDispose(unsubscribeVfx)
+  }
+  if (effects) scene.pixi.onDispose((): void => effects.destroy())
 
   return {
     app,
@@ -139,4 +175,16 @@ export function destroyStoryRuntime(runtime: StoryRuntime): void {
     model.destroy({ children: true })
   }
   runtime.models.clear()
+}
+
+function createStoryVisualEffectRegistry(effects?: StoryEffectLibrary): StoryVisualEffectRegistry {
+  const registry: StoryVisualEffectRegistry = createBuiltinVisualEffectRegistry(effects)
+  for (const entry of listExtensionVisualEffects()) {
+    try {
+      registry.register(entry)
+    } catch {
+      // Ignore faulty extension VFX registrations so playback still starts.
+    }
+  }
+  return registry
 }

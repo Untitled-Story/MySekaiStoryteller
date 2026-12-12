@@ -8,8 +8,11 @@ let live2DCoreReady: Promise<void> | null = null
 let live2DEnginePromise: Promise<Live2DEngine> | null = null
 let live2DEngine: Live2DEngine | null = null
 let cubismConfigured = false
+const DEFAULT_EYE_BLINK_PARAMETER_IDS: readonly string[] = ['ParamEyeLOpen', 'ParamEyeROpen']
 const pausedSoundOwners: Set<object> = new Set()
 const pausedSounds: Set<ManagedLive2DSound> = new Set()
+/** Voices that finished loading while the story was paused; they start on resume. */
+const deferredSoundStarts: Set<() => void> = new Set()
 
 export type SekaiLive2DModel = Live2DModel
 
@@ -35,7 +38,33 @@ export async function loadSekaiLive2DModel(
     anchorMode: 'canvas'
   }
 
-  return engine.Live2DModel.from(modelUrl, factoryOptions)
+  return new Promise<SekaiLive2DModel>((resolve, reject): void => {
+    const model: SekaiLive2DModel = engine.Live2DModel.fromSync(modelUrl, {
+      ...factoryOptions,
+      onLoad: (): void => resolve(model),
+      onError: (error: Error): void => reject(error)
+    })
+    // fromSync defers loading, so the listener is attached before the settings JSON is read.
+    model.once('settingsJSONLoaded', fillEmptyEyeBlinkGroup)
+  })
+}
+
+/**
+ * Sekai exports ship an `EyeBlink` group with no `Ids`, which the engine treats as "blink
+ * disabled" and never creates the auto-blink controller. Fall back to the default eye params.
+ */
+function fillEmptyEyeBlinkGroup(settingsJson: object): void {
+  const groups: unknown = (settingsJson as { Groups?: unknown }).Groups
+  if (!Array.isArray(groups)) return
+
+  for (const group of groups as unknown[]) {
+    if (!group || typeof group !== 'object') continue
+    const eyeBlinkGroup = group as { Name?: unknown; Ids?: unknown }
+    if (eyeBlinkGroup.Name !== 'EyeBlink') continue
+    if (!Array.isArray(eyeBlinkGroup.Ids) || eyeBlinkGroup.Ids.length === 0) {
+      eyeBlinkGroup.Ids = [...DEFAULT_EYE_BLINK_PARAMETER_IDS]
+    }
+  }
 }
 
 export async function ensureSekaiLive2DReady(cubismMemorySizeMB = 32): Promise<Live2DEngine> {
@@ -56,6 +85,30 @@ export async function ensureSekaiLive2DReady(cubismMemorySizeMB = 32): Promise<L
   }
 
   return engine
+}
+
+/**
+ * Plays a voice through the engine's SoundManager for models without a Live2D motion manager,
+ * so pausing the story pauses it like any other managed sound. Resolves when playback ends.
+ */
+export async function playSekaiSound(url: string, volume: number): Promise<void> {
+  const engine: Live2DEngine = await ensureSekaiLive2DReady()
+
+  return new Promise<void>((resolve: () => void, reject: (reason?: unknown) => void): void => {
+    void engine.SoundManager.add(url, reject).then((sound): void => {
+      if (!sound) {
+        resolve()
+        return
+      }
+      sound.volume = volume
+      const start = (): void => engine.SoundManager.play(sound, resolve)
+      if (pausedSoundOwners.size > 0) {
+        deferredSoundStarts.add(start)
+      } else {
+        start()
+      }
+    })
+  })
 }
 
 type ManagedLive2DSound = {
@@ -90,12 +143,17 @@ export function resumeSekaiLive2DSounds(owner: object): void {
     audio.resume()
   }
   pausedSounds.clear()
+  for (const start of deferredSoundStarts) {
+    start()
+  }
+  deferredSoundStarts.clear()
 }
 
 function getLive2DSoundManager(): Live2DSoundManager | null {
   if (!live2DEngine) return null
+  // SoundManager is a class whose state lives in static members, so it is a function, not an object.
   const candidate: unknown = live2DEngine.SoundManager
-  if (!candidate || typeof candidate !== 'object') return null
+  if (!candidate || (typeof candidate !== 'object' && typeof candidate !== 'function')) return null
 
   const audios: unknown = (candidate as Record<string, unknown>).audios
   if (!Array.isArray(audios)) return null

@@ -28,6 +28,7 @@ export type StoryVisualEffect = {
   enabled: boolean
   readonly container?: Container
   readonly parentFilters?: readonly Filter[]
+  // Settles once the effect can be drawn, for effects that load asynchronously.
   readonly ready?: Promise<void>
   setProgress?(progress: number): void
   update(delta: number): void
@@ -108,6 +109,10 @@ export class StoryVisualEffectRegistry {
 
   get(name: string): StoryVisualEffectFactoryRegistration | undefined {
     return this.factories.get(name)
+  }
+
+  has(name: string): boolean {
+    return this.factories.has(name) || this.presets.has(name)
   }
 
   entries(): StoryVisualEffectFactoryRegistration[] {

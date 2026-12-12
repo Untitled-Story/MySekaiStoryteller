@@ -12,6 +12,8 @@ export type PlaybackSettings = {
   memorySizeMb: number
   renderPrecision: RenderPrecision
   font: PlaybackFontSettings
+  /** Gently floats static portraits up and down so they do not stand perfectly still. */
+  idleFloat: boolean
 }
 
 export type RenderPrecision = number | 'Auto'
@@ -50,13 +52,24 @@ export type ShortcutSettings = {
 }
 
 export type InteractionSettings = {
-  touchMode: boolean
-  touchModePromptSeen: boolean
   fullscreenMode: boolean
 }
 
 export type ExportSettings = {
   ffmpegPath?: string
+}
+
+export type UpdateSettings = {
+  autoCheck: boolean
+  lastCheckedAt: number
+  skippedVersion?: string
+}
+
+export type AgreementSettings = {
+  /** The version of the agreement that was accepted; absent until one is. */
+  acceptedVersion?: string
+  /** Unix timestamp (ms) of the acceptance. */
+  acceptedAt: number
 }
 
 export type AppSettings = {
@@ -65,7 +78,10 @@ export type AppSettings = {
   playback: PlaybackSettings
   shortcuts: ShortcutSettings
   onboarding: OnboardingSettings
+  agreement: AgreementSettings
   interaction: InteractionSettings
   export?: ExportSettings
+  updates: UpdateSettings
+  developerMode: boolean
   workspaceDir?: string
 }

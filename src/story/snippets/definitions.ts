@@ -22,12 +22,15 @@ import TalkSnippet from './builtin/TalkSnippet'
 import TelopSnippet from './builtin/TelopSnippet'
 import ApplyEffectSnippet from './builtin/ApplyEffectSnippet'
 import RemoveEffectSnippet from './builtin/RemoveEffectSnippet'
+import ExtensionSnippet from './builtin/ExtensionSnippet'
+import { formatExtensionSnippetKey, getExtensionSnippetHandler } from '@/story/extensionHooks'
 import type { StorySnippetReducer } from '@/story/state'
 import {
   reduceApplyEffect,
   reduceChangeBackgroundImage,
   reduceChangeLayoutMode,
   reduceDoParam,
+  reduceExtensionSnippet,
   reduceHideTalk,
   reduceLayoutAppear,
   reduceLayoutClear,
@@ -41,7 +44,7 @@ import {
   reduceTelop
 } from './reducers'
 
-export type StoryAssetKind = 'models' | 'backgrounds' | 'voices'
+export type StoryAssetKind = 'models' | 'backgrounds' | 'voices' | 'effects'
 
 export type StorySnippetFieldOption = {
   value: string
@@ -456,6 +459,7 @@ export const builtinSnippetDefinitions = [
         step: 0.1,
         suffix: 's'
       },
+      { kind: 'boolean', path: ['data', 'blocking'], label: '等待过渡完成' },
       {
         kind: 'text',
         path: ['data', 'effectId'],
@@ -473,7 +477,8 @@ export const builtinSnippetDefinitions = [
         effectId: `effect-${id.slice(0, 8)}`,
         target: { type: 'Stage' },
         effect: { type: 'Grayscale', intensity: 1 },
-        duration: 0.3
+        duration: 0.3,
+        blocking: false
       }
     }),
     summary: (snippet: SnippetData): string =>
@@ -517,6 +522,35 @@ export const builtinSnippetDefinitions = [
       snippet.type === 'RemoveEffect' ? `${snippet.data.effectId} · ${snippet.data.duration}s` : '',
     reduce: reduceRemoveEffect,
     runtime: { type: 'RemoveEffect', constructor: RemoveEffectSnippet }
+  },
+  {
+    type: 'ext',
+    label: 'Extension',
+    category: '控制',
+    description: '由扩展提供的自定义剧情片段',
+    fields: [],
+    create: (id: string): SnippetData => ({
+      id,
+      type: 'ext',
+      delay: 0,
+      extension: '',
+      name: '',
+      data: {}
+    }),
+    summary: (snippet: SnippetData): string => {
+      if (snippet.type !== 'ext') return ''
+      const handler = getExtensionSnippetHandler(snippet.extension, snippet.name)
+      if (handler?.summary) {
+        try {
+          return handler.summary(snippet)
+        } catch {
+          // Fall back to qualified name if extension summary throws.
+        }
+      }
+      return formatExtensionSnippetKey(snippet.extension, snippet.name)
+    },
+    reduce: reduceExtensionSnippet,
+    runtime: { type: 'ext', constructor: ExtensionSnippet }
   }
 ] as const satisfies readonly BuiltinSnippetDefinition[]
 
@@ -615,9 +649,13 @@ function truncate(value: string, maxLength: number): string {
 function requireAssetKey(assets: ProjectAssets, kind: StoryAssetKind): string {
   const key: string | undefined = Object.keys(assets[kind])[0]
   if (!key) {
-    throw new Error(
-      `添加该片段前需要先添加${kind === 'models' ? '模型' : kind === 'backgrounds' ? '背景' : '语音'}资源`
-    )
+    const label: string = {
+      models: '模型',
+      backgrounds: '背景',
+      voices: '语音',
+      effects: '特效'
+    }[kind]
+    throw new Error(`添加该片段前需要先添加${label}资源`)
   }
   return key
 }
@@ -630,7 +668,9 @@ function effectLabel(type: VisualEffectData['type']): string {
     CRT: 'CRT',
     ColorOverlay: '纯色覆盖',
     Hologram: '全息投影',
-    TriangleParticles: '三角粒子'
+    TriangleParticles: '三角粒子',
+    Natsume: '特效包',
+    Ext: '扩展特效'
   }[type]
 }
 

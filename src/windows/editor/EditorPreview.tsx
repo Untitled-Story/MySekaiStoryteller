@@ -4,28 +4,34 @@ import { Application } from 'pixi.js'
 import { LoaderCircle, Pause, Play, RotateCcw, Square } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/style'
+import { ExtensionSlot } from '@/extensions'
+import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { describeError as describeLogError, logger } from '@/lib/logger'
 import { installPixiWebGLStateCache } from '@/lib/glStateCache'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
 import { registerInteractivePixiApp } from '@/lib/pixiTickerControl'
 import type { ModelRegistry } from '@/modelRegistry/schema'
 import type { ProjectAssets } from '@/project/assets'
-import type { AppSettings, RenderPrecision } from '@/settings/types'
+import type { AppSettings } from '@/settings/types'
 import { loadPlaybackFontFamily } from '@/settings/fonts'
 import {
   createStoryRuntime,
   destroyStoryRuntime,
+  preloadStoryEffects,
   preloadStoryModels,
   StoryDispatcher,
+  StoryEffectPreloadError,
   StoryModelPreloadError,
   StoryStatePrefixCache,
   StorySnippetError,
   type StoryData,
   type StoryDispatcherEvent,
+  type StoryEffectLibrary,
   type StoryModelInstance,
   type StoryRuntime
 } from '@/story'
 import type { EditorStory } from './editorDocument'
+import { resolveRenderPrecision } from './resolveRenderPrecision'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/i18n'
 
@@ -39,6 +45,16 @@ export type EditorPreviewInput = {
 }
 
 type PreviewStatus = 'idle' | 'loading' | 'running' | 'paused' | 'completed' | 'stopped' | 'error'
+
+const PREVIEW_STATUS_LABEL_KEYS: Record<PreviewStatus, string> = {
+  idle: 'editor.previewStatusIdle',
+  loading: 'editor.previewStatusLoading',
+  running: 'editor.previewStatusRunning',
+  paused: 'editor.previewStatusPaused',
+  completed: 'editor.previewStatusCompleted',
+  stopped: 'editor.previewStatusStopped',
+  error: 'editor.previewStatusError'
+}
 
 type PreviewSession = {
   dispatcher: StoryDispatcher
@@ -95,6 +111,7 @@ export function EditorPreview({
     let unregisterApp: (() => void) | null = null
     let runtime: StoryRuntime | null = null
     let preloadedModels: StoryModelInstance[] = []
+    let effectLibrary: StoryEffectLibrary | null = null
     let resourcesDestroyed = false
     let initializationTask: Promise<void> = Promise.resolve()
     const startedAt: number = performance.now()
@@ -108,6 +125,8 @@ export function EditorPreview({
       for (const { model } of models) {
         model.destroy({ children: true })
       }
+      effectLibrary?.destroy()
+      effectLibrary = null
     }
 
     function destroyResources(): void {
@@ -125,7 +144,7 @@ export function EditorPreview({
       } else {
         destroyPreloadedModels()
       }
-      if (app && appInitialized) app.destroy(true, { children: true })
+      if (app && appInitialized) destroyPixiApp(app)
     }
 
     function disposeEngine(): void {
@@ -154,7 +173,7 @@ export function EditorPreview({
           resizeTo: stageElement,
           preference: 'webgl',
           autoDensity: true,
-          resolution: resolveRenderPrecision(input.settings),
+          resolution: resolveRenderPrecision(input.settings?.playback?.renderPrecision),
           backgroundAlpha: 0
         })
         installPixiWebGLStateCache(previewApp.renderer)
@@ -164,7 +183,7 @@ export function EditorPreview({
         stageElement.replaceChildren(previewApp.canvas)
         logger.info('editor.preview_pixi_ready', {
           projectName: input.projectName,
-          resolution: resolveRenderPrecision(input.settings)
+          resolution: resolveRenderPrecision(input.settings?.playback?.renderPrecision)
         })
 
         setMessage(t('editor.loadingResources'))
@@ -185,6 +204,16 @@ export function EditorPreview({
           modelCount: preloadedModels.length
         })
 
+        effectLibrary = await preloadStoryEffects({
+          app: previewApp,
+          projectPath: input.projectPath,
+          assets: input.assets
+        })
+        if (disposed) {
+          destroyPreloadedModels()
+          return
+        }
+
         runtime = createStoryRuntime({
           app: previewApp,
           dataPath: input.dataPath,
@@ -192,8 +221,12 @@ export function EditorPreview({
           assets: input.assets,
           modelRegistry: input.modelRegistry,
           models: preloadedModels,
-          fontFamily
+          effects: effectLibrary,
+          fontFamily,
+          idleFloat: input.settings?.playback?.idleFloat ?? false
         })
+        // The runtime owns the library from here on.
+        effectLibrary = null
         setEngine({ app: previewApp, runtime })
         logger.info('editor.preview_engine_ready', {
           projectName: input.projectName,
@@ -306,6 +339,7 @@ export function EditorPreview({
       setMessage(previewTargetNodeId ? t('editor.restoringSelectedState') : t('editor.playing'))
       try {
         if (previewTargetNodeId) {
+          prefixCacheRef.current.update(story as StoryData)
           await dispatcher.runFrom(story as StoryData, previewTargetNodeId, {
             initialState: prefixCacheRef.current.before(previewTargetNodeId),
             ...(pauseAfterPreviewTarget ? { pauseAfterSnippetId: previewTargetNodeId } : {})
@@ -397,6 +431,65 @@ export function EditorPreview({
 
   const playing: boolean = status === 'running'
   const paused: boolean = status === 'paused'
+  const statusIndicator: JSX.Element = (
+    <>
+      {status === 'loading' ? (
+        <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
+      ) : (
+        <span
+          className={cn(
+            'size-1.5 shrink-0 rounded-full',
+            playing ? 'bg-emerald-500' : paused ? 'bg-amber-500' : 'bg-muted-foreground/55'
+          )}
+        />
+      )}
+      <span className="truncate">{message}</span>
+    </>
+  )
+
+  const transportButtons: JSX.Element = (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn('size-8', compact && 'size-9 rounded-full')}
+        aria-label={t('editor.replay')}
+        title={t('editor.replay')}
+        onClick={restart}
+      >
+        <RotateCcw className="size-3.5" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn('size-8', compact && 'size-9 rounded-full bg-white/15')}
+        aria-label={paused ? t('editor.resume') : t('editor.pause')}
+        title={paused ? t('editor.resume') : t('editor.pause')}
+        disabled={!playing && !paused}
+        onClick={togglePause}
+      >
+        {playing ? (
+          <Pause className="size-3.5 fill-current" />
+        ) : (
+          <Play className="size-3.5 fill-current" />
+        )}
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn('size-8', compact && 'size-9 rounded-full')}
+        aria-label={t('editor.stop')}
+        title={t('editor.stop')}
+        disabled={status === 'stopped' || status === 'idle'}
+        onClick={stop}
+      >
+        <Square className="size-3.5 fill-current" />
+      </Button>
+    </>
+  )
 
   return (
     <section
@@ -406,34 +499,16 @@ export function EditorPreview({
         compact ? 'bg-black' : 'bg-background'
       )}
     >
-      <div
-        className={cn(
-          'flex shrink-0 items-center border-b',
-          compact ? 'h-10 border-white/10 bg-black px-2 text-white' : 'h-12 bg-background/70 px-4'
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="text-sm font-medium">{t('editor.previewPanel')}</span>
+      {compact ? null : (
+        <div className="flex h-12 shrink-0 items-center border-b bg-background/70 px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-sm font-medium">{t('editor.previewPanel')}</span>
+          </div>
+          <div className="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            {statusIndicator}
+          </div>
         </div>
-        <div
-          className={cn(
-            'ml-auto flex min-w-0 items-center gap-1.5 text-xs',
-            compact ? 'text-white/60' : 'text-muted-foreground'
-          )}
-        >
-          {status === 'loading' ? (
-            <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
-          ) : (
-            <span
-              className={cn(
-                'size-1.5 shrink-0 rounded-full',
-                playing ? 'bg-emerald-500' : paused ? 'bg-amber-500' : 'bg-muted-foreground/55'
-              )}
-            />
-          )}
-          <span className="truncate">{message}</span>
-        </div>
-      </div>
+      )}
 
       <div
         className={cn(
@@ -449,6 +524,11 @@ export function EditorPreview({
         >
           <div className="relative aspect-video overflow-hidden">
             <div ref={stageRef} className="absolute inset-0" />
+            <ExtensionSlot
+              name="editor.preview.overlay"
+              projectName={input.projectName}
+              className="pointer-events-none absolute inset-0"
+            />
             <div className="pointer-events-none absolute inset-[7%] border border-white/12">
               <div className="absolute inset-y-0 left-1/3 border-l border-white/10" />
               <div className="absolute inset-y-0 left-2/3 border-l border-white/10" />
@@ -462,78 +542,33 @@ export function EditorPreview({
         </div>
       </div>
 
-      <div
-        className={cn(
-          'flex shrink-0 items-center border-t',
-          compact ? 'h-11 border-white/10 bg-black px-2 text-white' : 'h-12 bg-background px-4'
-        )}
-      >
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={compact ? 'size-9' : 'size-8'}
-            aria-label={t('editor.replay')}
-            title={t('editor.replay')}
-            onClick={restart}
-          >
-            <RotateCcw className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={compact ? 'size-9' : 'size-8'}
-            aria-label={paused ? t('editor.resume') : t('editor.pause')}
-            title={paused ? t('editor.resume') : t('editor.pause')}
-            disabled={!playing && !paused}
-            onClick={togglePause}
-          >
-            {playing ? (
-              <Pause className="size-3.5 fill-current" />
-            ) : (
-              <Play className="size-3.5 fill-current" />
-            )}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={compact ? 'size-9' : 'size-8'}
-            aria-label={t('editor.stop')}
-            title={t('editor.stop')}
-            disabled={status === 'stopped' || status === 'idle'}
-            onClick={stop}
-          >
-            <Square className="size-3.5 fill-current" />
-          </Button>
+      {compact ? (
+        <div className="flex h-11 shrink-0 items-center border-t border-white/10 bg-black px-3 text-white">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-white/60">
+            {statusIndicator}
+          </div>
+          <div className="flex items-center gap-1.5">{transportButtons}</div>
+          <div className="flex-1" />
         </div>
-        <div className={cn('mx-3 h-px flex-1', compact ? 'bg-white/15' : 'bg-border')} />
-        <span
-          className={cn(
-            'font-mono text-[11px]',
-            compact ? 'text-white/55' : 'text-muted-foreground'
-          )}
-        >
-          {paused ? 'PAUSED' : status.toUpperCase()}
-        </span>
-      </div>
+      ) : (
+        <div className="flex h-12 shrink-0 items-center border-t bg-background px-4">
+          <div className="flex items-center gap-1">{transportButtons}</div>
+          <div className="mx-3 h-px flex-1 bg-border" />
+          <span className="font-mono text-[11px] text-muted-foreground uppercase">
+            {t(PREVIEW_STATUS_LABEL_KEYS[status])}
+          </span>
+        </div>
+      )}
     </section>
   )
-}
-
-function resolveRenderPrecision(settings: AppSettings | null): number {
-  const precision: RenderPrecision | undefined = settings?.playback?.renderPrecision
-  if (typeof precision === 'number' && Number.isFinite(precision) && precision > 0) {
-    return precision
-  }
-  return window.devicePixelRatio
 }
 
 function describePreviewError(error: unknown): string {
   if (error instanceof StoryModelPreloadError) {
     return i18n.t('editor.modelLoadFailed', { model: error.modelName })
+  }
+  if (error instanceof StoryEffectPreloadError) {
+    return i18n.t('editor.effectLoadFailed', { effect: error.effectName, reason: error.reason })
   }
   if (error instanceof StorySnippetError) {
     const reason: string = error.cause instanceof Error ? `：${error.cause.message}` : ''

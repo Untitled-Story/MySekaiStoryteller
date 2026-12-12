@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { getSettings, saveSettings } from './api'
 import { useSystemTheme } from './useSystemTheme'
 import type {
+  AgreementSettings,
   AppSettings,
   AppLanguage,
   AppearanceSettings,
@@ -11,10 +12,16 @@ import type {
   PlaybackSettings,
   RenderPrecision,
   ShortcutSettings,
-  SystemTheme
+  SystemTheme,
+  UpdateSettings
 } from './types'
 import type { OnboardingSettings } from '@/onboarding/types'
-import { DEFAULT_ONBOARDING, normalizeOnboardingSettings } from '@/onboarding/types'
+import { AGREEMENT_VERSION } from '@/agreement/agreement'
+import {
+  DEFAULT_ONBOARDING,
+  normalizeOnboardingSettings,
+  onboardingSettingsEqual
+} from '@/onboarding/types'
 import { defaultPlaybackFont, normalizePlaybackFont } from './fonts'
 import { defaultShortcutSettings, normalizeShortcutSettings } from './shortcuts'
 import { describeError, logger } from '@/lib/logger'
@@ -28,8 +35,12 @@ export type SettingsHook = {
   playback: PlaybackSettings
   shortcuts: ShortcutSettings
   onboarding: OnboardingSettings
+  /** Whether the agreement bundled with this build was accepted. */
+  agreementAccepted: boolean
   interaction: InteractionSettings
   exportSettings: ExportSettings
+  updates: UpdateSettings
+  developerMode: boolean
   workspaceDir: string | null
   setLanguage: (language: AppLanguage) => void
   setFollowSystem: (follow: boolean) => void
@@ -37,29 +48,36 @@ export type SettingsHook = {
   setMemorySizeMb: (value: number) => void
   setRenderPrecision: (value: RenderPrecision) => void
   setPlaybackFont: (value: PlaybackFontSettings) => void
+  setIdleFloat: (value: boolean) => void
   setShortcuts: (value: ShortcutSettings) => void
   setOnboarding: (value: OnboardingSettings) => void
+  acceptAgreement: () => void
   setInteraction: (value: InteractionSettings) => void
-  setTouchMode: (value: boolean) => void
   setFullscreenMode: (value: boolean) => void
   setFfmpegPath: (ffmpegPath?: string) => void
+  setUpdates: (value: UpdateSettings) => void
+  setDeveloperMode: (value: boolean) => void
   setWorkspaceDir: (dir: string) => void
 }
 
 const DEFAULT_PLAYBACK: PlaybackSettings = {
   memorySizeMb: 128,
   renderPrecision: 'Auto',
-  font: defaultPlaybackFont()
+  font: defaultPlaybackFont(),
+  idleFloat: false
 }
 
 const DEFAULT_INTERACTION: InteractionSettings = {
-  touchMode: false,
-  touchModePromptSeen: false,
   fullscreenMode: false
 }
 
 const DEFAULT_EXPORT: ExportSettings = {
   ffmpegPath: undefined
+}
+
+const DEFAULT_UPDATES: UpdateSettings = {
+  autoCheck: true,
+  lastCheckedAt: 0
 }
 
 export function useSettingsState(): SettingsHook {
@@ -73,13 +91,17 @@ export function useSettingsState(): SettingsHook {
   const [playback, setPlayback] = useState<PlaybackSettings>(() => ({
     memorySizeMb: DEFAULT_PLAYBACK.memorySizeMb,
     renderPrecision: DEFAULT_PLAYBACK.renderPrecision,
-    font: DEFAULT_PLAYBACK.font
+    font: DEFAULT_PLAYBACK.font,
+    idleFloat: DEFAULT_PLAYBACK.idleFloat
   }))
   const [workspaceDir, setWorkspaceDirState] = useState<string | null>(null)
   const [shortcuts, setShortcuts] = useState<ShortcutSettings>(defaultShortcutSettings)
   const [onboarding, setOnboarding] = useState<OnboardingSettings>(DEFAULT_ONBOARDING)
+  const [agreement, setAgreement] = useState<AgreementSettings>({ acceptedAt: 0 })
   const [interactionState, setInteractionState] = useState<InteractionSettings>(DEFAULT_INTERACTION)
   const [exportSettings, setExportSettings] = useState<ExportSettings>(DEFAULT_EXPORT)
+  const [updates, setUpdates] = useState<UpdateSettings>(DEFAULT_UPDATES)
+  const [developerMode, setDeveloperMode] = useState<boolean>(false)
   const [loaded, setLoaded] = useState(false)
   const [persistenceReady, setPersistenceReady] = useState(false)
 
@@ -115,17 +137,25 @@ export function useSettingsState(): SettingsHook {
         setPlayback({
           memorySizeMb: stored.playback?.memorySizeMb ?? DEFAULT_PLAYBACK.memorySizeMb,
           renderPrecision: normalizeRenderPrecision(stored.playback?.renderPrecision),
-          font: normalizePlaybackFont(stored.playback?.font)
+          font: normalizePlaybackFont(stored.playback?.font),
+          idleFloat: stored.playback?.idleFloat ?? DEFAULT_PLAYBACK.idleFloat
         })
         setShortcuts(normalizeShortcutSettings(stored.shortcuts))
         setOnboarding(normalizeOnboardingSettings(stored.onboarding))
+        setAgreement({
+          acceptedVersion: stored.agreement?.acceptedVersion,
+          acceptedAt: stored.agreement?.acceptedAt ?? 0
+        })
         setInteractionState({
-          touchMode: stored.interaction?.touchMode ?? DEFAULT_INTERACTION.touchMode,
-          touchModePromptSeen:
-            stored.interaction?.touchModePromptSeen ?? DEFAULT_INTERACTION.touchModePromptSeen,
           fullscreenMode: stored.interaction?.fullscreenMode ?? DEFAULT_INTERACTION.fullscreenMode
         })
         setExportSettings(normalizeExportSettings(stored.export))
+        setUpdates({
+          autoCheck: stored.updates?.autoCheck ?? DEFAULT_UPDATES.autoCheck,
+          lastCheckedAt: stored.updates?.lastCheckedAt ?? DEFAULT_UPDATES.lastCheckedAt,
+          skippedVersion: stored.updates?.skippedVersion
+        })
+        setDeveloperMode(Boolean(stored.developerMode))
         setWorkspaceDirState(stored.workspaceDir ?? null)
         setPersistenceReady(true)
         setLoaded(true)
@@ -166,14 +196,9 @@ export function useSettingsState(): SettingsHook {
         }
         return nextExport
       })
+      setDeveloperMode(Boolean(event.payload.developerMode))
       setOnboarding((current: OnboardingSettings): OnboardingSettings => {
-        if (
-          current.mainTourCompleted === nextOnboarding.mainTourCompleted &&
-          current.editorTourCompleted === nextOnboarding.editorTourCompleted
-        ) {
-          return current
-        }
-        return nextOnboarding
+        return onboardingSettingsEqual(current, nextOnboarding) ? current : nextOnboarding
       })
     }).then((dispose: () => void): void => {
       if (disposed) dispose()
@@ -203,8 +228,11 @@ export function useSettingsState(): SettingsHook {
       playback,
       shortcuts,
       onboarding,
+      agreement,
       interaction: interactionState,
       export: exportSettings,
+      updates,
+      developerMode,
       workspaceDir: workspaceDir ?? undefined
     }
 
@@ -217,8 +245,11 @@ export function useSettingsState(): SettingsHook {
     playback,
     shortcuts,
     onboarding,
+    agreement,
     interactionState,
     exportSettings,
+    updates,
+    developerMode,
     workspaceDir,
     loaded,
     persistenceReady,
@@ -232,8 +263,11 @@ export function useSettingsState(): SettingsHook {
     playback,
     shortcuts,
     onboarding,
+    agreementAccepted: agreement.acceptedVersion === AGREEMENT_VERSION,
     interaction: interactionState,
     exportSettings,
+    updates,
+    developerMode,
     workspaceDir,
     setLanguage,
     setFollowSystem: (follow) =>
@@ -261,14 +295,16 @@ export function useSettingsState(): SettingsHook {
         ...prev,
         font: normalizePlaybackFont(value)
       })),
+    setIdleFloat: (value) =>
+      setPlayback((prev) => ({
+        ...prev,
+        idleFloat: value
+      })),
     setShortcuts: (value) => setShortcuts(normalizeShortcutSettings(value)),
     setOnboarding: (value) => setOnboarding(normalizeOnboardingSettings(value)),
+    acceptAgreement: (): void =>
+      setAgreement({ acceptedVersion: AGREEMENT_VERSION, acceptedAt: Date.now() }),
     setInteraction: (value) => setInteractionState(value),
-    setTouchMode: (value) =>
-      setInteractionState((prev) => ({
-        ...prev,
-        touchMode: value
-      })),
     setFullscreenMode: (value) =>
       setInteractionState((prev) => ({
         ...prev,
@@ -276,6 +312,8 @@ export function useSettingsState(): SettingsHook {
       })),
     setFfmpegPath: (ffmpegPath?: string): void =>
       setExportSettings(normalizeExportSettings({ ffmpegPath })),
+    setUpdates,
+    setDeveloperMode,
     setWorkspaceDir: (dir: string): void => {
       // Persist immediately so backend project commands never race with the
       // debounced settings effect (critical on first-run / clear-data mobile).
@@ -290,8 +328,11 @@ export function useSettingsState(): SettingsHook {
         playback,
         shortcuts,
         onboarding,
+        agreement,
         interaction: interactionState,
         export: exportSettings,
+        updates,
+        developerMode,
         workspaceDir: dir
       }
       void saveSettings(payload)

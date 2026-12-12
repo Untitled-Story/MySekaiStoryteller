@@ -22,14 +22,16 @@ import {
   shortcutBindingsConflict,
   shortcutBindingsEqual
 } from '@/settings/shortcuts'
+import { useUpdates } from '@/windows/main/hooks/useUpdates'
 import { SettingRow } from '@/windows/main/components/SettingRow'
 import { getDataFonts, getLogPath } from '@/workspace/api'
 import { open } from '@tauri-apps/plugin-dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
-import { FileArchive, FolderOpen, RotateCcw } from 'lucide-react'
+import { FileArchive, FolderOpen, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { describeError, logger } from '@/lib/logger'
 import { exportPreparedDiagnosticBundle, type DiagnosticExportResult } from '@/lib/diagnostics'
 import { getRuntimePlatform, isMobileRuntime } from '@/lib/platform'
+import { clearSekaiModelCache, getSekaiModelCacheSize } from '@/modelDownload/api'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/style'
 import { probeFfmpegCapabilities, type FfmpegCapabilities } from '@/export'
@@ -45,19 +47,24 @@ export default function SettingsPage(): JSX.Element {
     shortcuts,
     interaction,
     exportSettings,
+    updates,
+    developerMode,
     workspaceDir,
     setLanguage,
     setFollowSystem,
     setManualTheme,
     setMemorySizeMb,
     setRenderPrecision,
+    setIdleFloat,
     setPlaybackFont,
     setShortcuts,
-    setTouchMode,
     setFullscreenMode,
     setFfmpegPath,
+    setUpdates,
+    setDeveloperMode,
     setWorkspaceDir
   } = useSettings()
+  const { status: updateStatus, update, checkNow } = useUpdates()
   const [renderPrecisionText, setRenderPrecisionText] = useState<string>(() =>
     renderPrecisionToText(playback.renderPrecision)
   )
@@ -256,14 +263,14 @@ export default function SettingsPage(): JSX.Element {
         mobileRuntime && 'mobile-page-scrollbar'
       )}
     >
-      {!androidRuntime ? (
-        <>
-          <div className="mb-2 w-full max-w-2xl space-y-1">
-            <h2 className="text-2xl font-semibold leading-tight">{t('settings.storage')}</h2>
-            <p className="text-sm text-muted-foreground">{t('settings.storageDescription')}</p>
-          </div>
+      <div className="mb-2 w-full max-w-2xl space-y-1">
+        <h2 className="text-2xl font-semibold leading-tight">{t('settings.storage')}</h2>
+        <p className="text-sm text-muted-foreground">{t('settings.storageDescription')}</p>
+      </div>
 
-          <div className="w-full max-w-2xl divide-y divide-border">
+      <div className="w-full max-w-2xl divide-y divide-border">
+        {!androidRuntime ? (
+          <>
             <SettingRow
               title={t('settings.workspace')}
               description={workspaceDir ?? t('common.missing')}
@@ -279,9 +286,10 @@ export default function SettingsPage(): JSX.Element {
                 {t('common.open')}
               </Button>
             </SettingRow>
-          </div>
-        </>
-      ) : null}
+          </>
+        ) : null}
+        <ModelCacheRow />
+      </div>
 
       <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
         <h2 className="text-2xl font-semibold leading-tight">{t('settings.diagnostics')}</h2>
@@ -316,6 +324,58 @@ export default function SettingsPage(): JSX.Element {
                 {diagnosticExportStatus === 'saved'
                   ? t('settings.diagnosticReportSaved')
                   : t('settings.diagnosticReportFailed')}
+              </p>
+            ) : null}
+          </div>
+        </SettingRow>
+      </div>
+
+      <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
+        <h2 className="text-2xl font-semibold leading-tight">{t('updates.title')}</h2>
+        <p className="text-sm text-muted-foreground">{t('updates.description')}</p>
+      </div>
+
+      <div className="w-full max-w-2xl divide-y divide-border">
+        <SettingRow title={t('updates.auto')} description={t('updates.autoDescription')}>
+          <Switch
+            checked={updates.autoCheck}
+            aria-label={t('updates.autoAria')}
+            onCheckedChange={(checked: boolean): void =>
+              setUpdates({ ...updates, autoCheck: checked })
+            }
+          />
+        </SettingRow>
+        <SettingRow
+          title={t('updates.check')}
+          description={t('updates.checkDescription', { version: __APP_VERSION__ })}
+        >
+          <div className="flex flex-col items-end gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={updateStatus === 'checking'}
+              onClick={(): void => void checkNow()}
+            >
+              <RefreshCw
+                className={cn('mr-1.5 h-3.5 w-3.5', updateStatus === 'checking' && 'animate-spin')}
+              />
+              {updateStatus === 'checking' ? t('updates.checking') : t('updates.checkButton')}
+            </Button>
+            {updateStatus === 'upToDate' ||
+            updateStatus === 'error' ||
+            (updateStatus === 'available' && update) ? (
+              <p
+                className={cn(
+                  'max-w-72 text-right text-xs',
+                  updateStatus === 'error' ? 'text-destructive' : 'text-muted-foreground'
+                )}
+                aria-live="polite"
+              >
+                {updateStatus === 'upToDate'
+                  ? t('updates.upToDate')
+                  : updateStatus === 'error'
+                    ? t('updates.failed')
+                    : t('updates.availableStatus', { version: update?.version })}
               </p>
             ) : null}
           </div>
@@ -393,7 +453,7 @@ export default function SettingsPage(): JSX.Element {
           <Input
             type="text"
             inputMode="decimal"
-            placeholder="Auto"
+            placeholder={t('settings.precisionAuto')}
             value={renderPrecisionText}
             onChange={(event) => {
               const nextText = event.target.value.trim()
@@ -410,6 +470,17 @@ export default function SettingsPage(): JSX.Element {
               }
             }}
             className="w-36"
+          />
+        </SettingRow>
+
+        <SettingRow
+          title={t('settings.idleFloat')}
+          description={t('settings.idleFloatDescription')}
+        >
+          <Switch
+            checked={playback.idleFloat}
+            aria-label={t('settings.idleFloat')}
+            onCheckedChange={setIdleFloat}
           />
         </SettingRow>
 
@@ -563,7 +634,7 @@ export default function SettingsPage(): JSX.Element {
         </>
       ) : null}
 
-      {mobileRuntime ? (
+      {androidRuntime ? (
         <>
           <div className="w-full max-w-2xl space-y-1 mt-8 mb-2">
             <h2 className="text-2xl font-semibold leading-tight">{t('settings.interaction')}</h2>
@@ -572,27 +643,15 @@ export default function SettingsPage(): JSX.Element {
 
           <div className="w-full max-w-2xl space-y-6">
             <SettingRow
-              title={t('settings.touchMode')}
-              description={t('settings.touchModeDescription')}
+              title={t('settings.fullscreenMode')}
+              description={t('settings.fullscreenModeDescription')}
             >
               <Switch
-                checked={interaction.touchMode}
-                aria-label={t('settings.touchModeAria')}
-                onCheckedChange={setTouchMode}
+                checked={interaction.fullscreenMode}
+                aria-label={t('settings.fullscreenModeAria')}
+                onCheckedChange={setFullscreenMode}
               />
             </SettingRow>
-            {androidRuntime ? (
-              <SettingRow
-                title={t('settings.fullscreenMode')}
-                description={t('settings.fullscreenModeDescription')}
-              >
-                <Switch
-                  checked={interaction.fullscreenMode}
-                  aria-label={t('settings.fullscreenModeAria')}
-                  onCheckedChange={setFullscreenMode}
-                />
-              </SettingRow>
-            ) : null}
           </div>
         </>
       ) : null}
@@ -624,6 +683,24 @@ export default function SettingsPage(): JSX.Element {
           />
         </>
       ) : null}
+
+      <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
+        <h2 className="text-2xl leading-tight font-semibold">{t('settings.developer')}</h2>
+        <p className="text-sm text-muted-foreground">{t('settings.developerDescription')}</p>
+      </div>
+
+      <div className="w-full max-w-2xl space-y-6">
+        <SettingRow
+          title={t('settings.developerMode')}
+          description={t('settings.developerModeDescription')}
+        >
+          <Switch
+            checked={developerMode}
+            aria-label={t('settings.developerMode')}
+            onCheckedChange={setDeveloperMode}
+          />
+        </SettingRow>
+      </div>
     </div>
   )
 }
@@ -703,6 +780,79 @@ const SHORTCUT_COMMANDS: readonly ShortcutCommandDefinition[] = [
   ...EDITOR_SHORTCUT_COMMANDS,
   ...PLAYER_SHORTCUT_COMMANDS
 ]
+
+type ModelCacheStatus = 'idle' | 'clearing' | 'cleared' | 'error'
+
+/** Size of the sekai.best model cache with a button to clear it. */
+function ModelCacheRow(): JSX.Element {
+  const { t } = useTranslation()
+  const [bytes, setBytes] = useState<number | null>(null)
+  const [status, setStatus] = useState<ModelCacheStatus>('idle')
+
+  const refreshSize = useCallback((): void => {
+    getSekaiModelCacheSize().then(setBytes, (error: unknown): void =>
+      logger.error('settings.model_cache_size_failed', { error: describeError(error) })
+    )
+  }, [])
+
+  useEffect((): void => {
+    refreshSize()
+  }, [refreshSize])
+
+  async function clear(): Promise<void> {
+    setStatus('clearing')
+    try {
+      await clearSekaiModelCache()
+      setStatus('cleared')
+    } catch (error: unknown) {
+      logger.error('settings.model_cache_clear_failed', { error: describeError(error) })
+      setStatus('error')
+    } finally {
+      refreshSize()
+    }
+  }
+
+  return (
+    <SettingRow
+      title={t('settings.modelCache')}
+      description={t('settings.modelCacheDescription', {
+        size: bytes === null ? '…' : formatBytes(bytes)
+      })}
+    >
+      <div className="flex flex-col items-end gap-1.5">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={status === 'clearing' || bytes === 0}
+          onClick={(): void => void clear()}
+        >
+          <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+          {t('settings.clearModelCache')}
+        </Button>
+        <p
+          className={cn(
+            'min-h-4 max-w-72 text-right text-xs transition-opacity duration-150 motion-reduce:transition-none',
+            status === 'error' ? 'text-destructive' : 'text-muted-foreground',
+            status === 'cleared' || status === 'error' ? 'opacity-100' : 'opacity-0'
+          )}
+          aria-live="polite"
+        >
+          {status === 'cleared'
+            ? t('settings.modelCacheCleared')
+            : status === 'error'
+              ? t('settings.modelCacheClearFailed')
+              : null}
+        </p>
+      </div>
+    </SettingRow>
+  )
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(0, Math.round(bytes / 1024))} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
 
 function ShortcutGroup({
   title,

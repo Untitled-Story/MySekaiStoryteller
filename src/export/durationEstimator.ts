@@ -89,6 +89,8 @@ function estimateSnippetDurationMs(
     case 'ApplyEffect':
     case 'RemoveEffect':
       return delayMs + Math.max(0, snippet.data.duration * 1000)
+    case 'ext':
+      return delayMs
   }
 }
 

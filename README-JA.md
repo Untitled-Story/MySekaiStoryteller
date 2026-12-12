@@ -35,6 +35,14 @@ MySekaiStorytellerでは、Live2Dモデル、背景、ボイス、トランジ�
 - Discord：[サーバーに参加](https://discord.gg/cGWNG6fFdP)
 - QQグループ：[753850881](https://qm.qq.com/q/TIFODIZkKk)
 
+## 技術スタック
+
+- [Tauri v2](https://v2.tauri.app/)（Rust）: アプリのシェルとバックエンド
+- React、TypeScript、Vite、Tailwind CSS: UI
+- [PixiJS v8](https://pixijs.com/): レンダリング
+- [untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine): PixiJS v8上のLive2D（Cubism 2〜5）
+- [Natsume](https://github.com/Untitled-Story/Natsume): PixiJS v8上のUnityパーティクルエフェクト、アニメーション、Timeline
+
 ## 開発
 
 Node.js 22、pnpm 10、Rust、およびお使いのプラットフォーム向けの[Tauri v2システム依存関係](https://v2.tauri.app/start/prerequisites/)が必要です。
@@ -84,14 +92,9 @@ pnpm tauri android build --apk --target aarch64
 ## 謝辞
 
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
+- [sekai.best](https://sekai.best): 内蔵のモデルダウンロードはsekai.bestのLive2Dモデルアセットを使用しています
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
 - MySekaiStorytellerをテストし、開発に貢献し、このアプリで物語を作ってくださるすべての皆さま
-
-## スポンサー
-
-本プロジェクトは、以下のスポンサーの支援を受けています。
-
-- <a href="https://vgtopup.com/" rel="sponsored">VGTopup</a> — ゲームへのチャージおよびデジタルチャージサービス。
 
 ## ライセンス
 

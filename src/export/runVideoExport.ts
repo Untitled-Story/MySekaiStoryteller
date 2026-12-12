@@ -7,12 +7,15 @@ import {
   StoryAbortError,
   StoryDispatcher,
   createStoryRuntime,
+  preloadStoryEffects,
   preloadStoryModels,
   destroyStoryRuntime,
   resolveBackgroundUrl,
+  type StoryEffectLibrary,
   type StoryModelInstance,
   type StoryRuntime
 } from '@/story'
+import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { isMobileRuntime } from '@/lib/platform'
 import { installPixiWebGLStateCache, isSoftwareWebGLRenderer } from '@/lib/glStateCache'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
@@ -129,6 +132,8 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
   const progressIntervalMs: number = softwareWebGL || mobileRuntime ? 400 : 100
   const uiYieldIntervalMs: number = softwareWebGL || mobileRuntime ? 250 : 64
   let runtime: StoryRuntime | null = null
+  let preloadedModels: StoryModelInstance[] | null = null
+  let effectLibrary: StoryEffectLibrary | null = null
   let pipeline: ExportPipeline | null = null
   let renderTarget: RenderTexture | null = null
   const restoreTickers: () => void = suspendInteractivePixiTickers()
@@ -156,10 +161,11 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
 
     throwIfAborted(signal)
 
-    const [fontFamily, decodedVoices, models]: [
+    const [fontFamily, decodedVoices, models, effects]: [
       string,
       Map<string, AudioBuffer>,
-      StoryModelInstance[]
+      StoryModelInstance[],
+      StoryEffectLibrary
     ] = await Promise.all([
       loadPlaybackFontFamily(settings, dataPath),
       decodeProjectVoices(projectPath, assets),
@@ -169,8 +175,15 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         assets,
         modelRegistry,
         autoUpdate: false
+      }),
+      preloadStoryEffects({
+        app,
+        projectPath,
+        assets
       })
     ])
+    preloadedModels = models
+    effectLibrary = effects
 
     throwIfAborted(signal)
 
@@ -199,12 +212,17 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       assets,
       modelRegistry,
       models,
+      effects: effectLibrary ?? undefined,
       fontFamily,
       offlineMode: true,
       random: createMulberry32(0x1f2e3d4c),
       speakModel: (speakCtx) =>
-        speechCoordinator ? speechCoordinator.speak(speakCtx) : Promise.resolve()
+        speechCoordinator ? speechCoordinator.speak(speakCtx) : Promise.resolve(),
+      idleFloat: settings?.playback?.idleFloat ?? false
     })
+    // Ownership transferred to runtime.
+    preloadedModels = null
+    effectLibrary = null
 
     const clock = runtime.clock
     const scene = runtime.scene
@@ -454,6 +472,16 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     if (runtime) {
       destroyStoryRuntime(runtime)
     }
+    if (preloadedModels) {
+      for (const { model } of preloadedModels) {
+        model.destroy({ children: true })
+      }
+      preloadedModels = null
+    }
+    if (effectLibrary) {
+      effectLibrary.destroy()
+      effectLibrary = null
+    }
     if (renderTarget) {
       try {
         renderTarget.destroy(true)
@@ -462,7 +490,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       }
     }
     try {
-      app.destroy(true, { children: true, texture: true, textureSource: true })
+      destroyPixiApp(app)
     } catch {
       // Ignore cleanup errors if init failed partway
     }

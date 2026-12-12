@@ -35,6 +35,14 @@ Get the latest release from [GitHub Releases](https://github.com/Untitled-Story/
 - Discord: [Join the server](https://discord.gg/cGWNG6fFdP)
 - QQ group: [753850881](https://qm.qq.com/q/TIFODIZkKk)
 
+## Tech Stack
+
+- [Tauri v2](https://v2.tauri.app/) (Rust) for the app shell and backend
+- React, TypeScript, Vite and Tailwind CSS for the UI
+- [PixiJS v8](https://pixijs.com/) for rendering
+- [untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine): Live2D (Cubism 2–5) on PixiJS v8
+- [Natsume](https://github.com/Untitled-Story/Natsume): Unity particle effects, animation and Timeline on PixiJS v8
+
 ## Development
 
 Requirements: Node.js 22, pnpm 10, Rust, and the [Tauri v2 system dependencies](https://v2.tauri.app/start/prerequisites/) for your platform.
@@ -84,14 +92,9 @@ Notes:
 ## Acknowledgements
 
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
+- [sekai.best](https://sekai.best): the built-in model downloads use its Live2D model assets
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
 - Everyone who tests, contributes, and creates stories with MySekaiStoryteller
-
-## Sponsors
-
-This project is supported by the following sponsor.
-
-- <a href="https://vgtopup.com/" rel="sponsored">VGTopup</a> — Game top-up and digital recharge services.
 
 ## Licenses
 

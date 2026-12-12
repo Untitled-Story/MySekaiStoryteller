@@ -1,7 +1,6 @@
-import type { SekaiLive2DModel } from '@/lib/live2d'
 import type { ProjectAssets } from '@/project/assets'
 import { resolveVoiceUrl } from '@/story/runtime'
-import type { StorySpeakContext } from '@/story/types'
+import type { StoryModelDisplay, StorySpeakContext } from '@/story/types'
 import type { ExportAudioEvent } from './types'
 
 const ANALYZER_MIN_DECIBELS: number = -90
@@ -23,7 +22,7 @@ type InternalModelWithLipSync = {
 
 type ActiveSpeech = {
   modelKey: string
-  internalModel: InternalModelWithLipSync
+  internalModel?: InternalModelWithLipSync
   originalMouthSync?: () => number
   eventIndex: number
   buffer: AudioBuffer
@@ -132,10 +131,10 @@ export class OfflineSpeechCoordinator {
       return Promise.resolve()
     }
 
-    const internalModel: InternalModelWithLipSync = (
-      context.model as unknown as { internalModel: InternalModelWithLipSync }
+    const internalModel: InternalModelWithLipSync | undefined = (
+      context.model as unknown as { internalModel?: InternalModelWithLipSync }
     ).internalModel
-    const motionManager: MotionManagerLike | undefined = internalModel.motionManager
+    const motionManager: MotionManagerLike | undefined = internalModel?.motionManager
     const originalMouthSync: (() => number) | undefined =
       motionManager?.mouthSync?.bind(motionManager)
 
@@ -153,7 +152,9 @@ export class OfflineSpeechCoordinator {
         resolve
       }
 
-      internalModel.lipSync = true
+      if (internalModel) {
+        internalModel.lipSync = true
+      }
       if (motionManager) {
         motionManager.currentAudio = this.dummyAudioToken
         motionManager.mouthSync = (): number => speech.currentLipValue
@@ -205,7 +206,7 @@ export class OfflineSpeechCoordinator {
       eventRecord.maxDurationMs = actualDurationMs
     }
 
-    const motionManager: MotionManagerLike | undefined = speech.internalModel.motionManager
+    const motionManager: MotionManagerLike | undefined = speech.internalModel?.motionManager
     if (motionManager) {
       if (motionManager.currentAudio === this.dummyAudioToken) {
         motionManager.currentAudio = undefined
@@ -219,11 +220,11 @@ export class OfflineSpeechCoordinator {
   }
 }
 
-export function clearExportLipSync(model: SekaiLive2DModel): void {
-  const internalModel: InternalModelWithLipSync = (
-    model as unknown as { internalModel: InternalModelWithLipSync }
+export function clearExportLipSync(model: StoryModelDisplay): void {
+  const internalModel: InternalModelWithLipSync | undefined = (
+    model as unknown as { internalModel?: InternalModelWithLipSync }
   ).internalModel
-  if (internalModel.motionManager) {
+  if (internalModel?.motionManager) {
     internalModel.motionManager.currentAudio = undefined
   }
 }

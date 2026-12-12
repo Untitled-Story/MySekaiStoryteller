@@ -11,8 +11,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::assets::validate_assets;
 use super::model_registry::{
-    find_unique_model_entry_file, get_model_registry, is_model_entry_json, is_model_entry_name,
-    write_model_registry,
+    find_unique_model_entry_file, get_model_registry, is_image_entry_name, is_model_entry_json,
+    is_model_entry_name, validate_model_id, write_model_registry,
 };
 use super::{
     data_dir, materialize_picked_file, now_millis, project_path, projects_dir, read_json_file,
@@ -695,11 +695,16 @@ fn validate_staged_project(
             &["png", "jpg", "jpeg", "webp"][..],
         ),
         ("voices", "voices", &["ogg", "mp3", "wav", "m4a"][..]),
+        ("effects", "effects", &["msfx"][..]),
     ] {
-        let entries = assets
-            .get(collection)
-            .and_then(Value::as_object)
-            .ok_or_else(|| format!("assets.{collection} 格式无效"))?;
+        let entries = match assets.get(collection) {
+            Some(value) => value
+                .as_object()
+                .ok_or_else(|| format!("assets.{collection} 格式无效"))?,
+            // Archives made before effect packages existed carry no effects collection.
+            None if collection == "effects" => continue,
+            None => return Err(format!("assets.{collection} 格式无效")),
+        };
         for asset in entries.values() {
             let relative = asset
                 .get("path")
@@ -719,8 +724,12 @@ fn validate_staged_project(
                 return Err(format!("项目资源路径不受管理: {relative}"));
             }
             let path = validate_archive_path(relative)?;
-            if !project.join(path).is_file() {
+            let staged_file = project.join(path);
+            if !staged_file.is_file() {
                 return Err(format!("归档缺少项目资源: {relative}"));
+            }
+            if collection == "effects" {
+                super::msfx::validate_msfx_file(&staged_file)?;
             }
         }
     }
@@ -763,19 +772,18 @@ fn project_model_ids(assets: &Value) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
-fn validate_model_id(id: &str) -> Result<(), String> {
-    if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) || id.contains('\0') {
-        return Err(format!("模型 ID 无效: {id}"));
-    }
-    Ok(())
-}
-
 fn validate_model_directory(
     directory: &Path,
     model_id: &str,
     expected_entry: &str,
 ) -> Result<(), String> {
     validate_model_entry(expected_entry, model_id)?;
+    if is_image_entry_name(expected_entry) {
+        if !directory.join(expected_entry).is_file() {
+            return Err(format!("模型入口无法识别: {model_id}"));
+        }
+        return Ok(());
+    }
     let entry_json = read_json_file(&directory.join(expected_entry))?;
     if !is_model_entry_json(&entry_json) {
         return Err(format!("模型入口无法识别: {model_id}"));

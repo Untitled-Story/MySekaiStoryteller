@@ -15,16 +15,20 @@ import { closePlayerWindow } from '@/windows/api'
 import { useWindowProjectName } from '@/windows/useWindowProjectName'
 import { cn } from '@/lib/style'
 import { installPixiWebGLStateCache } from '@/lib/glStateCache'
+import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
 import { registerInteractivePixiApp } from '@/lib/pixiTickerControl'
 import {
   createStoryRuntime,
   destroyStoryRuntime,
+  preloadStoryEffects,
   preloadStoryModels,
   StoryDispatcher,
+  StoryEffectPreloadError,
   StoryModelPreloadError,
   StorySnippetError,
   type StoryData,
+  type StoryEffectLibrary,
   type StoryModelInstance,
   type StoryRuntime
 } from '@/story'
@@ -41,6 +45,7 @@ import { loadPlaybackFontFamily } from '@/settings/fonts'
 import { getDataPath } from '@/workspace/api'
 import { describeError, logger } from '@/lib/logger'
 import { applyAppLanguage, i18n } from '@/i18n'
+import { ExtensionSlot, extensionHost } from '@/extensions'
 import { useTranslation } from 'react-i18next'
 
 export type PlayerStoryInput = {
@@ -295,6 +300,7 @@ export default function App({
     let dispatcher: StoryDispatcher | null = null
     let runtime: StoryRuntime | null = null
     let preloadedModels: StoryModelInstance[] = []
+    let effectLibrary: StoryEffectLibrary | null = null
     let fontFamily: string | null = null
     const stageElement = stageRef.current
     const currentStoryInput = storyInput
@@ -320,6 +326,8 @@ export default function App({
       for (const { model } of models) {
         model.destroy({ children: true })
       }
+      effectLibrary?.destroy()
+      effectLibrary = null
     }
 
     function destroyInitializedApp(): void {
@@ -327,7 +335,7 @@ export default function App({
       appDestroyed = true
       unregisterApp?.()
       unregisterApp = null
-      app.destroy(true, { children: true })
+      destroyPixiApp(app)
     }
 
     async function startStory(): Promise<void> {
@@ -383,6 +391,16 @@ export default function App({
         modelCount: preloadedModels.length
       })
 
+      effectLibrary = await preloadStoryEffects({
+        app: playerApp,
+        projectPath: currentStoryInput.projectPath,
+        assets: currentStoryInput.assets
+      })
+      if (cancelled) {
+        destroyPreloadedModels()
+        return
+      }
+
       runtime = createStoryRuntime({
         app: playerApp,
         dataPath: currentStoryInput.dataPath,
@@ -390,11 +408,53 @@ export default function App({
         assets: currentStoryInput.assets,
         modelRegistry: currentStoryInput.modelRegistry,
         models: preloadedModels,
-        fontFamily
+        effects: effectLibrary,
+        fontFamily,
+        idleFloat: currentStoryInput.settings?.playback?.idleFloat ?? false
       })
+      // The runtime owns the library from here on.
+      effectLibrary = null
       dispatcher = new StoryDispatcher(runtime, {
         onEvent: (event) => {
+          if (event.type === 'story:start') {
+            extensionHost.setPlaybackState({
+              status: 'running',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:pause') {
+            extensionHost.setPlaybackState({
+              status: 'paused',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:resume') {
+            extensionHost.setPlaybackState({
+              status: 'running',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:complete') {
+            extensionHost.setPlaybackState({
+              status: 'completed',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:cancel') {
+            extensionHost.setPlaybackState({
+              status: 'cancelled',
+              projectName: currentStoryInput.projectName
+            })
+          } else if (event.type === 'story:error') {
+            extensionHost.setPlaybackState({
+              status: 'failed',
+              projectName: currentStoryInput.projectName
+            })
+          }
           if (event.type === 'snippet:start' || event.type === 'snippet:complete') {
+            if (event.type === 'snippet:start') {
+              extensionHost.setPlaybackState({
+                status: 'running',
+                projectName: currentStoryInput.projectName,
+                currentSnippetId: event.snippet.id ?? null
+              })
+            }
             logger.debug(`player.${event.type.replace(':', '_')}`, {
               snippetId: event.snippet.id,
               snippetType: event.snippet.type,
@@ -417,6 +477,15 @@ export default function App({
         status: 'ready',
         message: t('player.loadedModels', { count: preloadedModels.length })
       })
+      try {
+        await extensionHost.whenReady()
+      } catch (error: unknown) {
+        logger.warn('player.extensions_ready_timeout', {
+          projectName: currentStoryInput.projectName,
+          error: describeError(error)
+        })
+      }
+      if (cancelled) return
       await dispatcher.run(currentStoryInput.story)
       if (!cancelled) {
         logger.info('player.story_completed', {
@@ -428,6 +497,11 @@ export default function App({
 
     startStory().catch((error: unknown) => {
       if (cancelled) return
+      if (!runtime) {
+        destroyPreloadedModels()
+        detachMountedCanvas()
+        destroyInitializedApp()
+      }
       console.error('Story playback failed', error)
       logger.error('player.runtime_failed', {
         projectName: currentStoryInput.projectName,
@@ -453,6 +527,23 @@ export default function App({
       destroyInitializedApp()
     }
   }, [loadState.status, storyInput, t])
+
+  useEffect((): (() => void) => {
+    if (!storyInput) {
+      extensionHost.setProjectContext(null)
+      return (): void => undefined
+    }
+    extensionHost.setProjectContext({
+      name: storyInput.projectName,
+      path: storyInput.projectPath,
+      metadata: storyInput.metadata,
+      assets: storyInput.assets,
+      modelRegistry: storyInput.modelRegistry
+    })
+    return (): void => {
+      extensionHost.setProjectContext(null)
+    }
+  }, [storyInput])
 
   return (
     <main
@@ -513,6 +604,11 @@ export default function App({
         data-player-stage="16:9"
       >
         <div ref={stageRef} className="absolute inset-0 overflow-hidden" />
+        <ExtensionSlot
+          name="player.overlay"
+          projectName={storyInput?.projectName ?? projectName}
+          className="pointer-events-none absolute inset-0"
+        />
         {(loadState.status === 'error' || modelLoadState.status === 'error') && (
           <div className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm whitespace-pre-wrap text-white/70">
             {errorMessage(loadState, modelLoadState)}
@@ -582,6 +678,10 @@ function errorMessage(loadState: LoadState, modelLoadState: ModelLoadState): str
 function describeStoryPlaybackError(error: unknown): string {
   if (error instanceof StoryModelPreloadError) {
     return describeModelLoadError(error)
+  }
+
+  if (error instanceof StoryEffectPreloadError) {
+    return i18n.t('player.effectLoadFailed', { effect: error.effectName, reason: error.reason })
   }
 
   if (error instanceof StorySnippetError) {

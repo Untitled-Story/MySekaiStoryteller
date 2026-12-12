@@ -1,5 +1,5 @@
 import { AlphaFilter, Assets, Container, Graphics, Sprite, Text } from 'pixi.js'
-import type { Application, Filter, Texture } from 'pixi.js'
+import type { Application, Filter, Texture, Ticker } from 'pixi.js'
 import type { BackgroundAsset, VoiceAsset } from '@/project/assets'
 import type {
   ResolvedAsset,
@@ -13,6 +13,7 @@ import type {
   StoryLayers,
   StoryModelAppearOptions,
   StoryModelClearOptions,
+  StoryModelDisplay,
   StoryModelInstance,
   StoryModelMoveOptions,
   StoryModelParameterAnimation,
@@ -34,7 +35,8 @@ import {
   type LayoutModeData,
   type PositionData
 } from './schema'
-import type { SekaiLive2DModel } from '@/lib/live2d'
+import { playSekaiSound, type SekaiLive2DModel } from '@/lib/live2d'
+import { StaticModelSprite } from '@/lib/staticModel'
 import type { StoryPlaybackClock } from './playbackClock'
 import {
   createBuiltinVisualEffectRegistry,
@@ -48,6 +50,7 @@ import uiTextBackgroundUrl from '@/story/assets/ui/ui_text_background.svg?url'
 import uiTextUnderlineUrl from '@/story/assets/ui/ui_text_underline.svg?url'
 import { createInitialStorySceneState } from './state'
 import type { StoryModelSceneState, StorySceneState } from './state'
+import { composeLive2DEyeMotion } from './composeLive2DEyeMotion'
 
 export type CreateStorySceneOptions = {
   app: Application
@@ -60,6 +63,8 @@ export type CreateStorySceneOptions = {
   offlineMode?: boolean
   random?: () => number
   speakModel?: StorySpeakHandler
+  /** Floats static portraits up and down. */
+  idleFloat?: boolean
 }
 
 const LAYER_Z_INDEX: Record<StoryLayerName, number> = {
@@ -82,14 +87,10 @@ const TELOP_HOLD_TIME_MS: number = 2000
 const TELOP_HIDE_TIME_MS: number = 200
 const VOICE_VOLUME: number = 0.5
 const LAYOUT_HOLOGRAM_EFFECT_PREFIX: string = '__layout-hologram:'
-const MOTION_IGNORE_EYE_PARAMS = [
-  'ParamEyeROpen',
-  'ParamEyeLOpen',
+const MOTION_EYE_OPEN_PARAMS: readonly string[] = ['ParamEyeROpen', 'ParamEyeLOpen']
+const MOTION_IGNORE_FACE_PARAMS: readonly string[] = [
   'ParamEyeballX',
-  'ParamEyeballY'
-] as const
-const MOTION_IGNORE_FACE_PARAMS = [
-  ...MOTION_IGNORE_EYE_PARAMS,
+  'ParamEyeballY',
   'ParamBrowRX',
   'ParamBrowRY',
   'ParamBrowRAngle',
@@ -117,7 +118,11 @@ const MOTION_IGNORE_FACE_PARAMS = [
   'ParamSweatOn',
   'ParamSweatMove',
   'ParamCheekAngry'
-] as const
+]
+const MOTION_IGNORE_FACE_AND_EYE_PARAMS: readonly string[] = [
+  ...MOTION_EYE_OPEN_PARAMS,
+  ...MOTION_IGNORE_FACE_PARAMS
+]
 
 type PositionRel = {
   x: number
@@ -151,11 +156,17 @@ type ParallelMotionManagerLike = {
   playMotionLastFrame(group: string, index: number): Promise<boolean>
   isFinished(): boolean
   stopAllMotions(): void
+  update?(model: object, now: number): boolean
 }
 
 type Live2DCoreModelLike = {
+  getParameterValueById?: (id: unknown) => number
   setParamFloat?: (id: string, value: number, weight?: number) => unknown
   setParameterValueById?: (id: unknown, value: number, weight?: number) => unknown
+  getParameterCount?: () => number
+  getParameterId?: (index: number) => unknown
+  getParameterIndex?: (id: unknown) => number
+  getParameterDefaultValue?: (index: number) => number | undefined
   parameters?: {
     ids: string[]
     values: Float32Array
@@ -182,6 +193,7 @@ type Live2DInternalModelLike = {
   readonly settings?: Live2DSettingsLike
   readonly eyeBlink?: Live2DEyeBlinkLike
   extendParallelMotionManager?(managerCount: number): void
+  on?(event: 'beforeMotionUpdate' | 'afterMotionUpdate', listener: () => void): unknown
 }
 
 type SpeakableSekaiLive2DModel = SekaiLive2DModel & {
@@ -205,7 +217,8 @@ export function createStoryScene({
   fontFamily = DEFAULT_PLAYBACK_FONT_FAMILY,
   offlineMode = false,
   random,
-  speakModel
+  speakModel,
+  idleFloat = false
 }: CreateStorySceneOptions): StorySceneApi {
   app.stage.sortableChildren = true
   const alphaFilterResolution: number = Math.max(1, app.renderer.resolution)
@@ -238,12 +251,16 @@ export function createStoryScene({
   let restoredState: StorySceneState | null = createInitialStorySceneState()
   const positionedModelKeys = new Set<string>()
   let previousStageSize: [number, number] = getStageSize(app)
-  const animateLinear = (animation: (progress: number) => void, timeMs: number): Promise<void> => {
+  const animateLinear = (
+    animation: (progress: number) => void,
+    timeMs: number,
+    signal?: AbortSignal
+  ): Promise<void> => {
     if (fastForwarding) {
       animation(1)
       return Promise.resolve()
     }
-    return clock.animate(animation, timeMs)
+    return clock.animate(animation, timeMs, signal)
   }
   const delayMs = (timeMs: number): Promise<void> =>
     fastForwarding ? Promise.resolve() : clock.delay(timeMs)
@@ -253,6 +270,27 @@ export function createStoryScene({
     relayoutScene()
   }
   app.renderer.on('resize', handleRendererResize)
+
+  let idleFloatElapsedMs: number = 0
+  const advanceIdleFloat = (deltaMs: number): void => {
+    if (!idleFloat || destroyed) return
+    idleFloatElapsedMs += Math.min(Math.max(deltaMs, 0), IDLE_FLOAT_MAX_FRAME_MS)
+    for (const instance of models.values()) {
+      if (instance.model instanceof StaticModelSprite) {
+        applyIdleFloat(instance.model, instance.key, idleFloatElapsedMs, app.screen.height)
+      }
+    }
+  }
+  if (idleFloat && !offlineMode) {
+    const floatStaticPortraits = (ticker: Ticker): void => {
+      // The ticker stops while the story is paused, so the portraits hold still with it.
+      advanceIdleFloat(ticker.deltaMS)
+    }
+    app.ticker.add(floatStaticPortraits)
+    disposers.add((): void => {
+      app.ticker.remove(floatStaticPortraits)
+    })
+  }
 
   const pixi: StoryPixiAccessApi = {
     app,
@@ -289,6 +327,7 @@ export function createStoryScene({
     },
     stepVisualEffects(deltaMs: number): void {
       visualEffectManager.stepMs(deltaMs)
+      advanceIdleFloat(deltaMs)
     },
     waitForVisualEffectsReady(): Promise<void> | void {
       return visualEffectManager.waitUntilReady()
@@ -359,17 +398,19 @@ export function createStoryScene({
           const hasLastFrame: boolean = Boolean(
             nextModel.lastFrame.motion || nextModel.lastFrame.facial
           )
+          // Replaying a motion only rewrites parameters it has curves for, so removed
+          // parameters (e.g. ParamSize) must be reset to their defaults explicitly.
+          if (removedParameters) {
+            Object.keys(previousModel.parameters).forEach((paramId: string): void => {
+              if (!(paramId in nextModel.parameters)) resetModelParameter(modelKey, paramId)
+            })
+          }
           if (lastFrameChanged || (removedParameters && hasLastFrame)) {
             await this.playMotion({
               modelKey,
               motion: nextModel.lastFrame.motion ?? undefined,
               facial: nextModel.lastFrame.facial ?? undefined
             })
-          }
-          if (removedParameters && !hasLastFrame) {
-            for (const paramId of Object.keys(previousModel.parameters)) {
-              if (!(paramId in nextModel.parameters)) resetModelParameter(modelKey, paramId)
-            }
           }
           const changedParameters = Object.entries(nextModel.parameters).filter(
             ([paramId, value]: [string, number]): boolean =>
@@ -420,7 +461,8 @@ export function createStoryScene({
             effectId,
             target: effectState.target,
             effect: effectState.effect,
-            duration: 0
+            duration: 0,
+            blocking: true
           })
         }
         restoredState = state
@@ -472,7 +514,7 @@ export function createStoryScene({
       trackPendingAction(
         delayMs(MOTION_START_DELAY_MS)
           .then((): Promise<void> => {
-            return applyAndWaitModelMotion(model, waitUntil, options.motion, options.facial, true)
+            return applyAndWaitModelMotion(model, waitUntil, options.motion, options.facial)
           })
           .catch((): void => undefined)
       )
@@ -527,7 +569,7 @@ export function createStoryScene({
         await applyModelLastFrame(model, options.motion, options.facial)
         return
       }
-      await applyAndWaitModelMotion(model, waitUntil, options.motion, options.facial, true)
+      await applyAndWaitModelMotion(model, waitUntil, options.motion, options.facial)
     },
     async setModelParameters(options: StoryModelParameterOptions): Promise<void> {
       const { model } = getModel(options.modelKey)
@@ -624,12 +666,20 @@ export function createStoryScene({
       overlay.visible = false
     },
     async applyEffect(options: StoryApplyEffectOptions): Promise<void> {
+      const effectName: string =
+        options.effect.type === 'Ext' ? options.effect.name : options.effect.type
+      const config: unknown = options.effect.type === 'Ext' ? options.effect.config : options.effect
+      if (options.effect.type === 'Ext' && !visualEffects.has(effectName)) {
+        return
+      }
       await visualEffectManager.apply({
         effectId: options.effectId,
-        effectName: options.effect.type,
+        effectName,
         target: options.target,
-        config: options.effect,
-        durationMs: secondsToMs(options.duration)
+        config,
+        durationMs: secondsToMs(options.duration),
+        blocking: options.blocking,
+        signal: options.signal
       })
     },
     async removeEffect(options: StoryRemoveEffectOptions): Promise<void> {
@@ -824,14 +874,18 @@ export function createStoryScene({
   }
 
   function resetModelParameter(modelKey: string, paramId: string): void {
-    const model: SekaiLive2DModel = getModel(modelKey).model
-    const parameters = getInternalModel(model).coreModel?.parameters
-    const parameterIndex: number = parameters?.ids.indexOf(paramId) ?? -1
-    setModelParameter(
-      model,
-      paramId,
-      parameterIndex >= 0 ? (parameters?.defaultValues[parameterIndex] ?? 0) : 0
-    )
+    const model: StoryModelDisplay = getModel(modelKey).model
+    if (!isLive2DModel(model)) return
+
+    const internalModel: Live2DInternalModelLike = getInternalModel(model)
+    const coreModel: Live2DCoreModelLike | undefined = internalModel.coreModel
+    const id: unknown = internalModel.getIdSafe?.(paramId) ?? paramId
+    const parameterIndex: number | undefined = coreModel?.getParameterIndex?.(id)
+    const defaultValue: number | undefined =
+      parameterIndex === undefined
+        ? undefined
+        : coreModel?.getParameterDefaultValue?.(parameterIndex)
+    setModelParameter(model, paramId, defaultValue ?? 0)
   }
 
   function getModel(modelKey: string): StoryModelInstance {
@@ -908,12 +962,54 @@ function moveSpeedToMs(moveSpeed: MoveSpeed): number {
   }[moveSpeed]
 }
 
+/** Peak distance a static portrait floats from its place, as a share of the stage height. */
+const IDLE_FLOAT_AMPLITUDE: number = 0.004
+const IDLE_FLOAT_PERIOD_MS: number = 6500
+// A resumed ticker can report the whole paused interval; cap it so the float does not jump.
+const IDLE_FLOAT_MAX_FRAME_MS: number = 50
+
+const idleFloatPhases: WeakMap<StaticModelSprite, number> = new WeakMap()
+
+/** Each portrait starts at its own point of the wave, so several of them do not move in unison. */
+function getIdleFloatPhaseMs(model: StaticModelSprite, key: string): number {
+  const known: number | undefined = idleFloatPhases.get(model)
+  if (known !== undefined) return known
+
+  let phaseMs: number = 0
+  for (let index: number = 0; index < key.length; index += 1) {
+    phaseMs = (phaseMs * 31 + key.charCodeAt(index)) % IDLE_FLOAT_PERIOD_MS
+  }
+  idleFloatPhases.set(model, phaseMs)
+  return phaseMs
+}
+
+/**
+ * Offsets the portrait with a sine wave, which eases in and out at both ends. It uses the pivot
+ * rather than the position, so moves and layout, which own the position, are not disturbed.
+ */
+function applyIdleFloat(
+  model: StaticModelSprite,
+  key: string,
+  elapsedMs: number,
+  stageHeight: number
+): void {
+  if (model.scale.y <= 0) {
+    model.pivot.y = 0
+    return
+  }
+
+  const angle: number =
+    ((elapsedMs + getIdleFloatPhaseMs(model, key)) / IDLE_FLOAT_PERIOD_MS) * Math.PI * 2
+  const offset: number = Math.sin(angle) * IDLE_FLOAT_AMPLITUDE * stageHeight
+  model.pivot.y = -offset / model.scale.y
+}
+
 function getStageSize(app: Application): [number, number] {
   return [app.screen.width, app.screen.height]
 }
 
 function setModelPositionRel(
-  model: SekaiLive2DModel,
+  model: StoryModelDisplay,
   [stageWidth, stageHeight]: [number, number],
   position: PositionRel
 ): void {
@@ -921,7 +1017,7 @@ function setModelPositionRel(
 }
 
 function moveModelBetween(
-  model: SekaiLive2DModel,
+  model: StoryModelDisplay,
   stageSize: [number, number],
   from: PositionRel,
   to: PositionRel,
@@ -938,7 +1034,7 @@ function moveModelBetween(
 }
 
 function showModelWithFade(
-  model: SekaiLive2DModel,
+  model: StoryModelDisplay,
   timeMs: number,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {
@@ -950,7 +1046,7 @@ function showModelWithFade(
 }
 
 function hideModelWithFade(
-  model: SekaiLive2DModel,
+  model: StoryModelDisplay,
   timeMs: number,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {
@@ -1269,12 +1365,19 @@ function hideDisplayObject(
   })
 }
 
+/** Static portraits have no motion, facial or parameter layer, so those operations skip them. */
+function isLive2DModel(model: StoryModelDisplay): model is SekaiLive2DModel {
+  return !(model instanceof StaticModelSprite)
+}
+
 async function playModelLastFrame(
-  model: SekaiLive2DModel,
+  model: StoryModelDisplay,
   waitUntil: (whenFinish: () => boolean) => Promise<void>,
   motion?: string,
   facial?: string
 ): Promise<void> {
+  if (!isLive2DModel(model)) return
+
   const managers: [ParallelMotionManagerLike, ParallelMotionManagerLike] =
     getParallelMotionManagers(model)
   stopMotionManagers(managers)
@@ -1289,17 +1392,19 @@ async function playModelLastFrame(
 
   const results: boolean[] = await Promise.all(waits)
   if (results.includes(false)) {
-    await applyAndWaitModelMotion(model, waitUntil, motion, facial, true)
+    await applyAndWaitModelMotion(model, waitUntil, motion, facial)
   } else if (waits.length > 0) {
     await waitForModelMotion(managers, waitUntil)
   }
 }
 
 async function applyModelLastFrame(
-  model: SekaiLive2DModel,
+  model: StoryModelDisplay,
   motion?: string,
   facial?: string
 ): Promise<void> {
+  if (!isLive2DModel(model)) return
+
   const managers: [ParallelMotionManagerLike, ParallelMotionManagerLike] =
     getParallelMotionManagers(model)
   stopMotionManagers(managers)
@@ -1311,50 +1416,72 @@ async function applyModelLastFrame(
   await Promise.all(tasks)
 }
 
-async function applyAndWaitModelMotion(
-  model: SekaiLive2DModel,
+export async function applyAndWaitModelMotion(
+  model: StoryModelDisplay,
   waitUntil: (whenFinish: () => boolean) => Promise<void>,
   motion?: string,
-  facial?: string,
-  ignoreMotionEyeParams = false
+  facial?: string
 ): Promise<void> {
+  if (!isLive2DModel(model)) return
+
   const managers: [ParallelMotionManagerLike, ParallelMotionManagerLike] =
     getParallelMotionManagers(model)
   stopMotionManagers(managers)
   const waits: Promise<boolean>[] = []
+  const finishEyeComposition: (() => void) | undefined =
+    motion && facial ? composeLive2DEyeMotion(getInternalModel(model), ...managers) : undefined
 
-  if (motion) {
-    waits.push(
-      managers[0].startMotion(motion, 0, MOTION_PRIORITY_FORCE, {
-        ignoreParamIds: resolveMotionIgnoreParamIds(facial, ignoreMotionEyeParams),
-        loop: false
-      })
-    )
-  }
-  if (facial) {
-    waits.push(managers[1].startMotion(facial, 0, MOTION_PRIORITY_FORCE, { loop: false }))
-  }
+  try {
+    if (motion) {
+      waits.push(
+        managers[0].startMotion(motion, 0, MOTION_PRIORITY_FORCE, {
+          ignoreParamIds: resolveMotionIgnoreParamIds(facial, Boolean(finishEyeComposition)),
+          loop: false
+        })
+      )
+    }
+    if (facial) {
+      waits.push(managers[1].startMotion(facial, 0, MOTION_PRIORITY_FORCE, { loop: false }))
+    }
 
-  await Promise.all(waits)
-  if (waits.length > 0) {
-    await waitForModelMotion(managers, waitUntil)
+    await Promise.all(waits)
+    if (waits.length > 0) {
+      await waitForModelMotion(managers, waitUntil)
+    }
+  } finally {
+    finishEyeComposition?.()
   }
+}
+
+/** Replaces only the facial layer, leaving a running body motion untouched. */
+export async function applyAndWaitModelFacial(
+  model: StoryModelDisplay,
+  waitUntil: (whenFinish: () => boolean) => Promise<void>,
+  facial: string
+): Promise<void> {
+  if (!isLive2DModel(model)) return
+
+  const facialManager: ParallelMotionManagerLike = getParallelMotionManagers(model)[1]
+  facialManager.stopAllMotions()
+  await facialManager.startMotion(facial, 0, MOTION_PRIORITY_FORCE, { loop: false })
+  await waitUntil((): boolean => facialManager.isFinished())
 }
 
 function resolveMotionIgnoreParamIds(
   facial: string | undefined,
-  ignoreMotionEyeParams: boolean
+  composingEyeMotion: boolean
 ): readonly string[] {
-  if (facial) return MOTION_IGNORE_FACE_PARAMS
-  if (ignoreMotionEyeParams) return MOTION_IGNORE_EYE_PARAMS
-  return []
+  if (!facial) return []
+  return composingEyeMotion ? MOTION_IGNORE_FACE_PARAMS : MOTION_IGNORE_FACE_AND_EYE_PARAMS
 }
 
 function closeModelEyes(
-  model: SekaiLive2DModel,
+  model: StoryModelDisplay,
   timeMs: number,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {
+  if (!isLive2DModel(model)) return Promise.resolve()
+
   return animateLinear((progress: number): void => {
     setModelEyeOpen(model, 1 - progress)
   }, timeMs)
@@ -1399,7 +1526,7 @@ function getEyeBlinkIds(internalModel: Live2DInternalModelLike): unknown[] {
   return ids.length > 0 ? ids : ['ParamEyeLOpen', 'ParamEyeROpen']
 }
 
-function getInternalModel(model: SekaiLive2DModel): Live2DInternalModelLike {
+function getInternalModel(model: StoryModelDisplay): Live2DInternalModelLike {
   return model.internalModel as Live2DInternalModelLike
 }
 
@@ -1427,7 +1554,9 @@ function stopMotionManagers(
   managers[1].stopAllMotions()
 }
 
-function stopModelMotions(model: SekaiLive2DModel): void {
+export function stopModelMotions(model: StoryModelDisplay): void {
+  if (!isLive2DModel(model)) return
+
   stopMotionManagers(getParallelMotionManagers(model))
 }
 
@@ -1443,7 +1572,7 @@ function setAlphaFilterValue(filter: AlphaFilter, alpha: number): void {
   filter.enabled = alpha > 0 && alpha < 0.9999
 }
 
-function ensureAlphaFilter(model: SekaiLive2DModel, resolution: number = 2): AlphaFilter {
+function ensureAlphaFilter(model: StoryModelDisplay, resolution: number = 2): AlphaFilter {
   const filters: Filter[] = model.filters ? [...model.filters] : []
   const existing: AlphaFilter | undefined = filters.find(
     (filter: Filter): filter is AlphaFilter => filter instanceof AlphaFilter
@@ -1496,10 +1625,12 @@ function ensureDisplayAlphaFilter(
 }
 
 function animateModelParameter(
-  model: SekaiLive2DModel,
+  model: StoryModelDisplay,
   param: StoryModelParameterAnimation,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {
+  if (!isLive2DModel(model)) return Promise.resolve()
+
   const runner: (animation: (progress: number) => void, timeMs: number) => Promise<void> =
     getCurveRunner(param.curve, animateLinear)
 
@@ -1524,7 +1655,9 @@ function getCurveRunner(
   return animateLinear
 }
 
-function setModelParameter(model: SekaiLive2DModel, paramId: string, value: number): void {
+function setModelParameter(model: StoryModelDisplay, paramId: string, value: number): void {
+  if (!isLive2DModel(model)) return
+
   const internalModel: Live2DInternalModelLike = getInternalModel(model)
   const coreModel: Live2DCoreModelLike | undefined = internalModel.coreModel
   if (!coreModel) return
@@ -1538,13 +1671,23 @@ function setModelParameter(model: SekaiLive2DModel, paramId: string, value: numb
   coreModel.setParamFloat?.(paramId, value)
 }
 
-function resetModelParameters(model: SekaiLive2DModel): void {
-  const parameters = getInternalModel(model).coreModel?.parameters
-  if (!parameters || parameters.values.length !== parameters.defaultValues.length) return
-  parameters.values.set(parameters.defaultValues)
+function resetModelParameters(model: StoryModelDisplay): void {
+  if (!isLive2DModel(model)) return
+
+  const internalModel: Live2DInternalModelLike = getInternalModel(model)
+  const coreModel: Live2DCoreModelLike | undefined = internalModel.coreModel
+  const parameterCount: number = coreModel?.getParameterCount?.() ?? 0
+  for (let index: number = 0; index < parameterCount; index++) {
+    const id: unknown = coreModel?.getParameterId?.(index)
+    const defaultValue: number | undefined = coreModel?.getParameterDefaultValue?.(index)
+    if (id !== undefined && defaultValue !== undefined) {
+      coreModel?.setParameterValueById?.(id, defaultValue)
+    }
+  }
 }
 
-function speakLive2DModel(model: SekaiLive2DModel, voiceUrl: string): Promise<void> {
+function speakLive2DModel(model: StoryModelDisplay, voiceUrl: string): Promise<void> {
+  if (!isLive2DModel(model)) return playSekaiSound(voiceUrl, VOICE_VOLUME)
   const speakableModel: SpeakableSekaiLive2DModel = model as SpeakableSekaiLive2DModel
 
   return new Promise<void>((resolve: () => void, reject: (reason?: unknown) => void): void => {

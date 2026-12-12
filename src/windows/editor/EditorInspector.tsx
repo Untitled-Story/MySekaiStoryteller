@@ -4,8 +4,8 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent
 } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Copy, Layers3, Save, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronRight, Copy, Layers3, Save, Shuffle, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Switch } from '@/components/ui/Switch'
@@ -13,18 +13,26 @@ import {
   createBuiltinVisualEffectRegistry,
   defaultParameterAnimation,
   getBuiltinSnippetDefinition,
+  getExtensionSnippetHandler,
+  listExtensionVisualEffects,
   storyFieldOptions,
+  type ExtensionVisualEffectEntry,
   type StorySnippetFieldDefinition,
   type StoryVisualEffectTargetType
 } from '@/story'
+import { ExtensionSlot } from '@/extensions'
+import { DEFAULT_EFFECT_PLACEMENT } from '@/story'
 import type {
   BackgroundAsset,
+  EffectAsset,
+  EffectPlacement,
   ModelAsset,
   ProjectAssetKind,
   ProjectAssets,
   VoiceAsset
 } from '@/project/assets'
 import type { ModelRegistry } from '@/modelRegistry/schema'
+import { NATSUME_PLACEMENT_PRESET_NAMES } from '@/story/schema'
 import type { VisualEffectData } from '@/story/schema'
 import { cn } from '@/lib/style'
 import { fuzzyMatchOptions } from '@/lib/fuzzyMatch'
@@ -66,6 +74,7 @@ export function EditorInspector({
   modelRegistry,
   onStoryChange,
   onInputBlur,
+  onSaveEffectPlacement,
   onDuplicate,
   onDelete
 }: {
@@ -76,6 +85,7 @@ export function EditorInspector({
   modelRegistry: ModelRegistry
   onStoryChange: (story: EditorStory, mergeKey?: string) => void
   onInputBlur: () => void
+  onSaveEffectPlacement: (effectKey: string, placement: EffectPlacement) => void
   onDuplicate: () => void
   onDelete: () => void
 }): JSX.Element {
@@ -126,14 +136,27 @@ export function EditorInspector({
             modelRegistry={modelRegistry}
             onStoryChange={onStoryChange}
             onInputBlur={onInputBlur}
+            onSaveEffectPlacement={onSaveEffectPlacement}
           />
         ) : (
           <EmptyInspector />
         )}
       </div>
+      <ExtensionSlot
+        name="editor.inspector.footer"
+        selectedSnippetId={selectedNode?.id ?? null}
+        selectedSnippet={selectedNode}
+        className="shrink-0 flex-col items-stretch border-t px-4 py-2"
+      />
     </aside>
   )
 }
+
+const NATSUME_PRESET_LABEL_KEYS = {
+  face: 'editor.effectPresetFace',
+  body: 'editor.effectPresetBody',
+  feet: 'editor.effectPresetFeet'
+} as const
 
 function SnippetInspectorContent({
   story,
@@ -142,7 +165,8 @@ function SnippetInspectorContent({
   assets,
   modelRegistry,
   onStoryChange,
-  onInputBlur
+  onInputBlur,
+  onSaveEffectPlacement
 }: {
   story: EditorStory
   node: EditorNode
@@ -151,6 +175,7 @@ function SnippetInspectorContent({
   modelRegistry: ModelRegistry
   onStoryChange: (story: EditorStory, mergeKey?: string) => void
   onInputBlur: () => void
+  onSaveEffectPlacement: (effectKey: string, placement: EffectPlacement) => void
 }): JSX.Element {
   const { t } = useTranslation()
   const definition = getBuiltinSnippetDefinition(node.type)
@@ -190,6 +215,12 @@ function SnippetInspectorContent({
         </div>
       </div>
       <div className="space-y-5 px-4 py-5">
+        {node.type === 'ext' ? (
+          <ExtensionSnippetInspector
+            node={node}
+            onUpdateData={(nextData: unknown): void => update(['data'], nextData)}
+          />
+        ) : null}
         {standardFields.map(
           (field: StorySnippetFieldDefinition, index: number): JSX.Element => (
             <SnippetField
@@ -201,6 +232,7 @@ function SnippetInspectorContent({
               modelRegistry={modelRegistry}
               onValueChange={update}
               onInputBlur={onInputBlur}
+              onSaveEffectPlacement={onSaveEffectPlacement}
             />
           )
         )}
@@ -222,6 +254,7 @@ function SnippetInspectorContent({
                     modelRegistry={modelRegistry}
                     onValueChange={update}
                     onInputBlur={onInputBlur}
+                    onSaveEffectPlacement={onSaveEffectPlacement}
                   />
                 )
               )}
@@ -256,7 +289,8 @@ function SnippetField({
   assets,
   modelRegistry,
   onValueChange,
-  onInputBlur
+  onInputBlur,
+  onSaveEffectPlacement
 }: {
   field: StorySnippetFieldDefinition
   story: EditorStory
@@ -265,6 +299,7 @@ function SnippetField({
   modelRegistry: ModelRegistry
   onValueChange: (path: readonly string[], value: unknown, merge?: boolean) => void
   onInputBlur: () => void
+  onSaveEffectPlacement: (effectKey: string, placement: EffectPlacement) => void
 }): JSX.Element {
   const { t } = useTranslation()
   const localizedLabel: string = localizeSnippetFieldLabel(field.label)
@@ -524,6 +559,7 @@ function SnippetField({
         path={field.path}
         onValueChange={onValueChange}
         onInputBlur={onInputBlur}
+        onSaveEffectPlacement={onSaveEffectPlacement}
       />
     )
   }
@@ -690,23 +726,46 @@ function EffectFields({
   assets,
   path,
   onValueChange,
-  onInputBlur
+  onInputBlur,
+  onSaveEffectPlacement
 }: {
   node: EditorNode
   assets: ProjectAssets
   path: readonly string[]
   onValueChange: (path: readonly string[], value: unknown, merge?: boolean) => void
   onInputBlur: () => void
+  onSaveEffectPlacement: (effectKey: string, placement: EffectPlacement) => void
 }): JSX.Element {
   const { t } = useTranslation()
   if (node.type !== 'ApplyEffect') return <></>
 
   const { target, effect } = node.data
   const modelKeys: string[] = Object.keys(assets.models)
+  const effectKeys: string[] = Object.keys(assets.effects)
+  const extensionVfxList: ExtensionVisualEffectEntry[] = listExtensionVisualEffects()
   const supportedTargets: StoryVisualEffectTargetType[] =
-    EDITOR_VISUAL_EFFECT_REGISTRY.getSupportedTargets(effect.type)
+    effect.type === 'Ext'
+      ? [
+          ...(extensionVfxList.find(
+            (entry: ExtensionVisualEffectEntry): boolean => entry.name === effect.name
+          )?.targets ?? ['Stage', 'Screen', 'Model'])
+        ]
+      : EDITOR_VISUAL_EFFECT_REGISTRY.getSupportedTargets(effect.type)
+  const selectedEffectOptionValue: string =
+    effect.type === 'Ext' ? `ext:${effect.name}` : effect.type
   const updateEffect = (patch: Partial<VisualEffectData>): void => {
     onValueChange([...path, 'effect'], { ...effect, ...patch })
+  }
+  // What the snippet places, with the project's default for the package where it sets nothing.
+  const effectivePlacement: EffectPlacement | null =
+    effect.type === 'Natsume' ? resolveEffectPlacement(effect, assets) : null
+  const savedPlacement: EffectPlacement | null =
+    effect.type === 'Natsume'
+      ? (assets.effects[effect.asset]?.placement ?? DEFAULT_EFFECT_PLACEMENT)
+      : null
+  const savePlacementAsDefault = (): void => {
+    if (effect.type !== 'Natsume' || !effectivePlacement) return
+    onSaveEffectPlacement(effect.asset, effectivePlacement)
   }
 
   return (
@@ -772,9 +831,28 @@ function EffectFields({
         <select
           aria-label={t('editor.effectTypeAria')}
           className="h-9 w-full rounded-md border bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
-          value={effect.type}
+          value={selectedEffectOptionValue}
           onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
-            const nextEffect: VisualEffectData = defaultVisualEffect(event.currentTarget.value)
+            const rawValue: string = event.currentTarget.value
+            if (rawValue.startsWith('ext:')) {
+              const extName: string = rawValue.slice(4)
+              const matched = extensionVfxList.find(
+                (entry: ExtensionVisualEffectEntry): boolean => entry.name === extName
+              )
+              const nextSupportedTargets: StoryVisualEffectTargetType[] = matched
+                ? [...matched.targets]
+                : ['Stage', 'Screen', 'Model']
+              const nextTarget = nextSupportedTargets.includes(target.type)
+                ? target
+                : defaultEffectTarget(nextSupportedTargets, modelKeys)
+              onValueChange(path, {
+                ...node.data,
+                effect: { type: 'Ext', name: extName, config: {} },
+                target: nextTarget
+              })
+              return
+            }
+            const nextEffect: VisualEffectData = defaultVisualEffect(rawValue, effectKeys[0])
             const nextSupportedTargets: StoryVisualEffectTargetType[] =
               EDITOR_VISUAL_EFFECT_REGISTRY.getSupportedTargets(nextEffect.type)
             const nextTarget = nextSupportedTargets.includes(target.type)
@@ -794,8 +872,168 @@ function EffectFields({
           <option value="TriangleParticles" disabled={modelKeys.length === 0}>
             {t('editor.effectTriangleParticles')}
           </option>
+          <option value="Natsume" disabled={effectKeys.length === 0}>
+            {t('editor.effectNatsume')}
+          </option>
+          {extensionVfxList.length > 0 ? (
+            <optgroup label={t('extensions.vfxGroupLabel')}>
+              {extensionVfxList.map(
+                (entry: ExtensionVisualEffectEntry): JSX.Element => (
+                  <option key={entry.name} value={`ext:${entry.name}`}>
+                    {entry.description ? `${entry.name} · ${entry.description}` : entry.name}
+                  </option>
+                )
+              )}
+            </optgroup>
+          ) : null}
+          {effect.type === 'Ext' &&
+          !extensionVfxList.some(
+            (entry: ExtensionVisualEffectEntry): boolean => entry.name === effect.name
+          ) ? (
+            <option value={`ext:${effect.name}`}>{effect.name}</option>
+          ) : null}
         </select>
       </FieldGroup>
+
+      {effect.type === 'Natsume' && (
+        <>
+          <FieldGroup label={t('editor.effectPackage')}>
+            <select
+              aria-label={t('editor.effectPackage')}
+              className="h-9 w-full rounded-md border bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              value={effect.asset}
+              onChange={(event: ChangeEvent<HTMLSelectElement>): void =>
+                updateEffect({ asset: event.currentTarget.value })
+              }
+            >
+              {!assets.effects[effect.asset] && (
+                <option value={effect.asset}>
+                  {t('editor.missingAsset', { key: effect.asset })}
+                </option>
+              )}
+              {effectKeys.map(
+                (key: string): JSX.Element => (
+                  <option key={key} value={key}>
+                    {getAssetOptionLabel(assets, 'effects', key)} · {key}
+                  </option>
+                )
+              )}
+            </select>
+          </FieldGroup>
+          <FieldGroup label={t('editor.effectPreset')}>
+            <select
+              aria-label={t('editor.effectPreset')}
+              className="h-9 w-full rounded-md border bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              value={effect.preset ?? ''}
+              onChange={(event: ChangeEvent<HTMLSelectElement>): void =>
+                updateEffect({
+                  preset:
+                    event.currentTarget.value === ''
+                      ? undefined
+                      : (event.currentTarget
+                          .value as (typeof NATSUME_PLACEMENT_PRESET_NAMES)[number])
+                })
+              }
+            >
+              <option value="">{t('editor.effectPresetPackage')}</option>
+              {NATSUME_PLACEMENT_PRESET_NAMES.map(
+                (name: (typeof NATSUME_PLACEMENT_PRESET_NAMES)[number]): JSX.Element => (
+                  <option key={name} value={name}>
+                    {t(NATSUME_PRESET_LABEL_KEYS[name])}
+                  </option>
+                )
+              )}
+            </select>
+          </FieldGroup>
+          <div className="grid grid-cols-2 gap-x-2 gap-y-4">
+            <EffectNumberField
+              label={t('editor.effectScale')}
+              value={effectivePlacement?.scale ?? 1}
+              min={0.1}
+              max={10}
+              step={0.1}
+              onChange={(scale: number): void => updateEffect({ scale })}
+              onBlur={onInputBlur}
+            />
+            <FieldGroup label={t('editor.effectSeed')}>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                <NumberInput
+                  value={effect.seed}
+                  min={0}
+                  max={4294967295}
+                  step={1}
+                  onValueChange={(seed: number): void => updateEffect({ seed: Math.round(seed) })}
+                  onBlur={onInputBlur}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-9"
+                  aria-label={t('editor.effectSeedRegenerate')}
+                  title={t('editor.effectSeedRegenerate')}
+                  onClick={(): void => updateEffect({ seed: randomEffectSeed() })}
+                >
+                  <Shuffle className="size-3.5" />
+                </Button>
+              </div>
+            </FieldGroup>
+            <EffectNumberField
+              label={t('editor.effectOffsetX')}
+              value={effectivePlacement?.offset.x ?? 0}
+              min={-2000}
+              max={2000}
+              step={10}
+              onChange={(x: number): void =>
+                updateEffect({ offset: { ...effectivePlacement!.offset, x } })
+              }
+              onBlur={onInputBlur}
+            />
+            <EffectNumberField
+              label={t('editor.effectOffsetY')}
+              value={effectivePlacement?.offset.y ?? 0}
+              min={-2000}
+              max={2000}
+              step={10}
+              onChange={(y: number): void =>
+                updateEffect({ offset: { ...effectivePlacement!.offset, y } })
+              }
+              onBlur={onInputBlur}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full"
+              disabled={isSamePlacement(effectivePlacement, savedPlacement)}
+              onClick={savePlacementAsDefault}
+            >
+              {t('editor.effectSaveDefault')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full"
+              disabled={
+                effect.preset === undefined &&
+                effect.scale === undefined &&
+                effect.offset === undefined
+              }
+              onClick={(): void =>
+                updateEffect({ preset: undefined, scale: undefined, offset: undefined })
+              }
+            >
+              {t('editor.effectUseDefault')}
+            </Button>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {t('editor.effectSaveDefaultHint')}
+            </p>
+          </div>
+        </>
+      )}
 
       {effect.type === 'Grayscale' && (
         <EffectNumberField
@@ -1000,7 +1238,7 @@ function EffectNumberField({
   )
 }
 
-function defaultVisualEffect(type: string): VisualEffectData {
+function defaultVisualEffect(type: string, effectKey?: string): VisualEffectData {
   switch (type) {
     case 'Blur':
       return { type: 'Blur', strength: 8, quality: 2, kernelSize: 5 }
@@ -1036,9 +1274,46 @@ function defaultVisualEffect(type: string): VisualEffectData {
       return { type: 'Hologram' }
     case 'TriangleParticles':
       return { type: 'TriangleParticles' }
+    case 'Natsume':
+      if (!effectKey) return { type: 'Grayscale', intensity: 1 }
+      return {
+        type: 'Natsume',
+        asset: effectKey,
+        seed: randomEffectSeed()
+      }
     default:
       return { type: 'Grayscale', intensity: 1 }
   }
+}
+
+function resolveEffectPlacement(
+  effect: Extract<VisualEffectData, { type: 'Natsume' }>,
+  assets: ProjectAssets
+): EffectPlacement {
+  const saved: EffectPlacement = assets.effects[effect.asset]?.placement ?? DEFAULT_EFFECT_PLACEMENT
+  return {
+    preset: effect.preset ?? saved.preset,
+    scale: effect.scale ?? saved.scale,
+    offset: {
+      x: effect.offset?.x ?? saved.offset.x,
+      y: effect.offset?.y ?? saved.offset.y
+    }
+  }
+}
+
+function isSamePlacement(a: EffectPlacement | null, b: EffectPlacement | null): boolean {
+  return (
+    a !== null &&
+    b !== null &&
+    a.preset === b.preset &&
+    a.scale === b.scale &&
+    a.offset.x === b.offset.x &&
+    a.offset.y === b.offset.y
+  )
+}
+
+function randomEffectSeed(): number {
+  return Math.floor(Math.random() * 2 ** 32)
 }
 
 function defaultEffectTarget(
@@ -1082,7 +1357,7 @@ function ParameterFields({
       <div className="space-y-3">
         {params.map(
           (param: ParameterAnimation, index: number): JSX.Element => (
-            <div key={`${param.paramId}-${index}`} className="space-y-2 rounded-md border p-2.5">
+            <div key={index} className="space-y-2 rounded-md border p-2.5">
               <div className="flex items-center gap-2">
                 <Input
                   aria-label={t('editor.parameterId')}
@@ -1195,6 +1470,7 @@ function NumberInput({
   onBlur: () => void
 }): JSX.Element {
   const editingRef = useRef<boolean>(false)
+  const dirtyRef = useRef<boolean>(false)
   const [draft, setDraft] = useState<string>((): string => numberToInputText(value))
 
   useEffect((): void => {
@@ -1212,6 +1488,12 @@ function NumberInput({
 
   function commitDraft(): void {
     editingRef.current = false
+    if (!dirtyRef.current) {
+      setDraft(numberToInputText(value))
+      onBlur()
+      return
+    }
+    dirtyRef.current = false
     const nextValue: number = Number(draft)
     if (!draft.trim() || !Number.isFinite(nextValue)) {
       setDraft(numberToInputText(value))
@@ -1236,9 +1518,11 @@ function NumberInput({
         className={cn('h-9 text-sm', suffix && 'pr-9')}
         onFocus={(): void => {
           editingRef.current = true
+          dirtyRef.current = false
         }}
         onChange={(event: ChangeEvent<HTMLInputElement>): void => {
           const nextDraft: string = event.currentTarget.value
+          dirtyRef.current = true
           setDraft(nextDraft)
           if (!nextDraft.trim()) return
 
@@ -1296,7 +1580,7 @@ export function EditorAssetInspector({
   onFileAssetChange: (
     kind: Exclude<ProjectAssetKind, 'models'>,
     key: string,
-    asset: BackgroundAsset | VoiceAsset
+    asset: BackgroundAsset | VoiceAsset | EffectAsset
   ) => void
   onRename: (selection: EditorAssetSelection, newKey: string) => void
   onDelete: (selection: EditorAssetSelection) => void
@@ -1360,8 +1644,8 @@ export function EditorAssetInspector({
             />
           ) : (
             <FileAssetFields
-              asset={asset as BackgroundAsset | VoiceAsset}
-              onChange={(nextAsset: BackgroundAsset | VoiceAsset): void =>
+              asset={asset as BackgroundAsset | VoiceAsset | EffectAsset}
+              onChange={(nextAsset: BackgroundAsset | VoiceAsset | EffectAsset): void =>
                 onFileAssetChange(
                   selectedAsset.kind as Exclude<ProjectAssetKind, 'models'>,
                   selectedAsset.key,
@@ -1472,8 +1756,8 @@ function FileAssetFields({
   asset,
   onChange
 }: {
-  asset: BackgroundAsset | VoiceAsset
-  onChange: (asset: BackgroundAsset | VoiceAsset) => void
+  asset: BackgroundAsset | VoiceAsset | EffectAsset
+  onChange: (asset: BackgroundAsset | VoiceAsset | EffectAsset) => void
 }): JSX.Element {
   const { t } = useTranslation()
   return (
@@ -1533,7 +1817,9 @@ function effectReferenceLabel(story: EditorStory, node: EditorAppliedEffect): st
     CRT: 'CRT',
     ColorOverlay: i18n.t('editor.effectColorOverlay'),
     Hologram: i18n.t('editor.effectHologram'),
-    TriangleParticles: i18n.t('editor.effectTriangleParticles')
+    TriangleParticles: i18n.t('editor.effectTriangleParticles'),
+    Natsume: i18n.t('editor.effectNatsume'),
+    Ext: node.data.effect.type === 'Ext' ? node.data.effect.name : 'Ext'
   }[node.data.effect.type]
   const targetLabel: string =
     node.data.target.type === 'Model'
@@ -1548,6 +1834,92 @@ function effectReferenceLabel(story: EditorStory, node: EditorAppliedEffect): st
       })
     : i18n.t('editor.unknownSnippet')
   return `${effectLabel} · ${targetLabel} · ${snippetLabel}`
+}
+
+function ExtensionSnippetInspector({
+  node,
+  onUpdateData
+}: {
+  node: Extract<EditorNode, { type: 'ext' }>
+  onUpdateData: (nextData: unknown) => void
+}): JSX.Element {
+  const { t } = useTranslation()
+  const handler = getExtensionSnippetHandler(node.extension, node.name)
+  const customMountRef = useRef<HTMLDivElement | null>(null)
+  const updateDataRef = useRef<(nextData: unknown) => void>(onUpdateData)
+  const nodeRef = useRef<Extract<EditorNode, { type: 'ext' }>>(node)
+
+  useLayoutEffect((): void => {
+    updateDataRef.current = onUpdateData
+    nodeRef.current = node
+  }, [onUpdateData, node])
+
+  useLayoutEffect((): (() => void) => {
+    const container: HTMLDivElement | null = customMountRef.current
+    if (!container || !handler?.mountInspector) return (): void => undefined
+    let cleanup: (() => void) | void
+    try {
+      cleanup = handler.mountInspector(container, {
+        snippet: nodeRef.current,
+        updateData: (nextData: unknown): void => updateDataRef.current(nextData)
+      })
+    } catch {
+      // Isolate extension inspector errors.
+    }
+    return (): void => {
+      try {
+        if (typeof cleanup === 'function') cleanup()
+      } catch {
+        // Ignore cleanup errors.
+      }
+      container.replaceChildren()
+    }
+  }, [handler, node.id])
+
+  const formattedData: string = useMemo((): string => {
+    try {
+      return JSON.stringify(node.data ?? {}, null, 2)
+    } catch {
+      return '{}'
+    }
+  }, [node.data])
+
+  return (
+    <div className="space-y-3">
+      {!handler ? (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-200">
+          <p className="font-medium">{t('extensions.missingSnippetTitle')}</p>
+          <p className="mt-1 opacity-90">{t('extensions.missingSnippetDescription')}</p>
+        </div>
+      ) : null}
+      <div className="space-y-1">
+        <p className="text-xs font-medium text-muted-foreground">
+          {t('extensions.extensionIdLabel')}
+        </p>
+        <p className="rounded-md border bg-muted/30 px-2.5 py-1.5 font-mono text-xs">
+          {node.extension}
+        </p>
+      </div>
+      <div className="space-y-1">
+        <p className="text-xs font-medium text-muted-foreground">
+          {t('extensions.snippetNameLabel')}
+        </p>
+        <p className="rounded-md border bg-muted/30 px-2.5 py-1.5 font-mono text-xs">{node.name}</p>
+      </div>
+      {handler?.mountInspector ? (
+        <div ref={customMountRef} data-ext-inspector={handler.qualifiedName} />
+      ) : (
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-muted-foreground">
+            {t('extensions.preservedDataLabel')}
+          </p>
+          <pre className="max-h-60 overflow-auto rounded-md border bg-muted/30 p-2.5 font-mono text-[11px] leading-5">
+            {formattedData}
+          </pre>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function noop(): void {}

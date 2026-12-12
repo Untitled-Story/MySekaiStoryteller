@@ -13,6 +13,8 @@ export {
   FiniteNumberSchema,
   EffectIdSchema,
   EffectTargetSchema,
+  ExtensionSnippetSchema,
+  ExtensionVisualEffectSchema,
   GrayscaleEffectSchema,
   HologramEffectSchema,
   HexColorSchema,
@@ -43,6 +45,7 @@ export {
   TalkSnippetSchema,
   TelopSnippetSchema,
   TriangleParticlesEffectSchema,
+  NatsumeEffectSchema,
   VisualEffectSchema,
   type AssetKeyData,
   type BlurEffectData,
@@ -51,12 +54,15 @@ export {
   type CurveData,
   type HexColorData,
   type EffectTargetData,
+  type ExtensionSnippetData,
+  type ExtensionVisualEffectData,
   type GrayscaleEffectData,
   type HologramEffectData,
   type LeafSnippetData,
   type LeafSnippetInput,
   type LayoutModeData,
   type MoveSpeedData,
+  type NatsumeEffectData,
   type OldFilmEffectData,
   type ParallelSnippetData,
   type ParallelSnippetInput,
@@ -104,11 +110,24 @@ export {
   StoryStatePrefixCache
 } from './reduceStory'
 export {
+  preloadStoryEffects,
   preloadStoryModels,
   StoryModelPreloadError,
+  type PreloadStoryEffectsOptions,
   type PreloadStoryModelsOptions
 } from './preload'
-export { createStoryScene, type CreateStorySceneOptions } from './scene'
+export {
+  DEFAULT_EFFECT_PLACEMENT,
+  StoryEffectLibrary,
+  StoryEffectPreloadError
+} from './natsume/library'
+export {
+  applyAndWaitModelFacial,
+  applyAndWaitModelMotion,
+  createStoryScene,
+  stopModelMotions,
+  type CreateStorySceneOptions
+} from './scene'
 export {
   createBuiltinSnippetRegistry,
   snippetRegistry,
@@ -149,6 +168,7 @@ export {
   type StoryLayers,
   type StoryModelAppearOptions,
   type StoryModelClearOptions,
+  type StoryModelDisplay,
   type StoryModelInstance,
   type StoryModelMoveOptions,
   type StoryModelParameterAnimation,
@@ -164,8 +184,24 @@ export {
   type StoryTelopOptions
 } from './types'
 export {
+  formatExtensionSnippetKey,
+  getExtensionSnippetHandler,
+  listExtensionSnippetHandlers,
+  listExtensionVisualEffects,
+  registerExtensionSnippetHandler,
+  registerExtensionVisualEffect,
+  subscribeStoryExtensionHooks,
+  type ExtensionSnippetHandler,
+  type ExtensionSnippetInspectorContext,
+  type ExtensionVisualEffectEntry
+} from './extensionHooks'
+export {
   createBuiltinVisualEffectRegistry,
   StoryVisualEffectManager,
   StoryVisualEffectRegistry,
+  type StoryVisualEffect,
+  type StoryVisualEffectContext,
+  type StoryVisualEffectFactory,
+  type StoryVisualEffectRegistration,
   type StoryVisualEffectTargetType
 } from './vfx'

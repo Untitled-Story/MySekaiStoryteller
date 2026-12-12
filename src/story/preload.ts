@@ -2,8 +2,11 @@ import type { Application } from 'pixi.js'
 import type { ModelRegistry } from '@/modelRegistry/schema'
 import type { ProjectAssets } from '@/project/assets'
 import { loadSekaiLive2DModel } from '@/lib/live2d'
-import type { ResolvedAsset, StoryModelInstance } from './types'
+import { loadStaticModel } from '@/lib/staticModel'
+import { isStaticModelEntry } from '@/modelRegistry/isStaticModelEntry'
+import type { ResolvedAsset, StoryModelDisplay, StoryModelInstance } from './types'
 import { resolveModelUrl } from './runtime'
+import { StoryEffectLibrary } from './natsume/library'
 
 export type PreloadStoryModelsOptions = {
   app: Application
@@ -24,14 +27,29 @@ export class StoryModelPreloadError extends Error {
     resolved: ResolvedAsset<ProjectAssets['models'][string]>,
     cause: unknown
   ) {
-    const message = cause instanceof Error ? cause.message : 'Live2D 模型加载失败'
-    super(`Live2D 模型加载失败: ${resolved.asset.name ?? resolved.asset.modelId}: ${message}`)
+    const message = cause instanceof Error ? cause.message : '模型加载失败'
+    super(`模型加载失败: ${resolved.asset.name ?? resolved.asset.modelId}: ${message}`)
     this.name = 'StoryModelPreloadError'
     this.modelKey = modelKey
     this.modelName = resolved.asset.name ?? resolved.asset.modelId
     this.modelUrl = resolved.url
     this.cause = cause
   }
+}
+
+export type PreloadStoryEffectsOptions = {
+  app: Application
+  projectPath: string
+  assets: ProjectAssets
+}
+
+/** The library is owned by the caller until it is handed to `createStoryRuntime`. */
+export function preloadStoryEffects({
+  app,
+  projectPath,
+  assets
+}: PreloadStoryEffectsOptions): Promise<StoryEffectLibrary> {
+  return StoryEffectLibrary.load(app, projectPath, assets)
 }
 
 export async function preloadStoryModels({
@@ -46,10 +64,14 @@ export async function preloadStoryModels({
       const resolved = resolveModelUrl(dataPath, assets, modelRegistry, modelKey)
 
       try {
-        const model = await loadSekaiLive2DModel(resolved.url, {
-          ticker: autoUpdate ? app.ticker : undefined,
-          autoUpdate
-        })
+        const entry: string | undefined = modelRegistry.models[resolved.asset.modelId]?.entry
+        const model: StoryModelDisplay =
+          entry && isStaticModelEntry(entry)
+            ? await loadStaticModel(resolved.url)
+            : await loadSekaiLive2DModel(resolved.url, {
+                ticker: autoUpdate ? app.ticker : undefined,
+                autoUpdate
+              })
 
         return {
           key: modelKey,
