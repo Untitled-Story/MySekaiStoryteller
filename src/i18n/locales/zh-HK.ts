@@ -720,6 +720,7 @@ export const zhHK: LocaleShape = {
     audioCodec: '音訊編碼器',
     engine: '編碼引擎',
     engineAuto: '自動選擇（優先 WebCodecs 零拷貝）',
+    engineAutoFfmpeg: '自動選擇（優先 FFmpeg）',
     engineWebCodecs: 'WebCodecs（GPU 直編）',
     engineFfmpeg: 'FFmpeg（GPU NV12 著色器 + 管道）',
     bitrateMbps: '目標位元率 (Mbps)',

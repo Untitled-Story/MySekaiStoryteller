@@ -44,6 +44,7 @@ import {
   coerceCodecsForContainer,
   computeRecommendedBitrateMbps,
   createDefaultExportConfig,
+  isWebKitBrowser,
   normalizeEvenDimension,
   normalizeExportFps,
   probeFfmpegCapabilities,
@@ -110,6 +111,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
 }: VideoExportDialogProps): JSX.Element {
   const { t } = useTranslation()
   const mobileRuntime: boolean = isMobileRuntime()
+  const prefersFfmpegAuto: boolean = !mobileRuntime && isWebKitBrowser()
 
   const [loadedProject, setLoadedProject] = useState<VideoExportProjectData | null>(
     (): VideoExportProjectData | null => projectData ?? null
@@ -651,7 +653,8 @@ export const VideoExportDialog = memo(function VideoExportDialog({
   }, [progress])
 
   const showFfmpegFallbackWarning: boolean = Boolean(
-    webCodecsSupport &&
+    !prefersFfmpegAuto &&
+      webCodecsSupport &&
       !webCodecsSupport.supported &&
       config.engineMode === 'auto' &&
       !mobileRuntime &&
@@ -947,7 +950,13 @@ export const VideoExportDialog = memo(function VideoExportDialog({
                         }
                         className="border-input bg-background h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
                       >
-                        <option value="auto">{t('videoExport.engineAuto')}</option>
+                        <option value="auto">
+                          {t(
+                            prefersFfmpegAuto
+                              ? 'videoExport.engineAutoFfmpeg'
+                              : 'videoExport.engineAuto'
+                          )}
+                        </option>
                         <option value="webcodecs">{t('videoExport.engineWebCodecs')}</option>
                         {!mobileRuntime && (
                           <option value="ffmpeg">{t('videoExport.engineFfmpeg')}</option>

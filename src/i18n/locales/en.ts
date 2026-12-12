@@ -749,6 +749,7 @@ export const en: LocaleShape = {
     audioCodec: 'Audio Codec',
     engine: 'Encoder Engine',
     engineAuto: 'Auto (Prefer WebCodecs Zero-Copy)',
+    engineAutoFfmpeg: 'Auto (Prefer FFmpeg)',
     engineWebCodecs: 'WebCodecs (GPU Direct)',
     engineFfmpeg: 'FFmpeg (GPU NV12 Shader + Pipe)',
     bitrateMbps: 'Target Bitrate (Mbps)',

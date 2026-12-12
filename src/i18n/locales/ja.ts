@@ -745,6 +745,7 @@ export const ja: typeof en = {
     audioCodec: 'オーディオコーデック',
     engine: 'エンコードエンジン',
     engineAuto: '自動（WebCodecs ゼロコピー優先）',
+    engineAutoFfmpeg: '自動（FFmpeg 優先）',
     engineWebCodecs: 'WebCodecs（GPU 直接エンコード）',
     engineFfmpeg: 'FFmpeg（GPU NV12 シェーダー + パイプ）',
     bitrateMbps: '目標ビットレート (Mbps)',

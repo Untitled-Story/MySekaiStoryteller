@@ -717,6 +717,7 @@ export const zhCN = {
     audioCodec: '音频编码器',
     engine: '编码后端',
     engineAuto: '自动选择（优先 WebCodecs 零拷贝）',
+    engineAutoFfmpeg: '自动选择（优先 FFmpeg）',
     engineWebCodecs: 'WebCodecs（GPU 直编）',
     engineFfmpeg: 'FFmpeg（GPU NV12 着色器 + 管道）',
     bitrateMbps: '目标码率 (Mbps)',
