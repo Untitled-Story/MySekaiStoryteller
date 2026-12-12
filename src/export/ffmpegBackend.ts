@@ -9,7 +9,7 @@ import {
 import { encodeAudioBufferToWav } from './audioTimeline'
 import { GlFramePacker } from './glNv12Packer'
 import { resolveChromaMode } from './presets'
-import type { FinishExportResponse, VideoExportConfig } from './types'
+import type { FinishExportResponse, StartExportResponse, VideoExportConfig } from './types'
 
 /** 单次 IPC 传输的目标载荷上限，决定「多少个 PBO 批次攒成一次 IPC」。 */
 const IPC_BATCH_BUDGET_BYTES: number = 100 * 1024 * 1024
@@ -64,7 +64,7 @@ export async function createFfmpegPipeline(params: {
   let sessionId: string | null = null
   let selectedEncoder: string | null = null
   try {
-    const startRes = await startExportSession({
+    const startRes: StartExportResponse = await startExportSession({
       mode: 'ffmpeg',
       container: config.container,
       videoCodec: config.videoCodec,
@@ -86,6 +86,9 @@ export async function createFfmpegPipeline(params: {
       )
     }
   } catch (error: unknown) {
+    if (sessionId) {
+      await abortExportSession(sessionId).catch((): void => undefined)
+    }
     packer.dispose()
     throw error
   }
@@ -186,13 +189,11 @@ export async function createFfmpegPipeline(params: {
       if (activeBufferIndex === lastDispatchedBufferIndex) {
         activeBufferIndex = (activeBufferIndex + 1) % batchBuffers.length
       }
-      // 重复指令依赖后端手里的「上一批」，因此必须先排空在飞批次，保证顺序与内容都对得上。
+      // 重复指令依赖后端手里的「上一批」，必须先排空在飞批次并等待本次 repeat 完成，
+      // 防止下一批并发 push 抢先写入管道并覆盖后端的 last_batch。
       await drainAllInFlight()
       if (aborted || !sessionId) return
-      const repeat: Promise<void> = repeatVideoBatch(session, 1).catch((err: unknown): void => {
-        if (inFlightError === null) inFlightError = err
-      })
-      inFlight.push(repeat)
+      await repeatVideoBatch(session, 1)
       lastDispatchedFrames = frames
       return
     }

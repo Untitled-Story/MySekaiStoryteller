@@ -290,48 +290,6 @@ export async function createWebCodecsPipeline(params: {
   let aborted: boolean = false
   let closed: boolean = false
 
-  const writable: WritableStream<StreamTargetChunk> = new WritableStream<StreamTargetChunk>({
-    write: async (chunk: StreamTargetChunk): Promise<void> => {
-      if (aborted) return
-      await writeExportChunk(session.sessionId, chunk.data, chunk.position)
-    }
-  })
-
-  const output: Output = new Output({
-    format: createFormatInstance(config.container),
-    target: new StreamTarget(writable, {
-      chunked: true,
-      chunkSize: isMobileRuntime() ? 1024 * 1024 : 4 * 1024 * 1024
-    })
-  })
-
-  const videoSource: CanvasSource = new CanvasSource(encodeCanvas, {
-    codec: mediabunnyCodec,
-    fullCodecString: support.codecString,
-    bitrate: Math.round(config.bitrateMbps * 1_000_000),
-    hardwareAcceleration: support.hardwareAcceleration,
-    ...(support.latencyMode ? { latencyMode: support.latencyMode } : {}),
-    alpha: config.transparentAlpha ? 'keep' : 'discard',
-    keyFrameInterval: 2
-  })
-  output.addVideoTrack(videoSource, { frameRate: config.fps })
-
-  let audioSource: AudioBufferSource | null = null
-  const audioCodec: AudioCodec = mapAudioCodec(effectiveAudioCodec)
-  if (hasAudioTrack) {
-    audioSource = new AudioBufferSource(
-      audioCodec === 'pcm-s16' ? { codec: audioCodec } : { codec: audioCodec, bitrate: 192_000 }
-    )
-    output.addAudioTrack(audioSource)
-  }
-
-  try {
-    await output.start()
-  } catch (error: unknown) {
-    await abortExportSession(session.sessionId).catch((): void => undefined)
-    throw error
-  }
-
   const dispose = (): void => {
     if (compositeCanvas) {
       compositeCanvas.width = 0
@@ -339,6 +297,51 @@ export async function createWebCodecsPipeline(params: {
       compositeCanvas = null
       compositeCtx = null
     }
+  }
+
+  let output: Output
+  let videoSource: CanvasSource
+  let audioSource: AudioBufferSource | null = null
+  try {
+    const writable: WritableStream<StreamTargetChunk> = new WritableStream<StreamTargetChunk>({
+      write: async (chunk: StreamTargetChunk): Promise<void> => {
+        if (aborted) return
+        await writeExportChunk(session.sessionId, chunk.data, chunk.position)
+      }
+    })
+
+    output = new Output({
+      format: createFormatInstance(config.container),
+      target: new StreamTarget(writable, {
+        chunked: true,
+        chunkSize: isMobileRuntime() ? 1024 * 1024 : 4 * 1024 * 1024
+      })
+    })
+
+    videoSource = new CanvasSource(encodeCanvas, {
+      codec: mediabunnyCodec,
+      fullCodecString: support.codecString,
+      bitrate: Math.round(config.bitrateMbps * 1_000_000),
+      hardwareAcceleration: support.hardwareAcceleration,
+      ...(support.latencyMode ? { latencyMode: support.latencyMode } : {}),
+      alpha: config.transparentAlpha ? 'keep' : 'discard',
+      keyFrameInterval: 2
+    })
+    output.addVideoTrack(videoSource, { frameRate: config.fps })
+
+    const audioCodec: AudioCodec = mapAudioCodec(effectiveAudioCodec)
+    if (hasAudioTrack) {
+      audioSource = new AudioBufferSource(
+        audioCodec === 'pcm-s16' ? { codec: audioCodec } : { codec: audioCodec, bitrate: 192_000 }
+      )
+      output.addAudioTrack(audioSource)
+    }
+
+    await output.start()
+  } catch (error: unknown) {
+    await abortExportSession(session.sessionId).catch((): void => undefined)
+    dispose()
+    throw error
   }
 
   return {
@@ -377,6 +380,9 @@ export async function createWebCodecsPipeline(params: {
         return await finishExportSession(session.sessionId, destinationPath, hasAudioTrack)
       } catch (error: unknown) {
         if (!aborted) {
+          if (!closed) {
+            await output.cancel().catch((): void => undefined)
+          }
           await abortExportSession(session.sessionId).catch((): void => undefined)
         }
         throw error

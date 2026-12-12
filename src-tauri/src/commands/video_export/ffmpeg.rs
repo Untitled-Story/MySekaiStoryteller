@@ -1,4 +1,6 @@
-use super::{FfmpegCapabilities, StartExportRequest};
+use super::FfmpegCapabilities;
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+use super::StartExportRequest;
 #[cfg(desktop)]
 use std::io::Read;
 #[cfg(windows)]

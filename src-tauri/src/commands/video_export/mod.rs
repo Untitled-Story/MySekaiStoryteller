@@ -16,13 +16,14 @@ use power::ExportActivityGuard;
 use serde::{Deserialize, Serialize};
 #[cfg(any(test, desktop))]
 use std::collections::BTreeMap;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 use tauri::ipc::Request;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 #[cfg(desktop)]
 use std::io::BufWriter;
@@ -65,31 +66,62 @@ impl VideoExportSessions {
     }
 }
 
+const STALE_EXPORT_DIR_MIN_AGE: Duration = Duration::from_secs(60);
+
 pub fn cleanup_stale_export_dirs(app: &AppHandle) {
     let Ok(root) = export_temp_root(app) else {
         return;
     };
+    let active_ids: HashSet<String> = app
+        .try_state::<VideoExportSessions>()
+        .and_then(|sessions| sessions.inner.lock().ok().map(|map| map.keys().cloned().collect()))
+        .unwrap_or_default();
     let Ok(entries) = fs::read_dir(&root) else {
         return;
     };
+    let now = SystemTime::now();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir()
-            && path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("vexp-"))
-        {
-            let _ = fs::remove_dir_all(&path);
+        if !path.is_dir() {
+            continue;
         }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("vexp-") || active_ids.contains(name) {
+            continue;
+        }
+        // Avoid racing with a freshly started export session.
+        if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+            if now
+                .duration_since(modified)
+                .map(|age| age < STALE_EXPORT_DIR_MIN_AGE)
+                .unwrap_or(true)
+            {
+                continue;
+            }
+        }
+        let _ = fs::remove_dir_all(&path);
     }
 }
 
-struct TempDirGuard(PathBuf);
+struct TempDirGuard(Option<PathBuf>);
+
+impl TempDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
 
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_dir_all(&path);
+        }
     }
 }
 
@@ -160,7 +192,7 @@ enum ExportSessionEntry {
 struct WebCodecsSession {
     session_dir: PathBuf,
     output_path: PathBuf,
-    file: File,
+    file: Option<File>,
     bytes_written: u64,
     _activity_guard: ExportActivityGuard,
 }
@@ -259,10 +291,12 @@ pub async fn export_start_session(
         expected_raw_frame_bytes(request.width, request.height, &request.pixel_format)?
     };
 
+    #[cfg(desktop)]
     let session_id_for_spawn = session_id.clone();
     let created = tauri::async_runtime::spawn_blocking(move || {
         fs::create_dir_all(&session_dir)
             .map_err(|error| format!("创建视频导出缓存目录失败: {error}"))?;
+        let mut temp_guard = TempDirGuard::new(session_dir.clone());
 
         match request.mode.as_str() {
             "webcodecs" => {
@@ -273,24 +307,21 @@ pub async fn export_start_session(
                     .read(true)
                     .write(true)
                     .open(&output_path)
-                    .map_err(|error| {
-                        let _ = fs::remove_dir_all(&session_dir);
-                        format!("创建导出临时文件失败: {error}")
-                    })?;
+                    .map_err(|error| format!("创建导出临时文件失败: {error}"))?;
 
                 let entry = ExportSessionEntry::WebCodecs(Arc::new(Mutex::new(WebCodecsSession {
                     session_dir: session_dir.clone(),
                     output_path,
-                    file,
+                    file: Some(file),
                     bytes_written: 0,
                     _activity_guard: ExportActivityGuard::acquire("Video export (WebCodecs)"),
                 })));
+                temp_guard.disarm();
                 Ok((entry, None))
             }
             "ffmpeg" => {
                 #[cfg(not(desktop))]
                 {
-                    let _ = fs::remove_dir_all(&session_dir);
                     Err("移动平台暂不支持 FFmpeg 后端，请使用 WebCodecs 引擎。".into())
                 }
 
@@ -298,13 +329,11 @@ pub async fn export_start_session(
                 {
                     let caps = probe_ffmpeg_sync(request.ffmpeg_path.as_deref());
                     if caps.custom_path_invalid {
-                        let _ = fs::remove_dir_all(&session_dir);
                         return Err("设置中指定的 FFmpeg 路径无效或不可执行。".into());
                     }
                     let executable_path = match caps.executable_path {
                         Some(path) => PathBuf::from(path),
                         None => {
-                            let _ = fs::remove_dir_all(&session_dir);
                             return Err(
                                 "未检测到可用的 FFmpeg 可执行文件，请在设置中配置路径。".into()
                             );
@@ -318,7 +347,6 @@ pub async fn export_start_session(
                         &caps.software_encoders,
                     )
                     .ok_or_else(|| {
-                        let _ = fs::remove_dir_all(&session_dir);
                         format!("当前 FFmpeg 未包含可用的 {} 编码器。", request.video_codec)
                     })?;
 
@@ -335,15 +363,13 @@ pub async fn export_start_session(
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped());
 
-                    let mut child = command.spawn().map_err(|error| {
-                        let _ = fs::remove_dir_all(&session_dir);
-                        format!("启动 FFmpeg 失败: {error}")
-                    })?;
+                    let mut child = command
+                        .spawn()
+                        .map_err(|error| format!("启动 FFmpeg 失败: {error}"))?;
 
                     let stdin = child.stdin.take().ok_or_else(|| {
                         let _ = child.kill();
                         let _ = child.wait();
-                        let _ = fs::remove_dir_all(&session_dir);
                         "无法打开 FFmpeg 标准输入管道".to_string()
                     })?;
                     let stderr = child.stderr.take();
@@ -367,7 +393,6 @@ pub async fn export_start_session(
                         .map_err(|error| {
                             let _ = child.kill();
                             let _ = child.wait();
-                            let _ = fs::remove_dir_all(&session_dir);
                             format!("创建 FFmpeg 写入线程失败: {error}")
                         })?;
 
@@ -398,13 +423,11 @@ pub async fn export_start_session(
                         last_batch_frames: 0,
                         _activity_guard: ExportActivityGuard::acquire("Video export (FFmpeg)"),
                     })));
+                    temp_guard.disarm();
                     Ok((entry, Some(selected_encoder)))
                 }
             }
-            other => {
-                let _ = fs::remove_dir_all(&session_dir);
-                Err(format!("不支持的视频导出模式: {other}"))
-            }
+            other => Err(format!("不支持的视频导出模式: {other}")),
         }
     })
     .await
@@ -460,20 +483,18 @@ pub async fn export_write_chunk(
         let mut session = session_arc
             .lock()
             .map_err(|_| "WebCodecs 导出会话锁已损坏".to_string())?;
+        let file = session
+            .file
+            .as_mut()
+            .ok_or_else(|| "导出临时文件句柄已关闭".to_string())?;
         if let Some(offset) = offset_header {
-            session
-                .file
-                .seek(SeekFrom::Start(offset))
+            file.seek(SeekFrom::Start(offset))
                 .map_err(|error| format!("定位输出文件偏移失败: {error}"))?;
         } else {
-            session
-                .file
-                .seek(SeekFrom::End(0))
+            file.seek(SeekFrom::End(0))
                 .map_err(|error| format!("定位输出文件末尾失败: {error}"))?;
         }
-        session
-            .file
-            .write_all(&bytes)
+        file.write_all(&bytes)
             .map_err(|error| format!("写入导出视频块失败: {error}"))?;
         let end_pos = offset_header
             .map(|offset| offset.saturating_add(bytes.len() as u64))
@@ -732,21 +753,31 @@ pub async fn export_finish_session(
 
     tauri::async_runtime::spawn_blocking(move || match entry {
         ExportSessionEntry::WebCodecs(arc) => {
-            let session = arc
-                .lock()
-                .map_err(|_| "WebCodecs 导出会话锁已损坏".to_string())?;
-            let _temp_guard = TempDirGuard(session.session_dir.clone());
-            session
-                .file
-                .sync_all()
-                .map_err(|error| format!("刷新导出缓存文件失败: {error}"))?;
-            let size = fs::metadata(&session.output_path)
+            let (session_dir, output_path, bytes_written) = {
+                let mut session = arc
+                    .lock()
+                    .map_err(|_| "WebCodecs 导出会话锁已损坏".to_string())?;
+                let dir = session.session_dir.clone();
+                let out = session.output_path.clone();
+                // Close the file handle before renaming/deleting on Windows (avoids ERROR_SHARING_VIOLATION).
+                if let Some(file) = session.file.take() {
+                    if let Err(error) = file.sync_all() {
+                        drop(file);
+                        let _ = fs::remove_dir_all(&dir);
+                        return Err(format!("刷新导出缓存文件失败: {error}"));
+                    }
+                    drop(file);
+                }
+                (dir, out, session.bytes_written)
+            };
+            let _temp_guard = TempDirGuard::new(session_dir);
+            let size = fs::metadata(&output_path)
                 .map(|m| m.len())
-                .unwrap_or(session.bytes_written);
+                .unwrap_or(bytes_written);
             if size == 0 {
                 return Err("导出的视频文件为空".into());
             }
-            move_picked_destination(&app, &destination_path, &session.output_path)?;
+            move_picked_destination(&app, &destination_path, &output_path)?;
             Ok(FinishExportResponse {
                 output_path: destination_path,
                 file_size_bytes: size,
@@ -757,7 +788,7 @@ pub async fn export_finish_session(
             let mut session = arc
                 .lock()
                 .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
-            let _temp_guard = TempDirGuard(session.session_dir.clone());
+            let _temp_guard = TempDirGuard::new(session.session_dir.clone());
             session.frame_tx.take();
 
             if !session.batch_queue.is_empty() {
@@ -880,7 +911,9 @@ pub async fn export_abort_session(
 fn cleanup_session(entry: ExportSessionEntry) {
     match entry {
         ExportSessionEntry::WebCodecs(arc) => {
-            if let Ok(session) = arc.lock() {
+            if let Ok(mut session) = arc.lock() {
+                // Close handle before removing directory so Windows does not fail with sharing violation.
+                drop(session.file.take());
                 let _ = fs::remove_dir_all(&session.session_dir);
             }
         }
