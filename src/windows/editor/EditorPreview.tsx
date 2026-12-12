@@ -97,6 +97,7 @@ export function EditorPreview({
   const engineLifecycleRef = useRef<Promise<void>>(Promise.resolve())
   const suspendedRef = useRef<boolean>(suspended)
   const deferredStartRef = useRef<(() => void) | null>(null)
+  const pausedBySuspendRef = useRef<StoryDispatcher | null>(null)
   const [engine, setEngine] = useState<PreviewEngine | null>(null)
   const [status, setStatus] = useState<PreviewStatus>('idle')
   const [message, setMessage] = useState<string>(() => t('editor.waitingPreview'))
@@ -445,13 +446,25 @@ export function EditorPreview({
       const dispatcher: StoryDispatcher | undefined = sessionRef.current?.dispatcher
       if (dispatcher && dispatcher.currentStatus === 'running') {
         dispatcher.pause()
+        pausedBySuspendRef.current = dispatcher
       }
       return
     }
     const deferredStart: (() => void) | null = deferredStartRef.current
     if (deferredStart) {
       deferredStartRef.current = null
+      pausedBySuspendRef.current = null
       deferredStart()
+      return
+    }
+    const suspendedDispatcher: StoryDispatcher | null = pausedBySuspendRef.current
+    pausedBySuspendRef.current = null
+    if (
+      suspendedDispatcher &&
+      suspendedDispatcher === sessionRef.current?.dispatcher &&
+      suspendedDispatcher.currentStatus === 'paused'
+    ) {
+      suspendedDispatcher.resume()
     }
   }, [suspended])
 
