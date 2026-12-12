@@ -506,7 +506,8 @@ export function VideoExportDialog({
     onOpenChange(nextOpen)
   }
 
-  const supportsAlpha: boolean = config.container === 'webm' || config.videoCodec === 'prores'
+  const supportsAlpha: boolean =
+    (config.container === 'webm' && config.videoCodec === 'vp9') || config.videoCodec === 'prores'
   // 只有 ProRes 系列能承载高于 4:2:0 的色度；H.264/HEVC/VP9/AV1 一律按 4:2:0 输出，
   // 提升档位只会成倍增加读回与 IPC 传输量而不会改善画质，因此控件置灰并显示实际生效档位。
   // 透明通道只能由 RGBA 承载，此时无论选哪档，实际都按 4:4:4 打包。

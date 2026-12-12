@@ -1185,4 +1185,76 @@ mod tests {
         let fhd_nv12_frame = expected_raw_frame_bytes(1920, 1080, "nv12").unwrap();
         assert_eq!(compute_pipe_queue_capacity(fhd_nv12_frame), 12);
     }
+
+    #[test]
+    fn validates_container_and_codec_combinations() {
+        let mut req = sample_request();
+        req.container = "mp4".to_string();
+        req.video_codec = "prores".to_string();
+        assert!(validate_export_request(&req).is_err());
+
+        req.container = "webm".to_string();
+        req.video_codec = "h264".to_string();
+        req.audio_codec = "opus".to_string();
+        assert!(validate_export_request(&req).is_err());
+
+        req.video_codec = "vp9".to_string();
+        req.audio_codec = "aac".to_string();
+        assert!(validate_export_request(&req).is_err());
+
+        req.audio_codec = "opus".to_string();
+        assert!(validate_export_request(&req).is_ok());
+    }
+
+    #[test]
+    fn builds_qsv_vaapi_aom_and_bt709_output_args_correctly() {
+        let mut req = sample_request();
+        req.pixel_format = "nv16".to_string();
+        req.container = "mov".to_string();
+        req.video_codec = "prores".to_string();
+        let prores_args =
+            build_ffmpeg_video_args(&req, "prores_videotoolbox", Path::new("/tmp/v.mov")).unwrap();
+        // Both input and output should carry BT.709 color tags for nv16
+        let colorspace_count = prores_args
+            .windows(2)
+            .filter(|w| *w == ["-colorspace", "bt709"])
+            .count();
+        assert_eq!(colorspace_count, 2);
+
+        let mut vaapi_req = sample_request();
+        vaapi_req.video_codec = "hevc".to_string();
+        let vaapi_args =
+            build_ffmpeg_video_args(&vaapi_req, "hevc_vaapi", Path::new("/tmp/v.mp4")).unwrap();
+        assert!(vaapi_args
+            .windows(2)
+            .any(|w| w == ["-init_hw_device", "vaapi=va:/dev/dri/renderD128"]));
+        assert!(vaapi_args
+            .windows(2)
+            .any(|w| w == ["-vf", "format=nv12,hwupload"]));
+        assert!(vaapi_args.windows(2).any(|w| w == ["-tag:v", "hvc1"]));
+
+        let qsv_args =
+            build_ffmpeg_video_args(&vaapi_req, "hevc_qsv", Path::new("/tmp/v.mp4")).unwrap();
+        assert!(qsv_args.windows(2).any(|w| w == ["-pix_fmt", "nv12"]));
+        assert!(qsv_args.windows(2).any(|w| w == ["-tag:v", "hvc1"]));
+
+        let mut aom_req = sample_request();
+        aom_req.video_codec = "av1".to_string();
+        aom_req.crf = Some(28);
+        let aom_args =
+            build_ffmpeg_video_args(&aom_req, "libaom-av1", Path::new("/tmp/v.mp4")).unwrap();
+        assert!(aom_args.windows(2).any(|w| w == ["-crf", "28"]));
+        assert!(aom_args.windows(2).any(|w| w == ["-b:v", "0"]));
+    }
+
+    #[test]
+    fn alpha_encoder_selection_rejects_av1_alpha() {
+        let hw = vec![];
+        let sw = vec!["libvpx-vp9".to_string(), "libsvtav1".to_string()];
+        assert_eq!(
+            select_ffmpeg_encoder("vp9", false, true, &hw, &sw).as_deref(),
+            Some("libvpx-vp9")
+        );
+        assert_eq!(select_ffmpeg_encoder("av1", false, true, &hw, &sw), None);
+    }
 }

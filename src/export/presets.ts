@@ -176,7 +176,8 @@ export function coerceCodecsForContainer(
   const nextAudio: ExportAudioCodec = allowedAudio.includes(audioCodec)
     ? audioCodec
     : allowedAudio[0]
-  const supportsAlpha: boolean = container === 'webm' || nextVideo === 'prores'
+  const supportsAlpha: boolean =
+    (container === 'webm' && nextVideo === 'vp9') || nextVideo === 'prores'
 
   return {
     videoCodec: nextVideo,

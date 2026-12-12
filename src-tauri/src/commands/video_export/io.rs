@@ -180,6 +180,30 @@ pub(super) fn validate_export_request(request: &StartExportRequest) -> Result<()
     ) {
         return Err(format!("不支持的音频编码格式: {}", request.audio_codec));
     }
+    let valid_video_for_container = match request.container.as_str() {
+        "mp4" => matches!(request.video_codec.as_str(), "auto" | "h264" | "hevc" | "av1"),
+        "webm" => matches!(request.video_codec.as_str(), "auto" | "vp9" | "av1"),
+        "mov" => matches!(request.video_codec.as_str(), "auto" | "hevc" | "h264" | "prores"),
+        _ => false,
+    };
+    if !valid_video_for_container {
+        return Err(format!(
+            "封装格式 {} 不支持视频编码 {}",
+            request.container, request.video_codec
+        ));
+    }
+    let valid_audio_for_container = match request.container.as_str() {
+        "mp4" => matches!(request.audio_codec.as_str(), "aac" | "opus" | "none"),
+        "webm" => matches!(request.audio_codec.as_str(), "opus" | "none"),
+        "mov" => matches!(request.audio_codec.as_str(), "aac" | "pcm_s16le" | "none"),
+        _ => false,
+    };
+    if !valid_audio_for_container {
+        return Err(format!(
+            "封装格式 {} 不支持音频编码 {}",
+            request.container, request.audio_codec
+        ));
+    }
     if request.mode == "webcodecs" {
         if request.pixel_format != "encoded" {
             return Err(format!(

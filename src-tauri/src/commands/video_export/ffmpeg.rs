@@ -2,7 +2,7 @@ use super::FfmpegCapabilities;
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 use super::StartExportRequest;
 #[cfg(desktop)]
-use std::io::Read;
+use std::io::{Read, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
@@ -10,10 +10,16 @@ use std::path::Path;
 #[cfg(desktop)]
 use std::path::PathBuf;
 #[cfg(desktop)]
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+#[cfg(desktop)]
+use std::time::{Duration, Instant};
 
 #[cfg(desktop)]
 const STDERR_CAPTURE_LIMIT_BYTES: usize = 64 * 1024;
+#[cfg(desktop)]
+const FFMPEG_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(desktop)]
+const FFMPEG_HW_ENCODER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 const KNOWN_HARDWARE_ENCODERS: &[&str] = &[
@@ -65,16 +71,15 @@ pub(super) fn probe_ffmpeg_sync(custom_path: Option<&str>) -> FfmpegCapabilities
 
     let (resolved, custom_path_invalid) = if let Some(custom) = trimmed_custom {
         let path = PathBuf::from(custom);
-        if is_executable_ffmpeg(&path) {
-            (Some(path), false)
-        } else {
-            (None, true)
+        match read_ffmpeg_version(&path) {
+            Some(version) => (Some((path, version)), false),
+            None => (None, true),
         }
     } else {
         (discover_system_ffmpeg(), false)
     };
 
-    let Some(executable) = resolved else {
+    let Some((executable, version)) = resolved else {
         return FfmpegCapabilities {
             available: false,
             executable_path: None,
@@ -85,13 +90,13 @@ pub(super) fn probe_ffmpeg_sync(custom_path: Option<&str>) -> FfmpegCapabilities
         };
     };
 
-    let version = read_ffmpeg_version(&executable);
-    let (hardware_encoders, software_encoders) = read_ffmpeg_encoders(&executable);
+    let (compiled_hw, software_encoders) = read_ffmpeg_encoders(&executable);
+    let hardware_encoders = filter_usable_hardware_encoders(&executable, compiled_hw);
 
     FfmpegCapabilities {
-        available: version.is_some(),
+        available: true,
         executable_path: Some(executable.to_string_lossy().into_owned()),
-        version,
+        version: Some(version),
         custom_path_invalid,
         hardware_encoders,
         software_encoders,
@@ -111,7 +116,7 @@ pub(super) fn probe_ffmpeg_sync(_custom_path: Option<&str>) -> FfmpegCapabilitie
 }
 
 #[cfg(desktop)]
-fn discover_system_ffmpeg() -> Option<PathBuf> {
+fn discover_system_ffmpeg() -> Option<(PathBuf, String)> {
     let bin_name = if cfg!(windows) {
         "ffmpeg.exe"
     } else {
@@ -121,8 +126,8 @@ fn discover_system_ffmpeg() -> Option<PathBuf> {
     if let Some(path_env) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_env) {
             let candidate = dir.join(bin_name);
-            if is_executable_ffmpeg(&candidate) {
-                return Some(candidate);
+            if let Some(version) = read_ffmpeg_version(&candidate) {
+                return Some((candidate, version));
             }
         }
     }
@@ -162,33 +167,80 @@ fn discover_system_ffmpeg() -> Option<PathBuf> {
         }
     }
 
-    well_known
-        .into_iter()
-        .find(|candidate| is_executable_ffmpeg(candidate))
+    for candidate in well_known {
+        if let Some(version) = read_ffmpeg_version(&candidate) {
+            return Some((candidate, version));
+        }
+    }
+    None
 }
 
 #[cfg(desktop)]
-fn is_executable_ffmpeg(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    configure_ffmpeg_command(path)
-        .arg("-version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
+fn run_command_with_timeout(
+    command: &mut Command,
+    stdin_payload: Option<&[u8]>,
+    timeout: Duration,
+) -> Option<Output> {
+    let mut child = command
+        .stdin(if stdin_payload.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .spawn()
+        .ok()?;
+    if let (Some(payload), Some(mut stdin)) = (stdin_payload, child.stdin.take()) {
+        let _ = stdin.write_all(payload);
+        drop(stdin);
+    }
+    let stdout_pipe = child.stdout.take();
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_handle.join();
+                return None;
+            }
+        }
+    };
+    let stdout = stdout_handle.join().unwrap_or_default();
+    Some(Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    })
 }
 
 #[cfg(desktop)]
 fn read_ffmpeg_version(path: &Path) -> Option<String> {
-    let output = configure_ffmpeg_command(path)
-        .arg("-version")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    if !path.is_file() {
+        return None;
+    }
+    let mut cmd = configure_ffmpeg_command(path);
+    cmd.arg("-version");
+    let output = run_command_with_timeout(&mut cmd, None, FFMPEG_PROBE_TIMEOUT)?;
     if !output.status.success() {
         return None;
     }
@@ -202,12 +254,9 @@ fn read_ffmpeg_version(path: &Path) -> Option<String> {
 
 #[cfg(desktop)]
 fn read_ffmpeg_encoders(path: &Path) -> (Vec<String>, Vec<String>) {
-    let Ok(output) = configure_ffmpeg_command(path)
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    else {
+    let mut cmd = configure_ffmpeg_command(path);
+    cmd.args(["-hide_banner", "-encoders"]);
+    let Some(output) = run_command_with_timeout(&mut cmd, None, FFMPEG_PROBE_TIMEOUT) else {
         return (Vec::new(), Vec::new());
     };
     if !output.status.success() {
@@ -215,6 +264,80 @@ fn read_ffmpeg_encoders(path: &Path) -> (Vec<String>, Vec<String>) {
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     parse_encoder_list(&stdout)
+}
+
+#[cfg(desktop)]
+fn filter_usable_hardware_encoders(executable: &Path, candidates: Vec<String>) -> Vec<String> {
+    if candidates.is_empty() {
+        return candidates;
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = candidates
+            .into_iter()
+            .map(|encoder| {
+                scope.spawn(move || {
+                    if probe_hardware_encoder_usable(executable, &encoder) {
+                        Some(encoder)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok().flatten())
+            .collect()
+    })
+}
+
+#[cfg(desktop)]
+fn probe_hardware_encoder_usable(executable: &Path, encoder: &str) -> bool {
+    const PROBE_WIDTH: usize = 256;
+    const PROBE_HEIGHT: usize = 256;
+    const NV12_FRAME_BYTES: usize = (PROBE_WIDTH * PROBE_HEIGHT * 3) / 2;
+
+    let mut cmd = configure_ffmpeg_command(executable);
+    cmd.args(["-hide_banner", "-loglevel", "error"]);
+    if encoder.ends_with("_vaapi") {
+        if !Path::new("/dev/dri/renderD128").exists() {
+            return false;
+        }
+        cmd.args([
+            "-init_hw_device",
+            "vaapi=va:/dev/dri/renderD128",
+            "-filter_hw_device",
+            "va",
+        ]);
+    }
+    cmd.args([
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "nv12",
+        "-video_size",
+        "256x256",
+        "-framerate",
+        "30",
+        "-i",
+        "pipe:0",
+        "-frames:v",
+        "1",
+    ]);
+    if encoder.ends_with("_vaapi") {
+        cmd.args(["-vf", "format=nv12,hwupload"]);
+    } else if encoder == "prores_videotoolbox" {
+        cmd.args(["-pix_fmt", "yuv422p10le"]);
+    } else {
+        cmd.args(["-pix_fmt", "nv12"]);
+    }
+    if encoder == "h264_videotoolbox" || encoder == "hevc_videotoolbox" {
+        cmd.args(["-allow_sw", "1"]);
+    }
+    cmd.args(["-c:v", encoder, "-f", "null", "-"]);
+    let frame = vec![0u8; NV12_FRAME_BYTES];
+    run_command_with_timeout(&mut cmd, Some(&frame), FFMPEG_HW_ENCODER_PROBE_TIMEOUT)
+        .is_some_and(|output| output.status.success())
 }
 
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
@@ -266,11 +389,14 @@ pub(super) fn select_ffmpeg_encoder(
                 None
             };
         }
-        return if has_sw("libvpx-vp9") {
-            Some("libvpx-vp9".to_string())
-        } else {
-            None
-        };
+        if requested_codec == "vp9" {
+            return if has_sw("libvpx-vp9") {
+                Some("libvpx-vp9".to_string())
+            } else {
+                None
+            };
+        }
+        return None;
     }
 
     let candidates: &[&str] = match requested_codec {
@@ -351,6 +477,18 @@ pub(super) fn build_ffmpeg_video_args(
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
         "error".to_string(),
+    ];
+
+    if encoder.ends_with("_vaapi") {
+        args.extend([
+            "-init_hw_device".to_string(),
+            "vaapi=va:/dev/dri/renderD128".to_string(),
+            "-filter_hw_device".to_string(),
+            "va".to_string(),
+        ]);
+    }
+
+    args.extend([
         "-f".to_string(),
         "rawvideo".to_string(),
         "-pixel_format".to_string(),
@@ -359,7 +497,7 @@ pub(super) fn build_ffmpeg_video_args(
         format!("{}x{}", request.width, request.height),
         "-framerate".to_string(),
         format_fps_arg(request.fps),
-    ];
+    ]);
 
     if request.pixel_format != "rgba" {
         args.extend([
@@ -532,12 +670,47 @@ pub(super) fn build_ffmpeg_video_args(
                 args.extend(["-b:v".to_string(), format!("{target_bitrate_kbps}k")]);
             }
         }
-        "libsvtav1" | "libaom-av1" => {
+        "libsvtav1" => {
             args.extend(["-pix_fmt".to_string(), "yuv420p".to_string()]);
             if let Some(crf) = request.crf {
                 args.extend(["-crf".to_string(), crf.to_string()]);
             } else {
                 args.extend(["-b:v".to_string(), format!("{target_bitrate_kbps}k")]);
+            }
+        }
+        "libaom-av1" => {
+            args.extend(["-pix_fmt".to_string(), "yuv420p".to_string()]);
+            if let Some(crf) = request.crf {
+                args.extend([
+                    "-crf".to_string(),
+                    crf.to_string(),
+                    "-b:v".to_string(),
+                    "0".to_string(),
+                ]);
+            } else {
+                args.extend(["-b:v".to_string(), format!("{target_bitrate_kbps}k")]);
+            }
+        }
+        "h264_qsv" | "hevc_qsv" | "av1_qsv" | "h264_amf" | "hevc_amf" | "av1_amf" => {
+            args.extend([
+                "-pix_fmt".to_string(),
+                "nv12".to_string(),
+                "-b:v".to_string(),
+                format!("{target_bitrate_kbps}k"),
+            ]);
+            if encoder == "hevc_qsv" || encoder == "hevc_amf" {
+                args.extend(["-tag:v".to_string(), "hvc1".to_string()]);
+            }
+        }
+        "h264_vaapi" | "hevc_vaapi" => {
+            args.extend([
+                "-vf".to_string(),
+                "format=nv12,hwupload".to_string(),
+                "-b:v".to_string(),
+                format!("{target_bitrate_kbps}k"),
+            ]);
+            if encoder == "hevc_vaapi" {
+                args.extend(["-tag:v".to_string(), "hvc1".to_string()]);
             }
         }
         _ => {
@@ -550,7 +723,7 @@ pub(super) fn build_ffmpeg_video_args(
         }
     }
 
-    if request.pixel_format == "nv12" {
+    if request.pixel_format != "rgba" {
         args.extend([
             "-color_range".to_string(),
             "tv".to_string(),

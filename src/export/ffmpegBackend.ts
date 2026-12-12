@@ -74,7 +74,7 @@ export async function createFfmpegPipeline(params: {
       height: config.height,
       fps: config.fps,
       bitrateKbps: Math.round(config.bitrateMbps * 1000),
-      crf: config.crf,
+      crf: !config.hardwareAccel && config.videoCodec !== 'prores' ? config.crf : undefined,
       hardwareAccel: config.hardwareAccel,
       ffmpegPath: config.ffmpegPath
     })
