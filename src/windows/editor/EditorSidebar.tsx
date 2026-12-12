@@ -67,7 +67,12 @@ import {
 } from './editorCatalog'
 import { formatNodeSummary } from './editorCatalog'
 import type { AddableSnippetType, EditorNode } from './editorDocument'
-import type { SnippetDropPlacement } from './editorTree'
+import {
+  resolveContextMoves,
+  type SnippetDropPlacement,
+  type StoryContextMoves,
+  type StoryMoveTarget
+} from './editorTree'
 import { useTranslation } from 'react-i18next'
 import {
   localizeAssetKind,
@@ -83,18 +88,6 @@ type StoryDropTarget = {
   indicatorNodeId: string
   indicatorPlacement: SnippetDropPlacement
   indicatorDepth: number
-}
-
-type StoryMoveTarget = {
-  nodeId: string
-  placement: SnippetDropPlacement
-}
-
-type StoryContextMoves = {
-  up: StoryMoveTarget | null
-  down: StoryMoveTarget | null
-  indent: StoryMoveTarget | null
-  outdent: StoryMoveTarget | null
 }
 
 export function EditorSidebar({
@@ -1028,39 +1021,6 @@ function resolveDropPlacement(
   return 'inside'
 }
 
-function resolveContextMoves(
-  nodes: readonly FlatTreeNode[],
-  source: FlatTreeNode
-): StoryContextMoves {
-  const siblingIndex: number | undefined = source.path.at(-1)
-  const parentPath: readonly number[] = source.path.slice(0, -1)
-  if (siblingIndex === undefined) {
-    return { up: null, down: null, indent: null, outdent: null }
-  }
-
-  const previousSibling: FlatTreeNode | undefined = findTreeNodeAtPath(nodes, [
-    ...parentPath,
-    siblingIndex - 1
-  ])
-  const nextSibling: FlatTreeNode | undefined = findTreeNodeAtPath(nodes, [
-    ...parentPath,
-    siblingIndex + 1
-  ])
-  const parent: FlatTreeNode | undefined =
-    parentPath.length > 0 ? findTreeNodeAtPath(nodes, parentPath) : undefined
-
-  return {
-    up: previousSibling ? { nodeId: previousSibling.node.id, placement: 'before' } : null,
-    down: nextSibling ? { nodeId: nextSibling.node.id, placement: 'after' } : null,
-    indent:
-      previousSibling?.node.type === 'Parallel'
-        ? { nodeId: previousSibling.node.id, placement: 'inside' }
-        : null,
-    outdent:
-      parent?.node.type === 'Parallel' ? { nodeId: parent.node.id, placement: 'after' } : null
-  }
-}
-
 function resolveOutdentTarget(
   clientX: number,
   treeBounds: DOMRect | undefined,
@@ -1139,13 +1099,6 @@ function pathsEqual(left: readonly number[], right: readonly number[]): boolean 
     left.length === right.length &&
     left.every((index: number, depth: number): boolean => index === right[depth])
   )
-}
-
-function findTreeNodeAtPath(
-  nodes: readonly FlatTreeNode[],
-  path: readonly number[]
-): FlatTreeNode | undefined {
-  return nodes.find((candidate: FlatTreeNode): boolean => pathsEqual(candidate.path, path))
 }
 
 function findLastTreeNode(
