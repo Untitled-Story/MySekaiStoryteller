@@ -480,6 +480,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     })
     markStage('renderFinished')
     await waitForPaint()
+    throwIfAborted(signal)
 
     const mixedAudio: AudioBuffer | null = hasAudioTrack
       ? await mixAudioEventsToBuffer(audioEvents, decodedVoices, totalVideoDurationMs)
