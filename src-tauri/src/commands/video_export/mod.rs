@@ -20,11 +20,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::ipc::Request;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(desktop)]
 use std::io::BufWriter;
@@ -48,28 +48,43 @@ const WRITER_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 #[cfg(desktop)]
 const MAX_REPEAT_BATCH_COUNT: u32 = 100_000;
 
+const FINISH_STATE_RUNNING: u8 = 0;
+const FINISH_STATE_CANCELLED: u8 = 1;
+const FINISH_STATE_COMMITTING: u8 = 2;
+const EXPORT_COMMITTING_EVENT: &str = "video-export-committing";
+
+/// Cancel and commit race on one atomic so exactly one of them wins.
 #[derive(Default)]
 struct FinishCancelState {
-    cancelled: AtomicBool,
-    committing: AtomicBool,
+    state: AtomicU8,
 }
 
 impl FinishCancelState {
     fn request_cancel(&self) -> bool {
-        if self.committing.load(Ordering::Acquire) {
-            return false;
+        match self.state.compare_exchange(
+            FINISH_STATE_RUNNING,
+            FINISH_STATE_CANCELLED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => true,
+            Err(current) => current == FINISH_STATE_CANCELLED,
         }
-        self.cancelled.store(true, Ordering::Release);
-        true
     }
 
     fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.state.load(Ordering::Acquire) == FINISH_STATE_CANCELLED
     }
 
     fn try_enter_commit(&self) -> bool {
-        self.committing.store(true, Ordering::Release);
-        !self.cancelled.load(Ordering::Acquire)
+        self.state
+            .compare_exchange(
+                FINISH_STATE_RUNNING,
+                FINISH_STATE_COMMITTING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
     }
 }
 
@@ -857,21 +872,25 @@ pub async fn export_finish_session(
         return Err("导出路径不能为空".into());
     }
 
+    let finish_cancel = Arc::new(FinishCancelState::default());
+    // Register in `finishing` while still holding the session map lock so an abort never
+    // finds the session in neither table.
     let entry = {
         let mut map = sessions
             .inner
             .lock()
             .map_err(|_| "视频导出会话锁已损坏".to_string())?;
-        map.remove(&session_id)
-            .ok_or_else(|| "视频导出会话不存在或已被取消".to_string())?
+        let entry = map
+            .remove(&session_id)
+            .ok_or_else(|| "视频导出会话不存在或已被取消".to_string())?;
+        if let Ok(mut finishing) = sessions.finishing.lock() {
+            finishing.insert(session_id.clone(), Arc::clone(&finish_cancel));
+        }
+        entry
     };
-
-    let finish_cancel = Arc::new(FinishCancelState::default());
-    if let Ok(mut finishing) = sessions.finishing.lock() {
-        finishing.insert(session_id.clone(), Arc::clone(&finish_cancel));
-    }
     let finishing_registry = Arc::clone(&sessions.finishing);
     let session_id_for_cleanup = session_id.clone();
+    let session_id_for_event = session_id.clone();
 
     struct FinishingGuard {
         registry: Arc<Mutex<HashMap<String, Arc<FinishCancelState>>>>,
@@ -921,6 +940,7 @@ pub async fn export_finish_session(
                 if !finish_cancel.try_enter_commit() {
                     return Err("视频导出已取消".into());
                 }
+                let _ = app.emit(EXPORT_COMMITTING_EVENT, &session_id_for_event);
                 move_picked_destination(&app, &destination_path, &output_path)?;
                 Ok(FinishExportResponse {
                     output_path: destination_path,
@@ -1074,6 +1094,7 @@ pub async fn export_finish_session(
                 if !finish_cancel.try_enter_commit() {
                     return Err("视频导出已取消".into());
                 }
+                let _ = app.emit(EXPORT_COMMITTING_EVENT, &session_id_for_event);
 
                 move_picked_destination(&app, &destination_path, source_file)?;
 

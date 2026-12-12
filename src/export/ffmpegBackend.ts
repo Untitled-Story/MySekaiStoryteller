@@ -1,3 +1,4 @@
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   abortExportSession,
   finishExportSession,
@@ -315,6 +316,7 @@ export async function createFfmpegPipeline(params: {
         throw new Error('FFmpeg export session is not initialized')
       }
       const activeSignal: AbortSignal | undefined = options?.signal ?? signal
+      let unlistenCommitting: UnlistenFn | null = null
       try {
         throwIfCancelled(activeSignal)
         await packer.flushBatchDirect(getBatchDestination, handleBatchWritten)
@@ -336,7 +338,18 @@ export async function createFfmpegPipeline(params: {
         throwIfCancelled(activeSignal)
         // Keep the abort listener active through `finishExportSession` because the native side
         // still drains FFmpeg's encoder and muxes audio; Rust checks cancellation until the
-        // final destination commit and ignores late aborts once committing starts.
+        // final destination commit and ignores late aborts once committing starts. Rust emits
+        // an event at that point so the UI can lock cancellation.
+        const finishingSessionId: string = sessionId
+        unlistenCommitting = await listen<string>(
+          'video-export-committing',
+          (event: { payload: string }): void => {
+            if (event.payload !== finishingSessionId || finished) return
+            finished = true
+            detachAbortListener()
+            options?.onCommitting?.()
+          }
+        )
         const response: FinishExportResponse = await finishExportSession(
           sessionId,
           destinationPath,
@@ -351,6 +364,7 @@ export async function createFfmpegPipeline(params: {
         }
         throw error
       } finally {
+        unlistenCommitting?.()
         dispose()
       }
     },
