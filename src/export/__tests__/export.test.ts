@@ -240,6 +240,24 @@ test('estimateStoryDurationMs accounts for talk UI open, voice duration, paralle
   }
   // 200 showBg + 3 visible chars ('H','i','!') * 70 = 410ms
   assert.equal(estimateStoryDurationMs(richStory), 410)
+
+  // Pathological unmatched closing tags must stay linear-time and preserve literal text
+  const unmatchedContent: string = `${'[color=#fff]'.repeat(10000)}${'[/size]'.repeat(10000)}`
+  const unmatchedStory: StoryData = {
+    version: 1,
+    snippets: [
+      {
+        type: 'Talk',
+        delay: 0,
+        data: {
+          speaker: 'Ichika',
+          content: unmatchedContent
+        }
+      }
+    ]
+  }
+  // 10000 literal '[/size]' tokens = 70000 chars * 70ms + 200ms showBg
+  assert.equal(estimateStoryDurationMs(unmatchedStory), 200 + 70000 * 70)
 })
 
 test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and re-asserts lip-sync', async () => {
