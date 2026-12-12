@@ -24,6 +24,12 @@
 - 支持 Parallel 并行片段，让多个动画同时进行
 - 拖拽调整片段顺序
 - 支持唇形同步
+- 对话文本支持颜色与字号标记
+- 视觉特效，包括基于 Natsume 的特效包（`.msfx`）
+- 扩展（`.mssx`）：可添加页面、片段、特效与命令，详见[扩展开发指南](docs/extension-development.md)
+- 视频导出：MP4、WebM、MOV（H.264、HEVC、VP9、AV1、ProRes），支持混入音频，可选 WebCodecs 或 FFmpeg 引擎
+- 内置 Live2D 模型下载
+- 分步新手引导；界面支持 English、日本語、简体中文、繁體中文
 - 编辑器内实时预览；独立播放器窗口完整放映
 
 ## 下载
@@ -45,7 +51,7 @@
 
 ## 开发
 
-需要 Node.js 22、pnpm 10、Rust，以及 [Tauri v2 对应平台的系统依赖](https://v2.tauri.app/start/prerequisites/)。
+需要 Node.js 22.15+、pnpm 10、Rust，以及 [Tauri v2 对应平台的系统依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
 pnpm install
@@ -55,6 +61,7 @@ pnpm tauri dev
 常用检查命令：
 
 ```bash
+pnpm test
 pnpm typecheck
 pnpm lint
 pnpm build

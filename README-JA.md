@@ -24,6 +24,12 @@ MySekaiStorytellerでは、Live2Dモデル、背景、ボイス、トランジ�
 - Parallelスニペットによる複数アニメーションの同時実行
 - ドラッグ＆ドロップによるスニペットの並べ替え
 - リップシンクに対応
+- 会話テキストの色とサイズのマークアップ
+- Natsumeベースのエフェクトパッケージ（`.msfx`）を含むビジュアルエフェクト
+- ページ、スニペット、エフェクト、コマンドを追加できる拡張機能（`.mssx`）。詳しくは[拡張機能開発ガイド](docs/extension-development.md)（中国語）を参照
+- MP4、WebM、MOVへの動画書き出し（H.264、HEVC、VP9、AV1、ProRes）。音声のミックスに対応し、WebCodecsまたはFFmpegを選択可能
+- Live2Dモデルのダウンロード機能を内蔵
+- ステップ式のオンボーディングツアー。UIは English、日本語、简体中文、繁體中文に対応
 - エディター内でのリアルタイムプレビューと、専用プレイヤーウィンドウでの通し再生
 
 ## ダウンロード
@@ -45,7 +51,7 @@ MySekaiStorytellerでは、Live2Dモデル、背景、ボイス、トランジ�
 
 ## 開発
 
-Node.js 22、pnpm 10、Rust、およびお使いのプラットフォーム向けの[Tauri v2システム依存関係](https://v2.tauri.app/start/prerequisites/)が必要です。
+Node.js 22.15以上、pnpm 10、Rust、およびお使いのプラットフォーム向けの[Tauri v2システム依存関係](https://v2.tauri.app/start/prerequisites/)が必要です。
 
 ```bash
 pnpm install
@@ -55,6 +61,7 @@ pnpm tauri dev
 主なチェックコマンド：
 
 ```bash
+pnpm test
 pnpm typecheck
 pnpm lint
 pnpm build
