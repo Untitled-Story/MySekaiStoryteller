@@ -107,7 +107,3 @@ pnpm tauri android build --apk --target aarch64
 
 - ソースコード：[GNU GPL v3.0](LICENSE)
 - 本プロジェクトが所有する素材およびプロジェクトの出力物：[POMOLA](POMOLA.md)
-
-## 支援
-
-開発を支援していただける場合は、[愛発電（Afdian）](https://afdian.com/a/devguangchen)をご利用ください。ご支援の有無にかかわらず、本プロジェクトに関心を寄せていただきありがとうございます。
