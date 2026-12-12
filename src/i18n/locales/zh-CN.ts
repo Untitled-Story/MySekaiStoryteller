@@ -747,6 +747,8 @@ export const zhCN = {
     fileTypeWebm: 'WebM 视频',
     fileTypeMov: 'QuickTime MOV 视频',
     chooseDestinationFailed: '打开视频保存路径选择框失败。',
+    savedToGallery: '已保存到相册的“影片/MySekaiStoryteller”文件夹。',
+    createGalleryFailed: '无法在相册中创建视频文件。',
     startExport: '开始渲染导出',
     cancelExport: '取消导出',
     cancelling: '正在取消…',

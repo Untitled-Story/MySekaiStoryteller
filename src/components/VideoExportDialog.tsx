@@ -10,6 +10,12 @@ import {
 } from 'react'
 import type { TFunction } from 'i18next'
 import { save } from '@/lib/dialog'
+import {
+  canSaveToGallery,
+  createGalleryVideo,
+  discardGalleryVideo,
+  publishGalleryVideo
+} from '@/lib/videoGallery'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import {
   AlertCircle,
@@ -76,6 +82,7 @@ import {
   findMatchingResolutionPreset,
   formatExportError,
   getAudioCodecLabel,
+  CONTAINER_MIME_TYPES,
   getContainerFileFilter,
   getContainerLabel,
   getPresetLabel,
@@ -530,19 +537,36 @@ export const VideoExportDialog = memo(function VideoExportDialog({
       t
     )
     let destination: string | null = null
+    // On Android the video goes straight into the gallery: the system save dialog may hold back its result
+    // until the app is next brought to the foreground, which left the export waiting with a grey button.
+    const galleryExport: boolean = canSaveToGallery()
+    let galleryUri: string | null = null
     try {
-      destination = await save({
-        title: t('videoExport.saveTitle'),
-        defaultPath: `${loadedProject.projectName}.${finalConfig.container}`,
-        // No wildcard fallback filter here: on Android the save dialog then never hands its result back, and
-        // the export waits on "choosing a destination" with a grey button.
-        filters: [filter]
-      })
+      if (galleryExport) {
+        galleryUri = createGalleryVideo(
+          `${loadedProject.projectName}.${finalConfig.container}`,
+          CONTAINER_MIME_TYPES[finalConfig.container]
+        )
+        if (!galleryUri) throw new Error('Could not create the gallery entry')
+        destination = galleryUri
+      } else {
+        destination = await save({
+          title: t('videoExport.saveTitle'),
+          defaultPath: `${loadedProject.projectName}.${finalConfig.container}`,
+          filters: [filter]
+        })
+      }
     } catch {
       exportStartingRef.current = false
       if (mountedRef.current) {
         setPickingDestination(false)
-        setErrorMessage(t('videoExport.chooseDestinationFailed'))
+        setErrorMessage(
+          t(
+            galleryExport
+              ? 'videoExport.createGalleryFailed'
+              : 'videoExport.chooseDestinationFailed'
+          )
+        )
         setStatus('failed')
       }
       return
@@ -585,11 +609,13 @@ export const VideoExportDialog = memo(function VideoExportDialog({
           }
         }
       })
+      if (galleryUri) publishGalleryVideo(galleryUri)
       if (mountedRef.current) {
         setResult(exportResult)
         setStatus('completed')
       }
     } catch (error: unknown) {
+      if (galleryUri) discardGalleryVideo(galleryUri)
       if (!mountedRef.current) return
       if (error instanceof StoryAbortError || controller.signal.aborted) {
         setStatus('cancelled')

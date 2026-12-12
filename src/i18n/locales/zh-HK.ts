@@ -750,6 +750,8 @@ export const zhHK: LocaleShape = {
     fileTypeWebm: 'WebM 影片',
     fileTypeMov: 'QuickTime MOV 影片',
     chooseDestinationFailed: '無法開啟影片儲存對話框。',
+    savedToGallery: '已儲存到相簿的「影片/MySekaiStoryteller」資料夾。',
+    createGalleryFailed: '無法在相簿中建立影片檔案。',
     startExport: '開始算繪匯出',
     cancelExport: '取消匯出',
     cancelling: '正在取消…',

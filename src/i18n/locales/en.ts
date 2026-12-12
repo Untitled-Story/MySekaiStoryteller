@@ -782,6 +782,8 @@ export const en: LocaleShape = {
     fileTypeWebm: 'WebM Video',
     fileTypeMov: 'QuickTime MOV Video',
     chooseDestinationFailed: 'Failed to open save dialog.',
+    savedToGallery: 'Saved to Movies/MySekaiStoryteller in your gallery.',
+    createGalleryFailed: 'Could not create the video in your gallery.',
     startExport: 'Start Export',
     cancelExport: 'Cancel Export',
     cancelling: 'Cancelling…',

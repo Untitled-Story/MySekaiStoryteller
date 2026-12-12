@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import { AlertCircle, CheckCircle2, LoaderCircle, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { VideoExportProgress, VideoExportResult } from '@/export'
+import { isGalleryVideoUri } from '@/lib/videoGallery'
 import { formatDurationMs, formatFileSize, getPhaseText, type ExportStatus } from './helpers'
 
 export type VideoExportProgressPanelProps = {
@@ -104,7 +105,9 @@ export function VideoExportProgressPanel({
             })}
           </div>
           <div className="line-clamp-3 break-all text-xs opacity-75" title={result.outputPath}>
-            {result.outputPath}
+            {isGalleryVideoUri(result.outputPath)
+              ? t('videoExport.savedToGallery')
+              : result.outputPath}
           </div>
         </div>
       )}
