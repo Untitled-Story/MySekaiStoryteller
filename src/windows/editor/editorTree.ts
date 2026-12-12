@@ -1,3 +1,4 @@
+import type { FlatTreeNode } from './editorCatalog'
 import type { EditorNode, EditorStory } from './editorDocument'
 
 export type SnippetDropPlacement = 'before' | 'inside' | 'after'
@@ -125,4 +126,68 @@ function containsNode(node: EditorNode, id: string | null): boolean {
   return node.snippets.some(
     (child: EditorNode): boolean => child.id === id || containsNode(child, id)
   )
+}
+
+export type StoryMoveTarget = {
+  nodeId: string
+  placement: SnippetDropPlacement
+}
+
+export type StoryContextMoves = {
+  up: StoryMoveTarget | null
+  down: StoryMoveTarget | null
+  indent: StoryMoveTarget | null
+  outdent: StoryMoveTarget | null
+}
+
+export function resolveContextMoves(
+  nodes: readonly FlatTreeNode[],
+  source: FlatTreeNode
+): StoryContextMoves {
+  const siblingIndex: number | undefined = source.path.at(-1)
+  const parentPath: readonly number[] = source.path.slice(0, -1)
+  if (siblingIndex === undefined) {
+    return { up: null, down: null, indent: null, outdent: null }
+  }
+
+  const previousSibling: FlatTreeNode | undefined = findTreeNodeAtPath(nodes, [
+    ...parentPath,
+    siblingIndex - 1
+  ])
+  const nextSibling: FlatTreeNode | undefined = findTreeNodeAtPath(nodes, [
+    ...parentPath,
+    siblingIndex + 1
+  ])
+  const parent: FlatTreeNode | undefined =
+    parentPath.length > 0 ? findTreeNodeAtPath(nodes, parentPath) : undefined
+
+  return {
+    up: previousSibling ? { nodeId: previousSibling.node.id, placement: 'before' } : null,
+    down: nextSibling ? { nodeId: nextSibling.node.id, placement: 'after' } : null,
+    indent:
+      previousSibling?.node.type === 'Parallel'
+        ? { nodeId: previousSibling.node.id, placement: 'inside' }
+        : null,
+    outdent:
+      parent?.node.type === 'Parallel' ? { nodeId: parent.node.id, placement: 'after' } : null
+  }
+}
+
+const nodesByPathCache = new WeakMap<readonly FlatTreeNode[], Map<string, FlatTreeNode>>()
+
+/** Looks a node up by its path. The index is built once per `nodes` array, so a render that resolves every row stays linear. */
+function findTreeNodeAtPath(
+  nodes: readonly FlatTreeNode[],
+  path: readonly number[]
+): FlatTreeNode | undefined {
+  let index: Map<string, FlatTreeNode> | undefined = nodesByPathCache.get(nodes)
+  if (!index) {
+    index = new Map<string, FlatTreeNode>()
+    for (const candidate of nodes) {
+      const key: string = candidate.path.join('.')
+      if (!index.has(key)) index.set(key, candidate)
+    }
+    nodesByPathCache.set(nodes, index)
+  }
+  return index.get(path.join('.'))
 }

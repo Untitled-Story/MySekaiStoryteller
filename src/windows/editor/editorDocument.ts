@@ -123,8 +123,26 @@ export function editorHistoryReducer(
   }
 }
 
+const storyComparisonCache = new WeakMap<EditorStory, WeakMap<EditorStory, boolean>>()
+
+/**
+ * Compares two stories by content. Stories are replaced rather than edited in place, so the answer for a pair
+ * of story objects never changes and is remembered: the editor asks about the same pair on every render.
+ */
 export function storiesEqual(left: EditorStory, right: EditorStory): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
+  if (left === right) return true
+
+  let cachedForLeft: WeakMap<EditorStory, boolean> | undefined = storyComparisonCache.get(left)
+  if (!cachedForLeft) {
+    cachedForLeft = new WeakMap<EditorStory, boolean>()
+    storyComparisonCache.set(left, cachedForLeft)
+  }
+  const cached: boolean | undefined = cachedForLeft.get(right)
+  if (cached !== undefined) return cached
+
+  const equal: boolean = JSON.stringify(left) === JSON.stringify(right)
+  cachedForLeft.set(right, equal)
+  return equal
 }
 
 export function findEditorNode(story: EditorStory, id: string | null): EditorNode | null {
