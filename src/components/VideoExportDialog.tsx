@@ -573,6 +573,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
     }
 
     if (!destination || !mountedRef.current || !openRef.current) {
+      if (galleryUri) discardGalleryVideo(galleryUri)
       exportStartingRef.current = false
       if (mountedRef.current) {
         setPickingDestination(false)
@@ -609,7 +610,9 @@ export const VideoExportDialog = memo(function VideoExportDialog({
           }
         }
       })
-      if (galleryUri) publishGalleryVideo(galleryUri)
+      if (galleryUri && !publishGalleryVideo(galleryUri)) {
+        throw new Error('Could not publish the gallery entry')
+      }
       if (mountedRef.current) {
         setResult(exportResult)
         setStatus('completed')

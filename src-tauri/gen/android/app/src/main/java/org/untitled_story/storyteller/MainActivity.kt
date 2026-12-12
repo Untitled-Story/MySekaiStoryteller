@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -108,6 +109,7 @@ class MainActivity : TauriActivity() {
           .insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
           ?.toString() ?: ""
       } catch (error: Exception) {
+        Log.w(LOG_TAG, "createVideo failed", error)
         ""
       }
     }
@@ -115,10 +117,12 @@ class MainActivity : TauriActivity() {
     /** Makes a finished entry visible to the gallery. */
     @JavascriptInterface
     fun publishVideo(uri: String): Boolean {
+      val target: Uri = pendingVideoUri(uri) ?: return false
       return try {
         val values = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-        activity.contentResolver.update(Uri.parse(uri), values, null, null) > 0
+        activity.contentResolver.update(target, values, PENDING_ONLY, null) > 0
       } catch (error: Exception) {
+        Log.w(LOG_TAG, "publishVideo failed", error)
         false
       }
     }
@@ -126,11 +130,31 @@ class MainActivity : TauriActivity() {
     /** Removes an entry whose export did not finish. */
     @JavascriptInterface
     fun discardVideo(uri: String): Boolean {
+      val target: Uri = pendingVideoUri(uri) ?: return false
       return try {
-        activity.contentResolver.delete(Uri.parse(uri), null, null) > 0
+        activity.contentResolver.delete(target, PENDING_ONLY, null) > 0
       } catch (error: Exception) {
+        Log.w(LOG_TAG, "discardVideo failed", error)
         false
       }
+    }
+
+    /**
+     * Only MediaStore video rows that are still pending can be published or discarded, so page scripts cannot
+     * point these calls at other content providers or at media that is already in the gallery.
+     */
+    private fun pendingVideoUri(uri: String): Uri? {
+      val parsed: Uri = Uri.parse(uri)
+      val isVideoRow: Boolean =
+        parsed.scheme == "content" &&
+          parsed.authority == MediaStore.AUTHORITY &&
+          parsed.path?.startsWith("/external/video/media/") == true
+      return if (isVideoRow) parsed else null
+    }
+
+    private companion object {
+      const val LOG_TAG: String = "MssGallery"
+      const val PENDING_ONLY: String = "${MediaStore.Video.Media.IS_PENDING} = 1"
     }
   }
 }
