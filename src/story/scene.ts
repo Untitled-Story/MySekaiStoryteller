@@ -1569,7 +1569,8 @@ function waitForModelMotion(
 
 function setAlphaFilterValue(filter: AlphaFilter, alpha: number): void {
   filter.alpha = alpha
-  filter.enabled = alpha > 0 && alpha < 0.9999
+  // Disabling AlphaFilter bypasses it (renders at full opacity), so only disable when fully opaque.
+  filter.enabled = alpha < 0.9999
 }
 
 function ensureAlphaFilter(model: StoryModelDisplay, resolution: number = 2): AlphaFilter {
@@ -1587,7 +1588,7 @@ function ensureAlphaFilter(model: StoryModelDisplay, resolution: number = 2): Al
   }
 
   const alphaFilter: AlphaFilter = new AlphaFilter({ alpha: 0 })
-  alphaFilter.enabled = false
+  alphaFilter.enabled = true
   alphaFilter.resolution = resolution
   model.filters = [alphaFilter, ...filters]
 
@@ -1617,7 +1618,7 @@ function ensureDisplayAlphaFilter(
   }
 
   const alphaFilter: AlphaFilter = new AlphaFilter({ alpha: 0 })
-  alphaFilter.enabled = false
+  alphaFilter.enabled = true
   alphaFilter.resolution = resolution
   target.filters = [alphaFilter, ...filters]
 
