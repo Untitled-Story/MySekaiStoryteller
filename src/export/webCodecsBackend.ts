@@ -221,7 +221,7 @@ export async function createWebCodecsPipeline(params: {
   const { config, appCanvas, destinationPath, hasAudioTrack, support } = params
   const mediabunnyCodec: VideoCodec | null = mapVideoCodec(config.videoCodec)
   if (!mediabunnyCodec || !support.codecString) {
-    throw new Error(`WebCodecs 不支持视频编码格式: ${config.videoCodec}`)
+    throw new Error(`WebCodecs does not support video codec: ${config.videoCodec}`)
   }
 
   const layout: StageFitLayout = computeStageFitLayout(config.width, config.height)
@@ -235,7 +235,7 @@ export async function createWebCodecsPipeline(params: {
     compositeCanvas.height = config.height
     compositeCtx = compositeCanvas.getContext('2d', { alpha: config.transparentAlpha })
     if (!compositeCtx) {
-      throw new Error('无法创建自定义分辨率画布上下文')
+      throw new Error('Failed to create 2D canvas context for custom export resolution')
     }
     encodeCanvas = compositeCanvas
   }

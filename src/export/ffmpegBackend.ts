@@ -82,7 +82,7 @@ export async function createFfmpegPipeline(params: {
     selectedEncoder = startRes.selectedEncoder
     if (startRes.expectedFrameBytes !== packer.frameBytes) {
       throw new Error(
-        `前后端单帧字节数不一致 (${packer.frameBytes} !== ${startRes.expectedFrameBytes})`
+        `Frame byte size mismatch between frontend and backend (${packer.frameBytes} !== ${startRes.expectedFrameBytes})`
       )
     }
   } catch (error: unknown) {
@@ -253,7 +253,7 @@ export async function createFfmpegPipeline(params: {
     },
     finalize: async (audioBuffer: AudioBuffer | null): Promise<FinishExportResponse> => {
       if (!sessionId) {
-        throw new Error('FFmpeg 导出会话未初始化')
+        throw new Error('FFmpeg export session is not initialized')
       }
       try {
         await packer.flushBatchDirect(getBatchDestination, handleBatchWritten)

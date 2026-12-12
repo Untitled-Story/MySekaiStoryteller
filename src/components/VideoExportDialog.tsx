@@ -12,7 +12,6 @@ import { save } from '@tauri-apps/plugin-dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import {
   AlertCircle,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Film,
@@ -41,7 +40,6 @@ import {
   MIN_EXPORT_HEIGHT,
   MIN_EXPORT_WIDTH,
   RESOLUTION_PRESETS,
-  VideoExportEngineUnavailableError,
   coerceCodecsForContainer,
   computeRecommendedBitrateMbps,
   createDefaultExportConfig,
@@ -69,7 +67,20 @@ import type { ModelRegistry } from '@/modelRegistry/schema'
 import type { ProjectAssets } from '@/project/assets'
 import type { AppSettings } from '@/settings/types'
 import { StoryAbortError } from '@/story'
-import type { SnippetData, StoryData } from '@/story/schema'
+import type { StoryData } from '@/story/schema'
+import {
+  CONTAINER_OPTIONS,
+  findMatchingResolutionPreset,
+  formatExportError,
+  getAudioCodecLabel,
+  getContainerFileFilter,
+  getContainerLabel,
+  getPresetLabel,
+  getVideoCodecLabel,
+  hasStoryAudio,
+  type ExportStatus
+} from './videoExport/helpers'
+import { VideoExportProgressPanel } from './videoExport/VideoExportProgressPanel'
 
 export type VideoExportProjectData = {
   projectName: string
@@ -87,152 +98,6 @@ export type VideoExportDialogProps = {
   projectName: string
   projectData?: VideoExportProjectData | null
   loadProjectData?: () => Promise<VideoExportProjectData>
-}
-
-type ExportStatus = 'idle' | 'exporting' | 'cancelling' | 'completed' | 'cancelled' | 'failed'
-
-const CONTAINER_OPTIONS: readonly VideoContainerFormat[] = ['mp4', 'webm', 'mov']
-
-function hasStoryAudio(story: StoryData): boolean {
-  const walk = (snippets: readonly SnippetData[]): boolean => {
-    for (const snippet of snippets) {
-      if (snippet.type === 'Parallel') {
-        if (walk(snippet.snippets)) return true
-      } else if (snippet.type === 'Talk' && Boolean(snippet.data.voice)) {
-        return true
-      }
-    }
-    return false
-  }
-  return walk(story.snippets)
-}
-
-function getPresetLabel(presetId: ResolutionPresetId, t: TFunction): string {
-  switch (presetId) {
-    case '720p':
-      return t('videoExport.preset720p')
-    case '1080p':
-      return t('videoExport.preset1080p')
-    case '2k':
-      return t('videoExport.preset2k')
-    case '4k':
-      return t('videoExport.preset4k')
-    case 'custom':
-      return t('videoExport.presetCustom')
-  }
-}
-
-function getVideoCodecLabel(codec: ExportVideoCodec, t: TFunction): string {
-  switch (codec) {
-    case 'h264':
-      return t('videoExport.codecH264')
-    case 'hevc':
-      return t('videoExport.codecHevc')
-    case 'vp9':
-      return t('videoExport.codecVp9')
-    case 'av1':
-      return t('videoExport.codecAv1')
-    case 'prores':
-      return t('videoExport.codecProres')
-  }
-}
-
-function getAudioCodecLabel(codec: ExportAudioCodec, t: TFunction): string {
-  switch (codec) {
-    case 'aac':
-      return t('videoExport.audioAac')
-    case 'opus':
-      return t('videoExport.audioOpus')
-    case 'pcm_s16le':
-      return t('videoExport.audioPcm')
-  }
-}
-
-function getContainerLabel(format: VideoContainerFormat): string {
-  return format.toUpperCase()
-}
-
-function getContainerFileFilter(
-  format: VideoContainerFormat,
-  t: TFunction
-): { name: string; extensions: string[] } {
-  switch (format) {
-    case 'mp4':
-      return { name: t('videoExport.fileTypeMp4'), extensions: ['mp4'] }
-    case 'webm':
-      return { name: t('videoExport.fileTypeWebm'), extensions: ['webm'] }
-    case 'mov':
-      return { name: t('videoExport.fileTypeMov'), extensions: ['mov'] }
-  }
-}
-
-function formatDurationMs(ms: number): string {
-  const totalSeconds: number = Math.max(0, Math.round(ms / 1000))
-  const hours: number = Math.floor(totalSeconds / 3600)
-  const minutes: number = Math.floor((totalSeconds % 3600) / 60)
-  const seconds: number = totalSeconds % 60
-  const paddedMin: string = String(minutes).padStart(2, '0')
-  const paddedSec: string = String(seconds).padStart(2, '0')
-  if (hours > 0) {
-    return `${hours}:${paddedMin}:${paddedSec}`
-  }
-  return `${paddedMin}:${paddedSec}`
-}
-
-function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  const units: readonly string[] = ['B', 'KB', 'MB', 'GB']
-  let value: number = bytes
-  let unitIndex: number = 0
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024
-    unitIndex += 1
-  }
-  const precision: number = unitIndex === 0 ? 0 : value >= 100 ? 1 : 2
-  return `${value.toFixed(precision)} ${units[unitIndex]}`
-}
-
-function getPhaseText(progress: VideoExportProgress | null, t: TFunction): string {
-  if (!progress) return t('videoExport.phasePreparing')
-  switch (progress.phase) {
-    case 'preparing':
-      return t('videoExport.phasePreparing')
-    case 'rendering':
-      return t('videoExport.phaseRendering')
-    case 'encodingAudio':
-      return t('videoExport.phaseEncodingAudio')
-    case 'muxing':
-      return t('videoExport.phaseMuxing')
-    case 'completed':
-      return t('videoExport.phaseCompleted')
-    case 'cancelled':
-      return t('videoExport.phaseCancelled')
-    case 'failed':
-      return t('videoExport.phaseFailed')
-  }
-}
-
-function formatExportError(error: unknown, t: TFunction): string {
-  if (error instanceof VideoExportEngineUnavailableError) {
-    switch (error.code) {
-      case 'WEBCODECS_AND_FFMPEG_UNAVAILABLE':
-        return t('videoExport.engineUnavailableBoth')
-      case 'FFMPEG_UNAVAILABLE':
-        return t('videoExport.engineUnavailableFfmpeg')
-      case 'WEBCODECS_UNAVAILABLE':
-        return t('videoExport.engineUnavailableWebCodecs')
-    }
-  }
-  return t('videoExport.exportFailed', {
-    error: error instanceof Error ? error.message : String(error)
-  })
-}
-
-function findMatchingResolutionPreset(width: number, height: number): ResolutionPresetId {
-  const matched: ResolutionPreset | undefined = RESOLUTION_PRESETS.find(
-    (preset: ResolutionPreset): boolean => preset.width === width && preset.height === height
-  )
-  return matched ? matched.id : 'custom'
 }
 
 export function VideoExportDialog({
@@ -1149,97 +1014,16 @@ export function VideoExportDialog({
             )}
 
             {/* Progress / Result / Failure Banner */}
-            {(isExporting || progress) && status !== 'completed' && (
-              <div className="space-y-2 rounded-md border bg-muted/30 p-3">
-                <div className="flex items-center justify-between text-sm font-medium">
-                  <span className="flex items-center gap-2">
-                    {isExporting && (
-                      <LoaderCircle
-                        className={
-                          mobileRuntime ? 'size-4 shrink-0' : 'size-4 animate-spin shrink-0'
-                        }
-                      />
-                    )}
-                    <span>
-                      {status === 'cancelling'
-                        ? t('videoExport.cancelling')
-                        : getPhaseText(progress, t)}
-                    </span>
-                  </span>
-                  <span className="tabular-nums text-xs text-muted-foreground">
-                    {progressPercent}%
-                  </span>
-                </div>
-
-                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                  <div className="h-full bg-primary" style={{ width: `${progressPercent}%` }} />
-                </div>
-
-                {progress && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
-                    <span>
-                      {t('videoExport.frameCounter', {
-                        rendered: progress.renderedFrames,
-                        total: progress.estimatedTotalFrames
-                      })}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-3">
-                      {progress.fpsSpeed > 0 && (
-                        <span>
-                          {t('videoExport.renderSpeed', { fps: progress.fpsSpeed.toFixed(1) })}
-                        </span>
-                      )}
-                      <span>
-                        {t('videoExport.elapsedTime', {
-                          elapsed: formatDurationMs(progress.elapsedMs)
-                        })}
-                      </span>
-                      {progress.etaMs !== null && (
-                        <span>
-                          {t('videoExport.etaRemaining', {
-                            eta: formatDurationMs(progress.etaMs)
-                          })}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {status === 'completed' && result && (
-              <div className="space-y-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-800 dark:text-emerald-200">
-                <div className="flex items-center gap-2 font-medium">
-                  <CheckCircle2 className="size-4 shrink-0" />
-                  <span>{t('videoExport.phaseCompleted')}</span>
-                </div>
-                <div className="text-xs opacity-90">
-                  {t('videoExport.resultSummary', {
-                    duration: formatDurationMs(result.durationMs),
-                    frames: result.totalFrames,
-                    size: formatFileSize(result.fileSizeBytes),
-                    engine: resultEngineLabel
-                  })}
-                </div>
-                <div className="truncate text-xs opacity-75" title={result.outputPath}>
-                  {result.outputPath}
-                </div>
-              </div>
-            )}
-
-            {status === 'cancelled' && (
-              <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-                <AlertCircle className="size-4 shrink-0" />
-                <span>{t('videoExport.phaseCancelled')}</span>
-              </div>
-            )}
-
-            {status === 'failed' && errorMessage && (
-              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-                <XCircle className="mt-0.5 size-4 shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
+            <VideoExportProgressPanel
+              status={status}
+              isExporting={isExporting}
+              mobileRuntime={mobileRuntime}
+              progress={progress}
+              progressPercent={progressPercent}
+              result={result}
+              resultEngineLabel={resultEngineLabel}
+              errorMessage={errorMessage}
+            />
           </div>
         )}
 

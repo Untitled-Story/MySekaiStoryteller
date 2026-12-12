@@ -506,13 +506,16 @@ async function selectExportEngine(
 
   if (config.engineMode === 'ffmpeg') {
     if (mobileRuntime) {
-      throw new VideoExportEngineUnavailableError('FFMPEG_UNAVAILABLE', 'FFmpeg 仅支持桌面端运行')
+      throw new VideoExportEngineUnavailableError(
+        'FFMPEG_UNAVAILABLE',
+        'FFmpeg backend is only available on desktop'
+      )
     }
     const caps: FfmpegCapabilities = await probeFfmpegCapabilities(config.ffmpegPath)
     if (!caps.available) {
       throw new VideoExportEngineUnavailableError(
         'FFMPEG_UNAVAILABLE',
-        '未检测到可用的 FFmpeg 可执行文件'
+        'No usable FFmpeg executable found'
       )
     }
     return 'ffmpeg'
@@ -526,7 +529,7 @@ async function selectExportEngine(
     if (!webCodecsStatus.supported) {
       throw new VideoExportEngineUnavailableError(
         'WEBCODECS_UNAVAILABLE',
-        webCodecsStatus.reason ?? 'WebCodecs 不支持当前导出参数'
+        webCodecsStatus.reason ?? 'WebCodecs does not support the selected export settings'
       )
     }
     return 'webcodecs'
@@ -555,7 +558,7 @@ async function selectExportEngine(
 
   throw new VideoExportEngineUnavailableError(
     'WEBCODECS_AND_FFMPEG_UNAVAILABLE',
-    webCodecsStatus.reason ?? 'WebCodecs 与 FFmpeg 均不支持当前导出配置'
+    webCodecsStatus.reason ?? 'Neither WebCodecs nor FFmpeg supports the selected export settings'
   )
 }
 

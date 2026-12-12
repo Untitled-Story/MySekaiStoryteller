@@ -80,7 +80,7 @@ export async function decodeProjectVoices(
         const resolved = resolveVoiceUrl(projectPath, assets, voiceKey)
         const response: Response = await fetch(resolved.url)
         if (!response.ok) {
-          throw new Error(`加载语音资源失败 (${voiceKey}): HTTP ${response.status}`)
+          throw new Error(`Failed to load voice asset (${voiceKey}): HTTP ${response.status}`)
         }
         const arrayBuffer: ArrayBuffer = await response.arrayBuffer()
         const decoded: AudioBuffer = await audioCtx.decodeAudioData(arrayBuffer)

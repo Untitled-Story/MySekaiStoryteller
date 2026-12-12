@@ -307,11 +307,6 @@ export function computeOptimalPboGroupFrames(
   return Math.max(1, Math.min(MAX_PBO_GROUP_FRAMES, maxFramesInGroup))
 }
 
-export type GlPackerDestinationSlice = {
-  buffer: Uint8Array
-  byteOffset: number
-}
-
 type PendingPboBatch = {
   pboIndex: number
   frameCount: number
@@ -355,7 +350,6 @@ export class GlFramePacker {
   private readonly quadVbo: WebGLBuffer
   private readonly pboRing: WebGLBuffer[]
   private readonly pendingBatches: PendingPboBatch[] = []
-  private readonly stagingBuffer: Uint8Array
   private configuredExternalTexture: WebGLTexture | null = null
   private activeWritePboIndex: number = 0
   private activeWriteFrameCount: number = 0
@@ -420,7 +414,6 @@ export class GlFramePacker {
     const baseSlotCount: number = computeOptimalPboSlotCount(this.frameBytes)
     const inFlightBatches: number = Math.max(2, Math.ceil(baseSlotCount / this.batchGroupFrames))
     this.pboSlotCount = inFlightBatches * this.batchGroupFrames
-    this.stagingBuffer = new Uint8Array(this.batchGroupFrames * this.frameBytes)
 
     let gl: WebGL2RenderingContext | null = options?.sharedGl ?? null
     if (gl) {
@@ -441,7 +434,7 @@ export class GlFramePacker {
       })
     }
     if (!gl) {
-      throw new Error('当前环境不支持 WebGL2，无法启用 GPU 帧转换与异步 PBO 回读')
+      throw new Error('WebGL2 is unavailable; cannot initialize GPU frame packer')
     }
     this.gl = gl
 
@@ -508,7 +501,7 @@ export class GlFramePacker {
     const vao: WebGLVertexArrayObject | null = gl.createVertexArray()
     const vbo: WebGLBuffer | null = gl.createBuffer()
     if ((!this.sharedContext && !ownedSrcTex) || !outTex || !fbo || !vao || !vbo) {
-      throw new Error('创建 WebGL2 NV12 管线资源失败')
+      throw new Error('Failed to allocate WebGL2 frame packer resources')
     }
 
     this.ownedSourceTexture = ownedSrcTex
@@ -556,7 +549,7 @@ export class GlFramePacker {
     )
     const status: number = gl.checkFramebufferStatus(gl.FRAMEBUFFER)
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
-      throw new Error(`WebGL2 帧缓存状态异常: ${status}`)
+      throw new Error(`Incomplete WebGL2 framebuffer status: ${status}`)
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
 
@@ -567,51 +560,13 @@ export class GlFramePacker {
     const pboByteLength: number = this.batchGroupFrames * this.frameBytes
     for (let i = 0; i < totalPboBuffers; i += 1) {
       const pbo: WebGLBuffer | null = gl.createBuffer()
-      if (!pbo) throw new Error('创建 WebGL2 PBO 缓冲区失败')
+      if (!pbo) throw new Error('Failed to allocate WebGL2 PBO buffer')
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo)
       gl.bufferData(gl.PIXEL_PACK_BUFFER, pboByteLength, gl.STREAM_READ)
       this.pboRing.push(pbo)
     }
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     this.resetExternalState?.()
-  }
-
-  async pushCanvas(
-    sourceCanvas: HTMLCanvasElement,
-    onFrameReady: (frameData: Uint8Array) => Promise<void> | void
-  ): Promise<void> {
-    await this.pushCanvasBatchDirect(
-      sourceCanvas,
-      (): Uint8Array => this.stagingBuffer,
-      async (frameCount: number): Promise<void> => {
-        for (let i = 0; i < frameCount; i += 1) {
-          const offset: number = i * this.frameBytes
-          await onFrameReady(this.stagingBuffer.subarray(offset, offset + this.frameBytes))
-        }
-      }
-    )
-  }
-
-  async pushCanvasDirect(
-    sourceCanvas: HTMLCanvasElement,
-    getDestinationSlice: () => GlPackerDestinationSlice,
-    onFrameWritten: () => Promise<void> | void
-  ): Promise<void> {
-    if (this.disposed) return
-
-    this.enqueueCanvasSource(sourceCanvas)
-    await this.drainCompletedBatchesToSlices(getDestinationSlice, onFrameWritten)
-  }
-
-  async pushTextureDirect(
-    sourceTexture: WebGLTexture,
-    getDestinationSlice: () => GlPackerDestinationSlice,
-    onFrameWritten: () => Promise<void> | void
-  ): Promise<void> {
-    if (this.disposed) return
-
-    this.enqueueTextureSource(sourceTexture)
-    await this.drainCompletedBatchesToSlices(getDestinationSlice, onFrameWritten)
   }
 
   async pushCanvasBatchDirect(
@@ -644,37 +599,6 @@ export class GlFramePacker {
       const drainedFrames: number = this.popOldestBatchInto(getBatchDestination())
       if (drainedFrames > 0) {
         await onBatchWritten(drainedFrames)
-      }
-    }
-  }
-
-  async flush(onFrameReady: (frameData: Uint8Array) => Promise<void> | void): Promise<void> {
-    await this.flushBatchDirect(
-      (): Uint8Array => this.stagingBuffer,
-      async (frameCount: number): Promise<void> => {
-        for (let i = 0; i < frameCount; i += 1) {
-          const offset: number = i * this.frameBytes
-          await onFrameReady(this.stagingBuffer.subarray(offset, offset + this.frameBytes))
-        }
-      }
-    )
-  }
-
-  async flushDirect(
-    getDestinationSlice: () => GlPackerDestinationSlice,
-    onFrameWritten: () => Promise<void> | void
-  ): Promise<void> {
-    this.finalizePartialWriteBatch()
-    while (this.pendingBatches.length > 0 && !this.disposed) {
-      const drainedFrames: number = this.popOldestBatchInto(this.stagingBuffer)
-      for (let i = 0; i < drainedFrames; i += 1) {
-        const destination: GlPackerDestinationSlice = getDestinationSlice()
-        const srcOffset: number = i * this.frameBytes
-        destination.buffer.set(
-          this.stagingBuffer.subarray(srcOffset, srcOffset + this.frameBytes),
-          destination.byteOffset
-        )
-        await onFrameWritten()
       }
     }
   }
@@ -728,7 +652,7 @@ export class GlFramePacker {
     const gl: WebGL2RenderingContext = this.gl
     const targetTexture: WebGLTexture | null = this.ownedSourceTexture
     if (!targetTexture) {
-      throw new Error('共享 WebGL2 打包器未初始化上传纹理')
+      throw new Error('Shared WebGL2 packer has no upload source texture')
     }
 
     gl.activeTexture(gl.TEXTURE0)
@@ -831,24 +755,6 @@ export class GlFramePacker {
     this.resetExternalState?.()
   }
 
-  private async drainCompletedBatchesToSlices(
-    getDestinationSlice: () => GlPackerDestinationSlice,
-    onFrameWritten: () => Promise<void> | void
-  ): Promise<void> {
-    while (this.totalPendingFrames > this.pboSlotCount && this.pendingBatches.length > 0) {
-      const drainedFrames: number = this.popOldestBatchInto(this.stagingBuffer)
-      for (let i = 0; i < drainedFrames; i += 1) {
-        const destination: GlPackerDestinationSlice = getDestinationSlice()
-        const srcOffset: number = i * this.frameBytes
-        destination.buffer.set(
-          this.stagingBuffer.subarray(srcOffset, srcOffset + this.frameBytes),
-          destination.byteOffset
-        )
-        await onFrameWritten()
-      }
-    }
-  }
-
   private finalizePartialWriteBatch(): void {
     if (this.activeWriteFrameCount <= 0) return
     const pboIndex: number = this.activeWritePboIndex
@@ -882,14 +788,14 @@ function configureSourceTextureSampling(gl: WebGL2RenderingContext, texture: Web
 function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader: WebGLShader | null = gl.createShader(type)
   if (!shader) {
-    throw new Error('创建 WebGL2 着色器对象失败')
+    throw new Error('Failed to create WebGL2 shader object')
   }
   gl.shaderSource(shader, source)
   gl.compileShader(shader)
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
     const log: string = gl.getShaderInfoLog(shader) ?? 'unknown shader error'
     gl.deleteShader(shader)
-    throw new Error(`编译 WebGL2 着色器失败: ${log}`)
+    throw new Error(`Failed to compile WebGL2 shader: ${log}`)
   }
   return shader
 }
@@ -905,7 +811,7 @@ function createShaderProgram(
   if (!program) {
     gl.deleteShader(vert)
     gl.deleteShader(frag)
-    throw new Error('创建 WebGL2 着色器程序失败')
+    throw new Error('Failed to create WebGL2 shader program')
   }
   gl.attachShader(program, vert)
   gl.attachShader(program, frag)
@@ -916,7 +822,7 @@ function createShaderProgram(
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     const log: string = gl.getProgramInfoLog(program) ?? 'unknown link error'
     gl.deleteProgram(program)
-    throw new Error(`链接 WebGL2 着色器程序失败: ${log}`)
+    throw new Error(`Failed to link WebGL2 shader program: ${log}`)
   }
   return program
 }
