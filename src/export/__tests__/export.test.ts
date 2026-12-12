@@ -177,11 +177,18 @@ test('encodeAudioBufferToWav writes valid 44-byte RIFF PCM16 header and samples'
     getChannelData: (channel: number): Float32Array => (channel === 0 ? left : right)
   } as unknown as AudioBuffer
 
-  const wav = encodeAudioBufferToWav(mockAudioBuffer)
+  const wav: Uint8Array = encodeAudioBufferToWav(mockAudioBuffer)
   assert.equal(wav.byteLength, 44 + 4 * 2 * 2)
   assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF')
   assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE')
   assert.equal(String.fromCharCode(...wav.slice(36, 40)), 'data')
+
+  const view: DataView = new DataView(wav.buffer, wav.byteOffset + 44, 4 * 2 * 2)
+  const samples: number[] = []
+  for (let i: number = 0; i < 8; i += 1) {
+    samples.push(view.getInt16(i * 2, true))
+  }
+  assert.deepEqual(samples, [0, 0, 16384, -16384, -16384, 16384, 32767, -32768])
 })
 
 test('estimateStoryDurationMs accounts for talk UI open, voice duration, parallel max, and hide', () => {
@@ -216,6 +223,23 @@ test('estimateStoryDurationMs accounts for talk UI open, voice duration, paralle
   // Parallel: max(HideTalk 200, FadeOut 200 + 800) = 1000
   // Total: 3200ms
   assert.equal(estimateStoryDurationMs(story, voices), 3200)
+
+  // Rich-text tags and newlines must not inflate estimated typing duration
+  const richStory: StoryData = {
+    version: 1,
+    snippets: [
+      {
+        type: 'Talk',
+        delay: 0,
+        data: {
+          speaker: 'Ichika',
+          content: '[color=#ff6699]Hi[/color]\n[size=1.5]![/size]'
+        }
+      }
+    ]
+  }
+  // 200 showBg + 3 visible chars ('H','i','!') * 70 = 410ms
+  assert.equal(estimateStoryDurationMs(richStory), 410)
 })
 
 test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and re-asserts lip-sync', async () => {

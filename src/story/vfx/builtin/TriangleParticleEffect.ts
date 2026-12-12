@@ -77,18 +77,18 @@ export default class TriangleParticleEffect extends VisualEffectBase {
   private spawnParticle(): void {
     if (this.particles.length >= this.maxParticles) return
 
-    const x = this.model.internalModel.width * (0.1 + this.random() * 0.8)
-    const y = this.model.internalModel.height * (0.25 + this.random() * 0.5)
-    const color = this.colors[Math.floor(this.random() * this.colors.length)]
-    const size = this.randomInRange(this.sizeRange)
-    const velocityX = this.randomInRange(this.velocityRangeX)
-    const velocityY = this.randomInRange(this.velocityRangeY)
-    const rotationSpeed =
+    const x: number = this.model.internalModel.width * (0.1 + this.random() * 0.8)
+    const y: number = this.model.internalModel.height * (0.25 + this.random() * 0.5)
+    const color: number = this.colors[Math.floor(this.random() * this.colors.length)]
+    const size: number = this.randomInRange(this.sizeRange)
+    const velocityX: number = this.randomInRange(this.velocityRangeX)
+    const velocityY: number = this.randomInRange(this.velocityRangeY)
+    const rotationSpeed: number =
       this.randomInRange(this.rotationSpeedRange) * (this.random() > 0.5 ? 1 : -1)
-    const lifespan = this.randomInRange(this.lifespanRange)
-    const filled = this.random() > 0.5
+    const lifespan: number = this.randomInRange(this.lifespanRange)
+    const filled: boolean = this.random() > 0.5
 
-    const particle = new ParticleTriangle(
+    const particle: ParticleTriangle = new ParticleTriangle(
       x,
       y,
       color,

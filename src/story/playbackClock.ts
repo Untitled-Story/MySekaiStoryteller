@@ -20,10 +20,10 @@ export class StoryPlaybackClock {
   private readonly tick = (ticker: Ticker): void => {
     this.advance(ticker.elapsedMS)
   }
-  private paused = false
-  private destroyed = false
-  private totalElapsedMs = 0
-  private settledDuringAdvance = false
+  private paused: boolean = false
+  private destroyed: boolean = false
+  private totalElapsedMs: number = 0
+  private settledDuringAdvance: boolean = false
 
   constructor(app: Application, options: StoryPlaybackClockOptions = {}) {
     this.app = app

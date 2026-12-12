@@ -90,7 +90,8 @@ export class StoryVisualEffectManager {
 
     const target: StoryVisualEffectTarget = this.resolveTarget(targetData)
     const registrations: StoryVisualEffectFactoryRegistration[] = this.registry.resolve(effectName)
-    const supportedTargets = this.registry.getSupportedTargets(effectName)
+    const supportedTargets: readonly StoryVisualEffectTarget['type'][] =
+      this.registry.getSupportedTargets(effectName)
     if (!supportedTargets.includes(target.type)) {
       throw new Error(
         `VFX ${effectName} 不支持 ${target.type} target，仅支持: ${supportedTargets.join(', ')}`
@@ -182,9 +183,9 @@ export class StoryVisualEffectManager {
     if (!this.offlineMode) {
       this.ticker.remove(this.update)
     }
-    for (const effect of this.effects.values()) {
+    this.effects.forEach((effect: ManagedVisualEffect): void => {
       destroyManagedEffect(effect)
-    }
+    })
     this.effects.clear()
   }
 
@@ -196,14 +197,14 @@ export class StoryVisualEffectManager {
   waitUntilReady(): Promise<void> | void {
     if (this.effects.size === 0) return
     let pending: Promise<void>[] | null = null
-    for (const managed of this.effects.values()) {
-      for (const effect of managed.effects) {
+    this.effects.forEach((managed: ManagedVisualEffect): void => {
+      managed.effects.forEach((effect: StoryVisualEffect): void => {
         if (effect.ready) {
           if (!pending) pending = []
           pending.push(effect.ready)
         }
-      }
-    }
+      })
+    })
     if (pending) {
       return Promise.all(pending).then((): void => undefined)
     }

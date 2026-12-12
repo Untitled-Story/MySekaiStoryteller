@@ -507,7 +507,7 @@ export function createStoryScene({
 
       await playModelLastFrame(model, waitUntil, options.motion, options.facial)
 
-      const showTask = showModelWithFade(
+      const showTask: Promise<void> = showModelWithFade(
         model,
         MODEL_SHOW_TIME_MS,
         animateLinear,

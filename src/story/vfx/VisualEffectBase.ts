@@ -9,7 +9,7 @@ export abstract class VisualEffectBase extends Container implements StoryVisualE
   protected readonly model: StoryModelInstance['model']
   protected readonly random: () => number
   protected _parentFilters: Filter[] = []
-  enabled = false
+  enabled: boolean = false
 
   protected constructor(context: StoryVisualEffectContext) {
     super()

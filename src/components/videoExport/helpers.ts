@@ -142,11 +142,17 @@ export function getPhaseText(progress: VideoExportProgress | null, t: TFunction)
   }
 }
 
-export function formatExportError(error: unknown, t: TFunction): string {
+export function formatExportError(
+  error: unknown,
+  t: TFunction,
+  mobileRuntime: boolean = false
+): string {
   if (error instanceof VideoExportEngineUnavailableError) {
     switch (error.code) {
       case 'WEBCODECS_AND_FFMPEG_UNAVAILABLE':
-        return t('videoExport.engineUnavailableBoth')
+        return mobileRuntime
+          ? t('videoExport.engineUnavailableMobile')
+          : t('videoExport.engineUnavailableBoth')
       case 'FFMPEG_UNAVAILABLE':
         return t('videoExport.engineUnavailableFfmpeg')
       case 'WEBCODECS_UNAVAILABLE':

@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/Input'
 import { Switch } from '@/components/ui/Switch'
 import { Button } from '@/components/ui/Button'
 import { useSettings } from '@/settings/useSettings'
+import type { SettingsHook } from '@/settings/useSettingsState'
 import type {
   AppLanguage,
   PlaybackFontSettings,
@@ -44,6 +45,7 @@ export default function SettingsPage(): JSX.Element {
   const { t } = useTranslation()
   const mobileRuntime: boolean = isMobileRuntime()
   const androidRuntime: boolean = getRuntimePlatform() === 'android'
+  const settings: SettingsHook = useSettings()
   const {
     language,
     appearance,
@@ -67,7 +69,7 @@ export default function SettingsPage(): JSX.Element {
     setUpdates,
     setDeveloperMode,
     setWorkspaceDir
-  } = useSettings()
+  } = settings
   const { status: updateStatus, update, checkNow } = useUpdates()
   const [renderPrecisionText, setRenderPrecisionText] = useState<string>(() =>
     renderPrecisionToText(playback.renderPrecision)
@@ -93,36 +95,37 @@ export default function SettingsPage(): JSX.Element {
     setFfmpegPathInput(exportSettings.ffmpegPath ?? '')
   }, [exportSettings.ffmpegPath])
 
-  const checkFfmpegStatus = useCallback(
-    async (customPath?: string, forceRefresh: boolean = false): Promise<void> => {
-      if (mobileRuntime) return
-      const probeSeq: number = ++ffmpegProbeSeqRef.current
-      if (forceRefresh) {
-        invalidateFfmpegCapabilityCache()
-      }
-      setCheckingFfmpeg(true)
-      try {
-        const caps: FfmpegCapabilities = await probeFfmpegCapabilities(customPath)
-        if (ffmpegProbeSeqRef.current !== probeSeq) return
-        setFfmpegCaps(caps)
-      } catch {
-        if (ffmpegProbeSeqRef.current !== probeSeq) return
-        setFfmpegCaps({
-          available: false,
-          executablePath: null,
-          version: null,
-          customPathInvalid: Boolean(customPath),
-          hardwareEncoders: [],
-          softwareEncoders: []
-        })
-      } finally {
-        if (ffmpegProbeSeqRef.current === probeSeq) {
-          setCheckingFfmpeg(false)
+  const checkFfmpegStatus: (customPath?: string, forceRefresh?: boolean) => Promise<void> =
+    useCallback(
+      async (customPath?: string, forceRefresh: boolean = false): Promise<void> => {
+        if (mobileRuntime) return
+        const probeSeq: number = ++ffmpegProbeSeqRef.current
+        if (forceRefresh) {
+          invalidateFfmpegCapabilityCache()
         }
-      }
-    },
-    [mobileRuntime]
-  )
+        setCheckingFfmpeg(true)
+        try {
+          const caps: FfmpegCapabilities = await probeFfmpegCapabilities(customPath)
+          if (ffmpegProbeSeqRef.current !== probeSeq) return
+          setFfmpegCaps(caps)
+        } catch {
+          if (ffmpegProbeSeqRef.current !== probeSeq) return
+          setFfmpegCaps({
+            available: false,
+            executablePath: null,
+            version: null,
+            customPathInvalid: Boolean(customPath),
+            hardwareEncoders: [],
+            softwareEncoders: []
+          })
+        } finally {
+          if (ffmpegProbeSeqRef.current === probeSeq) {
+            setCheckingFfmpeg(false)
+          }
+        }
+      },
+      [mobileRuntime]
+    )
 
   useEffect((): (() => void) | undefined => {
     if (mobileRuntime) return undefined
@@ -546,6 +549,7 @@ export default function SettingsPage(): JSX.Element {
               <div className="flex flex-wrap items-center gap-2 justify-end">
                 <Input
                   type="text"
+                  aria-label={t('videoExport.ffmpegPath')}
                   className="h-9 w-56 text-sm"
                   placeholder={t('videoExport.ffmpegPathPlaceholder')}
                   value={ffmpegPathInput}

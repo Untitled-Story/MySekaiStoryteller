@@ -95,6 +95,8 @@ export function EditorPreview({
   const prefixCacheRef = useRef<StoryStatePrefixCache>(new StoryStatePrefixCache())
   const playbackQueueRef = useRef<Promise<void>>(Promise.resolve())
   const engineLifecycleRef = useRef<Promise<void>>(Promise.resolve())
+  const suspendedRef = useRef<boolean>(suspended)
+  const deferredStartRef = useRef<(() => void) | null>(null)
   const [engine, setEngine] = useState<PreviewEngine | null>(null)
   const [status, setStatus] = useState<PreviewStatus>('idle')
   const [message, setMessage] = useState<string>(() => t('editor.waitingPreview'))
@@ -330,6 +332,23 @@ export function EditorPreview({
 
     async function startPlayback(): Promise<void> {
       if (disposed) return
+      if (suspendedRef.current) {
+        const resumeStart = (): void => {
+          if (disposed || suspendedRef.current) return
+          const queuedResume: Promise<void> = playbackQueueRef.current
+            .catch((): void => undefined)
+            .then(startPlayback)
+          playbackQueueRef.current = queuedResume
+          void queuedResume.catch((error: unknown): void => {
+            logger.error('editor.preview_queue_failed', {
+              projectName: input.projectName,
+              error: describeLogError(error)
+            })
+          })
+        }
+        deferredStartRef.current = resumeStart
+        return
+      }
       dispatcher = new StoryDispatcher(previewEngine.runtime, { onEvent: handleStoryEvent })
       sessionRef.current = { dispatcher, dispose: disposePlayback }
       if (pendingDisposeRef.current === disposePlayback) pendingDisposeRef.current = null
@@ -382,6 +401,7 @@ export function EditorPreview({
     )
     return (): void => {
       window.clearTimeout(timeoutId)
+      deferredStartRef.current = null
       disposePlayback()
     }
   }, [
@@ -420,10 +440,18 @@ export function EditorPreview({
   }
 
   useEffect((): void => {
-    if (!suspended) return
-    const dispatcher: StoryDispatcher | undefined = sessionRef.current?.dispatcher
-    if (dispatcher && dispatcher.currentStatus === 'running') {
-      dispatcher.pause()
+    suspendedRef.current = suspended
+    if (suspended) {
+      const dispatcher: StoryDispatcher | undefined = sessionRef.current?.dispatcher
+      if (dispatcher && dispatcher.currentStatus === 'running') {
+        dispatcher.pause()
+      }
+      return
+    }
+    const deferredStart: (() => void) | null = deferredStartRef.current
+    if (deferredStart) {
+      deferredStartRef.current = null
+      deferredStart()
     }
   }, [suspended])
 

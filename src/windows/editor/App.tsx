@@ -409,6 +409,7 @@ export default function App({
 
   useEffect((): (() => void) => {
     function runEditorShortcut(event: KeyboardEvent): void {
+      if (videoExportOpen) return
       if (matchesShortcut(event, editorShortcuts.save)) {
         event.preventDefault()
         if (canManualSaveRef.current) void flushEditorWritesRef.current()
@@ -427,7 +428,7 @@ export default function App({
 
     window.addEventListener('keydown', runEditorShortcut, true)
     return (): void => window.removeEventListener('keydown', runEditorShortcut, true)
-  }, [editorShortcuts])
+  }, [editorShortcuts, videoExportOpen])
 
   useEffect((): (() => void) | undefined => {
     if (embedInShell) return undefined

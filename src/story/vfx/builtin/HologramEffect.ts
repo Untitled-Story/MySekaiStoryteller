@@ -45,8 +45,8 @@ export class HologramEffect extends VisualEffectBase {
     if (!this.enabled) return
     this.elapsed += delta
 
-    const amp = 0.25
-    const offset = 1.2
+    const amp: number = 0.25
+    const offset: number = 1.2
     this.adjustFilter.brightness = offset + amp * Math.sin(this.elapsed * 0.05)
     this.crtFilter.time += delta * 0.01
     this.crtFilter.seed = this.random()

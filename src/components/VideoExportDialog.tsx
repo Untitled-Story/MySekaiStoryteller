@@ -126,20 +126,27 @@ export function VideoExportDialog({
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(false)
 
   const [ffmpegCaps, setFfmpegCaps] = useState<FfmpegCapabilities | null>(null)
-  const [webCodecsSupport, setWebCodecsSupport] = useState<WebCodecsSupportStatus | null>(null)
+  const [webCodecsProbeState, setWebCodecsProbeState] = useState<{
+    key: string
+    status: WebCodecsSupportStatus
+  } | null>(null)
 
   const [status, setStatus] = useState<ExportStatus>('idle')
+  const [pickingDestination, setPickingDestination] = useState<boolean>(false)
   const [progress, setProgress] = useState<VideoExportProgress | null>(null)
   const [result, setResult] = useState<VideoExportResult | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const abortControllerRef = useRef<AbortController | null>(null)
+  const exportStartingRef = useRef<boolean>(false)
+  const mountedRef = useRef<boolean>(true)
   const projectDataRef = useRef<VideoExportProjectData | null | undefined>(projectData)
   const loadProjectDataRef = useRef<(() => Promise<VideoExportProjectData>) | undefined>(
     loadProjectData
   )
   const tRef = useRef<TFunction>(t)
   const isExporting: boolean = status === 'exporting' || status === 'cancelling'
+  const isCommitting: boolean = progress?.phase === 'saving'
 
   const hasAudioTrack: boolean = useMemo(
     (): boolean => (loadedProject ? hasStoryAudio(loadedProject.story) : false),
@@ -243,30 +250,40 @@ export function VideoExportDialog({
     }
   }, [open, mobileRuntime, config.ffmpegPath])
 
+  const webCodecsProbeKey: string = `${config.container}:${config.videoCodec}:${config.audioCodec}:${config.width}x${config.height}@${config.fps}:${config.bitrateMbps}:${config.hardwareAccel}:${config.transparentAlpha}:${hasAudioTrack}`
+  const webCodecsSupport: WebCodecsSupportStatus | null =
+    webCodecsProbeState?.key === webCodecsProbeKey ? webCodecsProbeState.status : null
+
   useEffect((): (() => void) => {
     if (!open) {
       return (): void => undefined
     }
     let cancelled: boolean = false
+    const currentKey: string = webCodecsProbeKey
     void probeWebCodecsSupport(config, hasAudioTrack)
       .then((support: WebCodecsSupportStatus): void => {
-        if (!cancelled) setWebCodecsSupport(support)
+        if (!cancelled) setWebCodecsProbeState({ key: currentKey, status: support })
       })
       .catch((): void => {
         if (!cancelled) {
-          setWebCodecsSupport({
-            supported: false,
-            hardwareAcceleration: 'no-preference'
+          setWebCodecsProbeState({
+            key: currentKey,
+            status: {
+              supported: false,
+              hardwareAcceleration: 'no-preference'
+            }
           })
         }
       })
     return (): void => {
       cancelled = true
     }
-  }, [open, config, hasAudioTrack])
+  }, [open, config, hasAudioTrack, webCodecsProbeKey])
 
   useEffect((): (() => void) => {
+    mountedRef.current = true
     return (): void => {
+      mountedRef.current = false
       abortControllerRef.current?.abort()
     }
   }, [])
@@ -282,22 +299,33 @@ export function VideoExportDialog({
     setWidthText(String(safeWidth))
     setHeightText(String(safeHeight))
 
-    setConfig(
-      (prev: VideoExportConfig): VideoExportConfig => ({
+    setConfig((prev: VideoExportConfig): VideoExportConfig => {
+      const dimsChanged: boolean = prev.width !== safeWidth || prev.height !== safeHeight
+      // Keep custom mode active when blurring custom inputs so the width/height fields don't unmount.
+      const resolvedPreset: ResolutionPresetId = prev.presetId === 'custom' ? 'custom' : nextPreset
+      if (!dimsChanged && prev.presetId === resolvedPreset) {
+        return prev
+      }
+      return {
         ...prev,
-        presetId: nextPreset,
+        presetId: resolvedPreset,
         width: safeWidth,
         height: safeHeight,
-        bitrateMbps: computeRecommendedBitrateMbps(safeWidth, safeHeight, prev.fps, prev.videoCodec)
-      })
-    )
+        bitrateMbps: dimsChanged
+          ? computeRecommendedBitrateMbps(safeWidth, safeHeight, prev.fps, prev.videoCodec)
+          : prev.bitrateMbps
+      }
+    })
   }, [])
 
   const applyFps = useCallback((rawFps: number): void => {
     const safeFps: number = normalizeExportFps(rawFps)
     setFpsText(String(safeFps))
-    setConfig(
-      (prev: VideoExportConfig): VideoExportConfig => ({
+    setConfig((prev: VideoExportConfig): VideoExportConfig => {
+      if (prev.fps === safeFps) {
+        return prev
+      }
+      return {
         ...prev,
         fps: safeFps,
         bitrateMbps: computeRecommendedBitrateMbps(
@@ -306,8 +334,8 @@ export function VideoExportDialog({
           safeFps,
           prev.videoCodec
         )
-      })
-    )
+      }
+    })
   }, [])
 
   const handleSelectResolutionPreset = (presetId: ResolutionPresetId): void => {
@@ -429,7 +457,9 @@ export function VideoExportDialog({
   }
 
   const handleStartExport = async (): Promise<void> => {
-    if (!loadedProject || isExporting) return
+    if (!loadedProject || isExporting || exportStartingRef.current) return
+    exportStartingRef.current = true
+    setPickingDestination(true)
 
     const committedDims: { width: number; height: number } = commitDimensionInputs()
     const committedFps: number = commitFpsInput()
@@ -470,13 +500,24 @@ export function VideoExportDialog({
           : [filter]
       })
     } catch {
-      setErrorMessage(t('videoExport.chooseDestinationFailed'))
-      setStatus('failed')
+      exportStartingRef.current = false
+      if (mountedRef.current) {
+        setPickingDestination(false)
+        setErrorMessage(t('videoExport.chooseDestinationFailed'))
+        setStatus('failed')
+      }
       return
     }
 
-    if (!destination) return
+    if (!destination || !mountedRef.current) {
+      exportStartingRef.current = false
+      if (mountedRef.current) {
+        setPickingDestination(false)
+      }
+      return
+    }
 
+    setPickingDestination(false)
     const controller: AbortController = new AbortController()
     abortControllerRef.current = controller
     setErrorMessage(null)
@@ -496,19 +537,25 @@ export function VideoExportDialog({
         destinationPath: destination,
         signal: controller.signal,
         onProgress: (nextProgress: VideoExportProgress): void => {
-          setProgress(nextProgress)
+          if (mountedRef.current) {
+            setProgress(nextProgress)
+          }
         }
       })
-      setResult(exportResult)
-      setStatus('completed')
+      if (mountedRef.current) {
+        setResult(exportResult)
+        setStatus('completed')
+      }
     } catch (error: unknown) {
+      if (!mountedRef.current) return
       if (error instanceof StoryAbortError || controller.signal.aborted) {
         setStatus('cancelled')
       } else {
-        setErrorMessage(formatExportError(error, t))
+        setErrorMessage(formatExportError(error, t, mobileRuntime))
         setStatus('failed')
       }
     } finally {
+      exportStartingRef.current = false
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null
       }
@@ -516,7 +563,7 @@ export function VideoExportDialog({
   }
 
   const handleCancelExport = (): void => {
-    if (!abortControllerRef.current || status !== 'exporting') return
+    if (!abortControllerRef.current || status !== 'exporting' || isCommitting) return
     setStatus('cancelling')
     abortControllerRef.current.abort()
   }
@@ -566,6 +613,7 @@ export function VideoExportDialog({
     if (progress.phase === 'completed') return 100
     if (progress.phase === 'encodingAudio') return 94
     if (progress.phase === 'muxing') return 97
+    if (progress.phase === 'saving') return 99
     if (progress.estimatedTotalFrames <= 0) return 0
     return Math.min(
       92,
@@ -1074,12 +1122,14 @@ export function VideoExportDialog({
             <Button
               type="button"
               variant="destructive"
-              disabled={status === 'cancelling'}
+              disabled={status === 'cancelling' || isCommitting}
               onClick={handleCancelExport}
             >
-              {status === 'cancelling'
-                ? t('videoExport.cancelling')
-                : t('videoExport.cancelExport')}
+              {isCommitting
+                ? t('videoExport.phaseSaving')
+                : status === 'cancelling'
+                  ? t('videoExport.cancelling')
+                  : t('videoExport.cancelExport')}
             </Button>
           ) : status === 'completed' && result ? (
             <>
@@ -1117,7 +1167,12 @@ export function VideoExportDialog({
               </Button>
               <Button
                 type="button"
-                disabled={projectLoading || Boolean(projectLoadError) || !loadedProject}
+                disabled={
+                  projectLoading ||
+                  Boolean(projectLoadError) ||
+                  !loadedProject ||
+                  pickingDestination
+                }
                 onClick={(): void => {
                   void handleStartExport()
                 }}

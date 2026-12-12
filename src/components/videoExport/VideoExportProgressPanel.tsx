@@ -29,7 +29,7 @@ export function VideoExportProgressPanel({
 
   return (
     <>
-      {(isExporting || progress) && status !== 'completed' && (
+      {isExporting && (
         <div className="space-y-2 rounded-md border bg-muted/30 p-3">
           <div className="flex items-center justify-between text-sm font-medium">
             <span className="flex items-center gap-2">

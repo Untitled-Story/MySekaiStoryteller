@@ -22,6 +22,7 @@
     "format": "prettier --write .",
     "lint": "eslint --cache .",
     "typecheck": "tsc --noEmit",
+    "test": "node --import ./scripts/ts-test-hooks.mjs --test src/export/__tests__/export.test.ts",
     "android:init": "tauri android init",
     "android:dev": "tauri android dev",
     "android:build": "tauri android build"
