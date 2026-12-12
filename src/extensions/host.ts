@@ -1,4 +1,4 @@
-import * as PIXI from 'pixi.js'
+import type * as PixiNamespace from 'pixi.js'
 import { listen, type Event as TauriEvent, type UnlistenFn } from '@tauri-apps/api/event'
 import { i18n } from '@/i18n'
 import { describeError, logger } from '@/lib/logger'
@@ -6,16 +6,13 @@ import { localAssetUrl } from '@/lib/projectAssetUrl'
 import { importProjectAsset, setProjectMetadata } from '@/project/api'
 import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
 import type { ProjectExtensionRequirement, ProjectMetadata } from '@/project/metadata'
+import { normalizeStoryIds } from '@/story/document'
 import {
   formatExtensionSnippetKey,
-  normalizeStoryIds,
   registerExtensionSnippetHandler,
-  registerExtensionVisualEffect,
-  type IdentifiedSnippetData,
-  type IdentifiedStoryData,
-  type SnippetInput,
-  type StoryInput
-} from '@/story'
+  registerExtensionVisualEffect
+} from '@/story/extensionHooks'
+import type { IdentifiedSnippetData, IdentifiedStoryData, SnippetInput, StoryInput } from '@/story'
 import {
   EXTENSIONS_CHANGED_EVENT,
   EXTENSION_HTTP_STREAM_EVENT,
@@ -551,9 +548,11 @@ export class ExtensionHost {
 
     this.activating.add(id)
     const disposers: DisposeFn[] = []
-    const api: ExtensionApi = this.createApiFor(installed, disposers)
 
     try {
+      // Pixi is only needed by extension code, so the main window does not load it until one is activated.
+      const pixi: typeof PixiNamespace = await import('pixi.js')
+      const api: ExtensionApi = this.createApiFor(installed, disposers, pixi)
       this.moduleLoadNonce += 1
       const entryUrl = `${localAssetUrl(installed.rootPath, installed.manifest.entry)}?v=${installed.updatedAt}-${this.moduleLoadNonce}`
       const mod = (await import(/* @vite-ignore */ entryUrl)) as ExtensionModule
@@ -642,7 +641,11 @@ export class ExtensionHost {
     return null
   }
 
-  private createApiFor(installed: InstalledExtension, disposers: DisposeFn[]): ExtensionApi {
+  private createApiFor(
+    installed: InstalledExtension,
+    disposers: DisposeFn[],
+    pixi: typeof PixiNamespace
+  ): ExtensionApi {
     const extensionId: string = installed.manifest.id
     const track = (dispose: DisposeFn): DisposeFn => {
       let disposed = false
@@ -1205,7 +1208,7 @@ export class ExtensionHost {
           })
         }
       },
-      pixi: PIXI,
+      pixi,
       t: (key: string, options?: Record<string, unknown>): string => {
         const ns = `ext.${extensionId}`
         return i18n.t(key, { ns, defaultValue: key, ...options })

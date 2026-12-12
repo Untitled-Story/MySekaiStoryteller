@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Toast, type ToastVariant } from '@/components/ui/Toast'
@@ -43,7 +43,7 @@ import type { ModelRegistry } from '@/modelRegistry/schema'
 import { getSettings } from '@/settings/api'
 import type { AppSettings } from '@/settings/types'
 import { getDataPath } from '@/workspace/api'
-import { VideoExportDialog, type VideoExportProjectData } from '@/components/VideoExportDialog'
+import type { VideoExportProjectData } from '@/components/VideoExportDialog'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -75,6 +75,18 @@ type ExportNotice = {
   message: string
   variant: ToastVariant
 }
+
+// The export dialog pulls in the whole renderer, so it is only loaded when a project is exported.
+const VideoExportDialog = lazy(
+  async (): Promise<{
+    default: typeof import('@/components/VideoExportDialog').VideoExportDialog
+  }> => {
+    const module: typeof import('@/components/VideoExportDialog') = await import(
+      '@/components/VideoExportDialog'
+    )
+    return { default: module.VideoExportDialog }
+  }
+)
 
 export default function ProjectsPage(): JSX.Element {
   const { t } = useTranslation()
@@ -530,38 +542,40 @@ export default function ProjectsPage(): JSX.Element {
       )}
 
       {videoExportTarget && (
-        <VideoExportDialog
-          open={videoExportOpen}
-          onOpenChange={setVideoExportOpen}
-          projectName={videoExportTarget}
-          loadProjectData={async (): Promise<VideoExportProjectData> => {
-            const targetName: string = videoExportTarget
-            const [projectPath, dataPath, settings, assets, modelRegistry, story]: [
-              string,
-              string,
-              AppSettings | null,
-              ProjectAssets,
-              ModelRegistry,
-              StoryData
-            ] = await Promise.all([
-              getProjectPath(targetName),
-              getDataPath(),
-              getSettings(),
-              getProjectAssets(targetName),
-              getModelRegistry(),
-              getProjectStory(targetName)
-            ])
-            return {
-              projectName: targetName,
-              story,
-              assets,
-              modelRegistry,
-              dataPath,
-              projectPath,
-              settings
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <VideoExportDialog
+            open={videoExportOpen}
+            onOpenChange={setVideoExportOpen}
+            projectName={videoExportTarget}
+            loadProjectData={async (): Promise<VideoExportProjectData> => {
+              const targetName: string = videoExportTarget
+              const [projectPath, dataPath, settings, assets, modelRegistry, story]: [
+                string,
+                string,
+                AppSettings | null,
+                ProjectAssets,
+                ModelRegistry,
+                StoryData
+              ] = await Promise.all([
+                getProjectPath(targetName),
+                getDataPath(),
+                getSettings(),
+                getProjectAssets(targetName),
+                getModelRegistry(),
+                getProjectStory(targetName)
+              ])
+              return {
+                projectName: targetName,
+                story,
+                assets,
+                modelRegistry,
+                dataPath,
+                projectPath,
+                settings
+              }
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )
