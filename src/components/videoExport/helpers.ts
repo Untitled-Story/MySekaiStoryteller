@@ -131,6 +131,8 @@ export function getPhaseText(progress: VideoExportProgress | null, t: TFunction)
       return t('videoExport.phaseEncodingAudio')
     case 'muxing':
       return t('videoExport.phaseMuxing')
+    case 'saving':
+      return t('videoExport.phaseSaving')
     case 'completed':
       return t('videoExport.phaseCompleted')
     case 'cancelled':

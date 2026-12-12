@@ -18,12 +18,20 @@ const MAX_IPC_BATCH_FRAMES: number = 8
 /** 允许同时在飞的 IPC 批次数量，用于重叠「打包」与「传输」。 */
 const IN_FLIGHT_LIMIT: number = 3
 
+export type FinalizePipelineOptions = {
+  signal?: AbortSignal
+  onCommitting?: () => void
+}
+
 export type FfmpegPipeline = {
   readonly engineUsed: 'ffmpeg'
   readonly selectedEncoder: string | null
   readonly dispose: () => void
   pushFrame: () => Promise<void>
-  finalize: (audioBuffer: AudioBuffer | null) => Promise<FinishExportResponse>
+  finalize: (
+    audioBuffer: AudioBuffer | null,
+    options?: FinalizePipelineOptions
+  ) => Promise<FinishExportResponse>
   abort: () => Promise<void>
 }
 
@@ -31,6 +39,7 @@ export async function createFfmpegPipeline(params: {
   config: VideoExportConfig
   appCanvas: HTMLCanvasElement
   destinationPath: string
+  signal?: AbortSignal
   allowNv16?: boolean
   sharedGl?: WebGL2RenderingContext
   getSourceTexture?: () => WebGLTexture | null
@@ -41,6 +50,7 @@ export async function createFfmpegPipeline(params: {
     config,
     appCanvas,
     destinationPath,
+    signal,
     allowNv16,
     sharedGl,
     getSourceTexture,
@@ -131,6 +141,43 @@ export async function createFfmpegPipeline(params: {
   let inFlightError: unknown = null
   let aborted: boolean = false
   let finished: boolean = false
+  let nativeAbortPromise: Promise<void> | null = null
+
+  const triggerNativeAbort = (): Promise<void> => {
+    if (nativeAbortPromise) return nativeAbortPromise
+    if (!sessionId) {
+      nativeAbortPromise = Promise.resolve()
+      return nativeAbortPromise
+    }
+    const targetSessionId: string = sessionId
+    nativeAbortPromise = abortExportSession(targetSessionId).catch((): void => undefined)
+    return nativeAbortPromise
+  }
+
+  const handleAbortSignal = (): void => {
+    if (aborted || finished) return
+    aborted = true
+    // Terminate FFmpeg immediately so any backpressured `pushVideoBatch` IPC unblocks right away.
+    void triggerNativeAbort()
+  }
+
+  if (signal) {
+    if (signal.aborted) {
+      handleAbortSignal()
+    } else {
+      signal.addEventListener('abort', handleAbortSignal, { once: true })
+    }
+  }
+
+  const detachAbortListener = (): void => {
+    signal?.removeEventListener('abort', handleAbortSignal)
+  }
+
+  const throwIfCancelled = (activeSignal?: AbortSignal): void => {
+    if (aborted || activeSignal?.aborted || signal?.aborted) {
+      throw new DOMException('Video export cancelled', 'AbortError')
+    }
+  }
 
   const awaitOldestInFlight = async (): Promise<void> => {
     const oldest: Promise<void> | undefined = inFlight.shift()
@@ -243,6 +290,7 @@ export async function createFfmpegPipeline(params: {
   }
 
   const dispose = (): void => {
+    detachAbortListener()
     packer.dispose()
   }
 
@@ -251,7 +299,7 @@ export async function createFfmpegPipeline(params: {
     selectedEncoder,
     dispose,
     pushFrame: async (): Promise<void> => {
-      if (aborted) return
+      throwIfCancelled()
       const sourceTexture: WebGLTexture | null = getSourceTexture ? getSourceTexture() : null
       if (packer.sharedContext && sourceTexture) {
         await packer.pushTextureBatchDirect(sourceTexture, getBatchDestination, handleBatchWritten)
@@ -259,28 +307,41 @@ export async function createFfmpegPipeline(params: {
       }
       await packer.pushCanvasBatchDirect(appCanvas, getBatchDestination, handleBatchWritten)
     },
-    finalize: async (audioBuffer: AudioBuffer | null): Promise<FinishExportResponse> => {
+    finalize: async (
+      audioBuffer: AudioBuffer | null,
+      options?: FinalizePipelineOptions
+    ): Promise<FinishExportResponse> => {
       if (!sessionId) {
         throw new Error('FFmpeg export session is not initialized')
       }
+      const activeSignal: AbortSignal | undefined = options?.signal ?? signal
       try {
+        throwIfCancelled(activeSignal)
         await packer.flushBatchDirect(getBatchDestination, handleBatchWritten)
+        throwIfCancelled(activeSignal)
         await dispatchActiveBatch()
         while (inFlight.length > 0) {
+          throwIfCancelled(activeSignal)
           await awaitOldestInFlight()
         }
 
+        throwIfCancelled(activeSignal)
         const hasAudio: boolean = audioBuffer !== null
         if (audioBuffer) {
           const wavBytes: Uint8Array = encodeAudioBufferToWav(audioBuffer)
+          throwIfCancelled(activeSignal)
           await uploadExportWav(sessionId, wavBytes)
         }
 
+        throwIfCancelled(activeSignal)
+        // Point of no return: commit the encoded output to the user destination.
         finished = true
+        detachAbortListener()
+        options?.onCommitting?.()
         return await finishExportSession(sessionId, destinationPath, hasAudio)
       } catch (error: unknown) {
-        if (!aborted && sessionId) {
-          await abortExportSession(sessionId).catch((): void => undefined)
+        if (!finished) {
+          await triggerNativeAbort()
         }
         throw error
       } finally {
@@ -288,14 +349,14 @@ export async function createFfmpegPipeline(params: {
       }
     },
     abort: async (): Promise<void> => {
-      if (aborted || finished) return
+      if (finished) return
       aborted = true
+      detachAbortListener()
+      // Abort the native session FIRST so Rust kills FFmpeg and unblocks any backpressured IPC.
+      await triggerNativeAbort()
       await Promise.all(inFlight).catch((): void => undefined)
       inFlight.length = 0
       dispose()
-      if (sessionId) {
-        await abortExportSession(sessionId).catch((): void => undefined)
-      }
     }
   }
 }

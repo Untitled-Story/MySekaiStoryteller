@@ -22,6 +22,7 @@ export type StartExportRequest = {
  *  都会调用它，因此按 ffmpegPath 缓存结果，避免每次导出都付这笔固定开销。 */
 const FFMPEG_CAPABILITY_TTL_MS: number = 5 * 60 * 1000
 const ffmpegCapabilityCache: Map<string, { at: number; value: FfmpegCapabilities }> = new Map()
+let ffmpegCapabilityCacheGeneration: number = 0
 
 export function probeFfmpegCapabilities(ffmpegPath?: string): Promise<FfmpegCapabilities> {
   const key: string = ffmpegPath ?? ''
@@ -30,16 +31,20 @@ export function probeFfmpegCapabilities(ffmpegPath?: string): Promise<FfmpegCapa
   if (cached && Date.now() - cached.at < FFMPEG_CAPABILITY_TTL_MS) {
     return Promise.resolve(cached.value)
   }
+  const requestGeneration: number = ffmpegCapabilityCacheGeneration
   return invoke<FfmpegCapabilities>('probe_ffmpeg_capabilities', {
     customPath: ffmpegPath ?? null
   }).then((value: FfmpegCapabilities): FfmpegCapabilities => {
-    ffmpegCapabilityCache.set(key, { at: Date.now(), value })
+    if (requestGeneration === ffmpegCapabilityCacheGeneration) {
+      ffmpegCapabilityCache.set(key, { at: Date.now(), value })
+    }
     return value
   })
 }
 
 /** 用户更改 ffmpeg 路径或重新安装后，主动作废缓存。 */
 export function invalidateFfmpegCapabilityCache(): void {
+  ffmpegCapabilityCacheGeneration += 1
   ffmpegCapabilityCache.clear()
 }
 

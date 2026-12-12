@@ -791,6 +791,7 @@ export const en: LocaleShape = {
     phaseRendering: 'Rendering frames offline',
     phaseEncodingAudio: 'Mixing offline 48kHz audio track…',
     phaseMuxing: 'Muxing container streams…',
+    phaseSaving: 'Saving exported file…',
     phaseCompleted: 'Video export completed',
     phaseCancelled: 'Video export cancelled',
     phaseFailed: 'Video export failed',

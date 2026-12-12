@@ -79,6 +79,7 @@ export type VideoExportPhase =
   | 'rendering'
   | 'encodingAudio'
   | 'muxing'
+  | 'saving'
   | 'completed'
   | 'cancelled'
   | 'failed'

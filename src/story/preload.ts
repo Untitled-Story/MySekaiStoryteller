@@ -59,9 +59,14 @@ export async function preloadStoryModels({
   modelRegistry,
   autoUpdate = true
 }: PreloadStoryModelsOptions): Promise<StoryModelInstance[]> {
-  return Promise.all(
-    Object.keys(assets.models).map(async (modelKey) => {
-      const resolved = resolveModelUrl(dataPath, assets, modelRegistry, modelKey)
+  const results: PromiseSettledResult<StoryModelInstance>[] = await Promise.allSettled(
+    Object.keys(assets.models).map(async (modelKey: string): Promise<StoryModelInstance> => {
+      const resolved: ResolvedAsset<ProjectAssets['models'][string]> = resolveModelUrl(
+        dataPath,
+        assets,
+        modelRegistry,
+        modelKey
+      )
 
       try {
         const entry: string | undefined = modelRegistry.models[resolved.asset.modelId]?.entry
@@ -83,4 +88,29 @@ export async function preloadStoryModels({
       }
     })
   )
+
+  const loaded: StoryModelInstance[] = []
+  let firstError: unknown = null
+  let hasError: boolean = false
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
+      loaded.push(result.value)
+    } else if (!hasError) {
+      hasError = true
+      firstError = result.reason
+    }
+  }
+
+  if (hasError) {
+    for (const { model } of loaded) {
+      try {
+        model.destroy({ children: true })
+      } catch {
+        // Ignore cleanup errors while unwinding a failed preload batch
+      }
+    }
+    throw firstError
+  }
+
+  return loaded
 }

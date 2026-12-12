@@ -756,6 +756,7 @@ export const zhCN = {
     phaseRendering: '正在离线逐帧渲染',
     phaseEncodingAudio: '正在离线混音 48kHz 音频轨道…',
     phaseMuxing: '正在封装音视频容器…',
+    phaseSaving: '正在保存导出文件…',
     phaseCompleted: '视频渲染并导出完成',
     phaseCancelled: '已取消视频导出',
     phaseFailed: '视频导出失败',

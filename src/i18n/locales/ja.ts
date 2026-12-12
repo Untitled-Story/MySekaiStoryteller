@@ -787,6 +787,7 @@ export const ja: typeof en = {
     phaseRendering: 'オフラインでフレームを描画中',
     phaseEncodingAudio: '48kHz 音声トラックをオフラインミックス中…',
     phaseMuxing: '映像と音声をコンテナへ多重化中…',
+    phaseSaving: '書き出しファイルを保存中…',
     phaseCompleted: '動画の書き出しが完了しました',
     phaseCancelled: '動画の書き出しを中止しました',
     phaseFailed: '動画の書き出しに失敗しました',

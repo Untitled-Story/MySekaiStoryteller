@@ -759,6 +759,7 @@ export const zhHK: LocaleShape = {
     phaseRendering: '正在離線逐格算繪',
     phaseEncodingAudio: '正在離線混音 48kHz 音訊軌道…',
     phaseMuxing: '正在封裝影音容器…',
+    phaseSaving: '正在儲存匯出檔案…',
     phaseCompleted: '影片算繪並匯出完成',
     phaseCancelled: '已取消影片匯出',
     phaseFailed: '影片匯出失敗',

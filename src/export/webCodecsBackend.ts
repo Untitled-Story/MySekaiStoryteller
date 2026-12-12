@@ -40,12 +40,20 @@ export type WebCodecsSupportStatus = {
   latencyMode?: 'quality' | 'realtime'
 }
 
+export type WebCodecsFinalizeOptions = {
+  signal?: AbortSignal
+  onCommitting?: () => void
+}
+
 export type WebCodecsPipeline = {
   readonly engineUsed: 'webcodecs'
   readonly selectedEncoder: string | null
   readonly dispose: () => void
   pushFrame: (timestampSec: number, durationSec: number) => Promise<void>
-  finalize: (audioBuffer: AudioBuffer | null) => Promise<FinishExportResponse>
+  finalize: (
+    audioBuffer: AudioBuffer | null,
+    options?: WebCodecsFinalizeOptions
+  ) => Promise<FinishExportResponse>
   abort: () => Promise<void>
 }
 
@@ -368,16 +376,29 @@ export async function createWebCodecsPipeline(params: {
       }
       await videoSource.add(timestampSec, durationSec)
     },
-    finalize: async (audioBuffer: AudioBuffer | null): Promise<FinishExportResponse> => {
+    finalize: async (
+      audioBuffer: AudioBuffer | null,
+      options?: WebCodecsFinalizeOptions
+    ): Promise<FinishExportResponse> => {
+      const throwIfCancelled = (): void => {
+        if (aborted || options?.signal?.aborted) {
+          throw new DOMException('Video export cancelled', 'AbortError')
+        }
+      }
       try {
+        throwIfCancelled()
         if (audioSource) {
           const targetAudioBuffer: AudioBuffer = audioBuffer ?? createSilentAudioBuffer(48000, 480)
           await audioSource.add(targetAudioBuffer)
           audioSource.close()
         }
+        throwIfCancelled()
         videoSource.close()
         await output.finalize()
+        throwIfCancelled()
+        // Point of no return: commit the muxed file to the user destination.
         closed = true
+        options?.onCommitting?.()
         return await finishExportSession(session.sessionId, destinationPath, hasAudioTrack)
       } catch (error: unknown) {
         if (!aborted) {

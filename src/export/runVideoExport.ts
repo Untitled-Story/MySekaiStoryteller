@@ -119,11 +119,14 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
   })
 
   // Select backend before allocating WebGL stage or preloading models
-  const resolvedEngine: 'webcodecs' | 'ffmpeg' = await selectExportEngine(
+  const engineSelection: EngineSelectionResult = await selectExportEngine(
     config,
     hasAudioTrack,
     mobileRuntime
   )
+  const resolvedEngine: 'webcodecs' | 'ffmpeg' = engineSelection.engine
+  const probedFfmpegCaps: FfmpegCapabilities | null = engineSelection.ffmpegCaps
+  const probedWebCodecsSupport: WebCodecsSupportStatus | null = engineSelection.webCodecsSupport
 
   const layout: StageFitLayout = computeStageFitLayout(config.width, config.height)
   const app: Application = new Application()
@@ -169,12 +172,12 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
 
     throwIfAborted(signal)
 
-    const [fontFamily, decodedVoices, models, effects]: [
-      string,
-      Map<string, AudioBuffer>,
-      StoryModelInstance[],
-      StoryEffectLibrary
-    ] = await Promise.all([
+    const [fontResult, voicesResult, modelsResult, effectsResult]: [
+      PromiseSettledResult<string>,
+      PromiseSettledResult<Map<string, AudioBuffer>>,
+      PromiseSettledResult<StoryModelInstance[]>,
+      PromiseSettledResult<StoryEffectLibrary>
+    ] = await Promise.allSettled([
       loadPlaybackFontFamily(settings, dataPath),
       decodeProjectVoices(projectPath, assets, referencedVoices),
       preloadStoryModels({
@@ -190,8 +193,22 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         assets
       })
     ])
-    preloadedModels = models
-    effectLibrary = effects
+    // Record fulfilled GPU/Pixi resources before checking errors so `finally` destroys them
+    // cleanly if a sibling preload (such as voice fetch) rejected.
+    if (modelsResult.status === 'fulfilled') {
+      preloadedModels = modelsResult.value
+    }
+    if (effectsResult.status === 'fulfilled') {
+      effectLibrary = effectsResult.value
+    }
+    if (fontResult.status === 'rejected') throw fontResult.reason
+    if (voicesResult.status === 'rejected') throw voicesResult.reason
+    if (modelsResult.status === 'rejected') throw modelsResult.reason
+    if (effectsResult.status === 'rejected') throw effectsResult.reason
+
+    const fontFamily: string = fontResult.value
+    const decodedVoices: Map<string, AudioBuffer> = voicesResult.value
+    const models: StoryModelInstance[] = modelsResult.value
 
     throwIfAborted(signal)
 
@@ -239,7 +256,8 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     )
 
     if (resolvedEngine === 'webcodecs') {
-      const support: WebCodecsSupportStatus = await probeWebCodecsSupport(config, hasAudioTrack)
+      const support: WebCodecsSupportStatus =
+        probedWebCodecsSupport ?? (await probeWebCodecsSupport(config, hasAudioTrack))
       pipeline = await createWebCodecsPipeline({
         config,
         appCanvas: app.canvas,
@@ -261,7 +279,9 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         glRenderer.gl instanceof WebGL2RenderingContext
           ? glRenderer.gl
           : undefined
-      const getGlSource = glRenderer.texture?.getGlSource
+      const getGlSource: ((source: unknown) => { texture?: WebGLTexture } | undefined) | undefined =
+        glRenderer.texture?.getGlSource
+      const allowNv16: boolean = probedFfmpegCaps?.supportsNv16Input ?? true
 
       if (sharedGl && getGlSource) {
         const activeTarget: RenderTexture = RenderTexture.create({
@@ -275,6 +295,8 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
           config,
           appCanvas: app.canvas,
           destinationPath,
+          signal,
+          allowNv16,
           sharedGl,
           getSourceTexture: (): WebGLTexture | null => {
             return getGlSource.call(glRenderer.texture, activeTarget.source)?.texture ?? null
@@ -288,7 +310,9 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         pipeline = await createFfmpegPipeline({
           config,
           appCanvas: app.canvas,
-          destinationPath
+          destinationPath,
+          signal,
+          allowNv16
         })
       }
     }
@@ -451,7 +475,21 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       etaMs: null
     })
 
-    const finishResponse: FinishExportResponse = await pipeline.finalize(mixedAudio)
+    const finishResponse: FinishExportResponse = await pipeline.finalize(mixedAudio, {
+      signal,
+      onCommitting: (): void => {
+        onProgress?.({
+          phase: 'saving',
+          renderedFrames,
+          estimatedTotalFrames: renderedFrames,
+          virtualTimeMs: totalVideoDurationMs,
+          elapsedMs: performance.now() - exportStartPerf,
+          renderElapsedMs: performance.now() - renderStartPerf,
+          fpsSpeed: (renderedFrames * 1000) / Math.max(1, performance.now() - renderStartPerf),
+          etaMs: null
+        })
+      }
+    })
     pipeline = null
 
     onProgress?.({
@@ -519,11 +557,85 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
   }
 }
 
+type EngineSelectionResult = {
+  engine: 'webcodecs' | 'ffmpeg'
+  ffmpegCaps: FfmpegCapabilities | null
+  webCodecsSupport: WebCodecsSupportStatus | null
+}
+
+function ffmpegSupportsConfig(
+  caps: FfmpegCapabilities,
+  config: VideoExportConfig,
+  hasAudioTrack: boolean
+): boolean {
+  if (!caps.available) return false
+
+  const hasHw = (name: string): boolean => caps.hardwareEncoders.includes(name)
+  const hasSw = (name: string): boolean => caps.softwareEncoders.includes(name)
+
+  let videoSupported: boolean = false
+  if (config.transparentAlpha) {
+    if (config.videoCodec === 'prores') {
+      videoSupported = hasHw('prores_videotoolbox') || hasSw('prores_ks')
+    } else if (config.videoCodec === 'vp9') {
+      videoSupported = hasSw('libvpx-vp9')
+    }
+  } else {
+    const candidatesByCodec: Record<
+      VideoExportConfig['videoCodec'],
+      { hw: readonly string[]; sw: readonly string[] }
+    > = {
+      hevc: {
+        hw: ['hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_vaapi'],
+        sw: ['libx265']
+      },
+      h264: {
+        hw: ['h264_videotoolbox', 'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi'],
+        sw: ['libx264']
+      },
+      vp9: { hw: [], sw: ['libvpx-vp9'] },
+      av1: {
+        hw: ['av1_nvenc', 'av1_qsv', 'av1_amf'],
+        sw: ['libsvtav1', 'libaom-av1']
+      },
+      prores: {
+        hw: ['prores_videotoolbox'],
+        sw: ['prores_ks']
+      }
+    }
+    const candidates: { hw: readonly string[]; sw: readonly string[] } =
+      candidatesByCodec[config.videoCodec]
+    const hasCrf: boolean = !config.hardwareAccel && config.videoCodec !== 'prores'
+    if (candidates.sw.some(hasSw)) {
+      videoSupported = true
+    } else if (hasCrf) {
+      videoSupported = candidates.hw.some(
+        (name: string): boolean => name.endsWith('_nvenc') && hasHw(name)
+      )
+    } else {
+      videoSupported = candidates.hw.some(hasHw)
+    }
+  }
+
+  if (!videoSupported) return false
+
+  if (hasAudioTrack) {
+    if (config.container === 'webm' || config.audioCodec === 'opus') {
+      return hasSw('libopus')
+    }
+    if (config.audioCodec === 'aac') {
+      return hasSw('aac')
+    }
+  }
+
+  return true
+}
+
 async function selectExportEngine(
   config: VideoExportConfig,
   hasAudioTrack: boolean,
   mobileRuntime: boolean
-): Promise<'webcodecs' | 'ffmpeg'> {
+): Promise<EngineSelectionResult> {
   const requiresFfmpegOnly: boolean = config.videoCodec === 'prores'
 
   if (config.engineMode === 'ffmpeg') {
@@ -540,11 +652,15 @@ async function selectExportEngine(
         'No usable FFmpeg executable found'
       )
     }
-    return 'ffmpeg'
+    return { engine: 'ffmpeg', ffmpegCaps: caps, webCodecsSupport: null }
   }
 
-  const webCodecsStatus = requiresFfmpegOnly
-    ? { supported: false, reason: 'Codec requires FFmpeg' }
+  const webCodecsStatus: WebCodecsSupportStatus = requiresFfmpegOnly
+    ? {
+        supported: false,
+        reason: 'Codec requires FFmpeg',
+        hardwareAcceleration: 'no-preference'
+      }
     : await probeWebCodecsSupport(config, hasAudioTrack)
 
   if (config.engineMode === 'webcodecs') {
@@ -554,27 +670,27 @@ async function selectExportEngine(
         webCodecsStatus.reason ?? 'WebCodecs does not support the selected export settings'
       )
     }
-    return 'webcodecs'
+    return { engine: 'webcodecs', ffmpegCaps: null, webCodecsSupport: webCodecsStatus }
   }
 
   // On desktop WebKit (macOS WKWebView), WebCodecs HEVC/H.264 suffers severe throughput limits at 4K;
-  // prefer the native FFmpeg pipeline whenever available.
+  // prefer the native FFmpeg pipeline when it actually supports the selected export configuration.
   if (!mobileRuntime && isWebKitBrowser()) {
     const caps: FfmpegCapabilities = await probeFfmpegCapabilities(config.ffmpegPath)
-    if (caps.available) {
-      return 'ffmpeg'
+    if (ffmpegSupportsConfig(caps, config, hasAudioTrack)) {
+      return { engine: 'ffmpeg', ffmpegCaps: caps, webCodecsSupport: webCodecsStatus }
     }
   }
 
   // 'auto': prefer WebCodecs zero-readback GPU encoding first on non-WebKit platforms
   if (webCodecsStatus.supported) {
-    return 'webcodecs'
+    return { engine: 'webcodecs', ffmpegCaps: null, webCodecsSupport: webCodecsStatus }
   }
 
   if (!mobileRuntime) {
     const caps: FfmpegCapabilities = await probeFfmpegCapabilities(config.ffmpegPath)
-    if (caps.available) {
-      return 'ffmpeg'
+    if (ffmpegSupportsConfig(caps, config, hasAudioTrack)) {
+      return { engine: 'ffmpeg', ffmpegCaps: caps, webCodecsSupport: null }
     }
   }
 
@@ -724,7 +840,9 @@ function createBackgroundYieldScheduler(): BackgroundYieldScheduler {
         resolve?.()
       }
       worker.onerror = (): void => {
-        const resolve = pendingWorkerResolve
+        worker?.terminate()
+        worker = null
+        const resolve: (() => void) | null = pendingWorkerResolve
         pendingWorkerResolve = null
         resolve?.()
       }
