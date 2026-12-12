@@ -51,6 +51,7 @@ import uiTextUnderlineUrl from '@/story/assets/ui/ui_text_underline.svg?url'
 import { createInitialStorySceneState } from './state'
 import type { StoryModelSceneState, StorySceneState } from './state'
 import { composeLive2DEyeMotion } from './composeLive2DEyeMotion'
+import { RichDialogueText } from './RichDialogueText'
 
 export type CreateStorySceneOptions = {
   app: Application
@@ -135,7 +136,7 @@ type DialogueUiState = {
   layoutHeight: number
   textBackgroundSprite: Sprite
   textUnderlineSprite: Sprite
-  textSprite: Text
+  textSprite: RichDialogueText
   textSpeakerSprite: Text
   telopContainer: Container
   telopText: Text
@@ -599,7 +600,7 @@ export function createStoryScene({
 
       if (fastForwarding) {
         await showDialogueBackground(ui, animateLinear)
-        ui.textSprite.text = ui.content
+        ui.textSprite.reveal(ui.textSprite.length)
         return
       }
 
@@ -1102,7 +1103,7 @@ async function createDialogueUi(
     screenWidth,
     screenHeight
   )
-  const textSprite: Text = createDialogueText(screenWidth, screenHeight, fontFamily)
+  const textSprite: RichDialogueText = createDialogueText(screenWidth, screenHeight, fontFamily)
   const textSpeakerSprite: Text = createSpeakerText(
     screenWidth,
     screenHeight,
@@ -1173,21 +1174,19 @@ function createTextUnderlineSprite(
   return sprite
 }
 
-function createDialogueText(screenWidth: number, screenHeight: number, fontFamily: string): Text {
+function createDialogueText(
+  screenWidth: number,
+  screenHeight: number,
+  fontFamily: string
+): RichDialogueText {
   const x: number = screenWidth / 8
-  const text: Text = new Text({
-    text: '',
-    style: {
-      align: 'left',
-      fill: '#FFFFFFDC',
-      fontFamily,
-      fontSize: screenHeight / 26,
-      lineHeight: screenHeight / 19,
-      stroke: { color: '#4A49688D', width: screenHeight / 120, join: 'round' },
-      breakWords: true,
-      wordWrap: true,
-      wordWrapWidth: screenWidth - x * 2
-    }
+  const text: RichDialogueText = new RichDialogueText({
+    fontFamily,
+    fontSize: screenHeight / 26,
+    lineHeight: screenHeight / 19,
+    fill: '#FFFFFFDC',
+    stroke: { color: '#4A49688D', width: screenHeight / 120, join: 'round' },
+    wrapWidth: screenWidth - x * 2
   })
   text.x = x
   text.y = screenHeight / 1.27
@@ -1257,13 +1256,14 @@ function createTelopContainer(
 
 function resetDialogueUi(ui: DialogueUiState): void {
   ui.textSpeakerSprite.text = ''
-  ui.textSprite.text = ''
+  ui.textSprite.setContent('')
   ui.content = ''
 }
 
 function setDialogueUiData(ui: DialogueUiState, speaker: string, content: string): void {
   ui.textSpeakerSprite.text = speaker
   ui.content = content
+  ui.textSprite.setContent(content)
 }
 
 function showDialogueBackground(
@@ -1296,7 +1296,7 @@ function startDisplayDialogueContent(
   ui: DialogueUiState,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {
-  const contentLength: number = ui.content.length
+  const contentLength: number = ui.textSprite.length
   const timeMs: number = contentLength * DIALOGUE_CHAR_TIME_MS
   let previousCharsToShow: number = -1
 
@@ -1306,7 +1306,7 @@ function startDisplayDialogueContent(
       return
     }
     previousCharsToShow = charsToShow
-    ui.textSprite.text = ui.content.substring(0, charsToShow)
+    ui.textSprite.reveal(charsToShow)
   }, timeMs)
 }
 
@@ -1352,7 +1352,7 @@ function resetTelopUi(ui: DialogueUiState, filterResolution: number): void {
 }
 
 function showDisplayObject(
-  target: Sprite | Text,
+  target: Container,
   timeMs: number,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {
@@ -1363,7 +1363,7 @@ function showDisplayObject(
 }
 
 function hideDisplayObject(
-  target: Sprite | Text,
+  target: Container,
   timeMs: number,
   animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
 ): Promise<void> {

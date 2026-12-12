@@ -1,4 +1,5 @@
 import { MoveSpeed, type SnippetData, type StoryData } from '@/story/schema'
+import { richTextPlainText } from '@/story/richTextMarkup'
 
 const MODEL_SHOW_TIME_MS: number = 200
 const MODEL_HIDE_TIME_MS: number = 50
@@ -60,7 +61,10 @@ function estimateSnippetDurationMs(
         openMs = DIALOGUE_SHOW_TIME_MS
         state.talkShown = true
       }
-      const textMs: number = snippet.data.content.length * DIALOGUE_CHAR_TIME_MS
+      const revealableCharCount: number = Array.from(
+        richTextPlainText(snippet.data.content).replace(/[\r\n]/g, '')
+      ).length
+      const textMs: number = revealableCharCount * DIALOGUE_CHAR_TIME_MS
       const voiceMs: number = snippet.data.voice
         ? (context.voiceDurationsMs.get(snippet.data.voice) ?? 0)
         : 0

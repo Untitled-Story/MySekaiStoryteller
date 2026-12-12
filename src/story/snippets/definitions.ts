@@ -25,6 +25,7 @@ import RemoveEffectSnippet from './builtin/RemoveEffectSnippet'
 import ExtensionSnippet from './builtin/ExtensionSnippet'
 import { formatExtensionSnippetKey, getExtensionSnippetHandler } from '@/story/extensionHooks'
 import type { StorySnippetReducer } from '@/story/state'
+import { richTextPlainText } from '@/story/richTextMarkup'
 import {
   reduceApplyEffect,
   reduceChangeBackgroundImage,
@@ -59,6 +60,12 @@ export type StorySnippetFieldDefinition = (
       optional?: boolean
       placeholder?: string
       readOnly?: boolean
+    }
+  | {
+      kind: 'richtext'
+      path: readonly string[]
+      label: string
+      placeholder?: string
     }
   | {
       kind: 'number'
@@ -271,7 +278,7 @@ export const builtinSnippetDefinitions = [
     description: '显示角色台词，可附带语音',
     fields: [
       { kind: 'text', path: ['data', 'speaker'], label: '说话人', placeholder: '未命名' },
-      { kind: 'textarea', path: ['data', 'content'], label: '文本', placeholder: '输入台词' },
+      { kind: 'richtext', path: ['data', 'content'], label: '文本', placeholder: '输入台词' },
       {
         kind: 'asset',
         path: ['data', 'model'],
@@ -289,7 +296,7 @@ export const builtinSnippetDefinitions = [
     }),
     summary: (snippet: SnippetData): string =>
       snippet.type === 'Talk'
-        ? `${snippet.data.speaker || '未命名'}: ${truncate(snippet.data.content, 26)}`
+        ? `${snippet.data.speaker || '未命名'}: ${truncate(richTextPlainText(snippet.data.content), 26)}`
         : '',
     reduce: reduceTalk,
     runtime: { type: 'Talk', constructor: TalkSnippet }
