@@ -24,6 +24,12 @@ MySekaiStoryteller lets you build fan stories using Live2D models, backgrounds, 
 - Parallel snippets for running animations simultaneously
 - Drag-and-drop snippet ordering
 - Lip-sync support
+- Color and size markup in dialogue text
+- Visual effects, including Natsume-based effect packages (`.msfx`)
+- Extensions (`.mssx`) that add pages, snippets, effects and commands — see the [extension development guide](docs/extension-development.md) (Chinese)
+- Video export to MP4, WebM or MOV (H.264, HEVC, VP9, AV1, ProRes) with mixed audio, using WebCodecs or FFmpeg
+- Built-in Live2D model downloads
+- Guided onboarding tours; the interface is available in English, 日本語, 简体中文 and 繁體中文
 - Real-time preview in the editor; full playback via a dedicated player window
 
 ## Download
