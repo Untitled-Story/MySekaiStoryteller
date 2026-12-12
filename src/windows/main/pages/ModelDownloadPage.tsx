@@ -349,7 +349,7 @@ export default function ModelDownloadPage(): JSX.Element {
           </div>
         ) : (
           <>
-            <div className="divide-y divide-border">
+            <div className={cn(phoneLayout ? 'space-y-2' : 'divide-y divide-border')}>
               {visibleModels.slice(0, renderedRows).map((model: SekaiModelItem): JSX.Element => {
                 const rowKey: string = rowKeyOf(model)
                 const installed: boolean = installedNames.has(model.modelName)
@@ -391,7 +391,17 @@ export default function ModelDownloadPage(): JSX.Element {
                       >
                         <Eye className="size-4" />
                       </Button>
-                      <div className="flex w-28 flex-col items-stretch justify-center gap-1.5">
+                      <div
+                        className={cn(
+                          'flex flex-col items-stretch justify-center gap-1.5',
+                          phoneLayout
+                            ? cn(
+                                'transition-[width] duration-200 ease-out motion-reduce:transition-none',
+                                downloading || installed ? 'w-24' : 'w-10'
+                              )
+                            : 'w-28'
+                        )}
+                      >
                         {downloading ? (
                           <>
                             <span className="text-center text-xs text-muted-foreground tabular-nums">
@@ -422,16 +432,16 @@ export default function ModelDownloadPage(): JSX.Element {
                           </span>
                         ) : (
                           <Button
-                            size="sm"
+                            size={phoneLayout ? 'icon' : 'sm'}
                             variant="outline"
-                            className={phoneLayout ? 'h-10' : undefined}
+                            className={phoneLayout ? 'size-10' : undefined}
                             disabled={active !== null}
                             title={active ? t('modelDownload.busy') : undefined}
                             aria-label={t('modelDownload.downloadAria', { name: model.modelName })}
                             onClick={(): void => void startDownload(model)}
                           >
-                            <Download className="mr-1 size-4" />
-                            {t('modelDownload.download')}
+                            <Download className={cn('size-4', !phoneLayout && 'mr-1')} />
+                            {phoneLayout ? null : t('modelDownload.download')}
                           </Button>
                         )}
                       </div>
