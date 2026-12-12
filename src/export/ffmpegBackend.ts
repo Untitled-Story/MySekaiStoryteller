@@ -138,6 +138,7 @@ export async function createFfmpegPipeline(params: {
   // 省掉一次 IPC 传输（4K RGBA 下约 38 ms/批）。判定必须逐字节完全一致，绝不能"看起来像"。
   let lastDispatchedBufferIndex: number = -1
   let lastDispatchedFrames: number = 0
+  let nextBatchSeq: number = 0
 
   const drainAllInFlight = async (): Promise<void> => {
     while (inFlight.length > 0) {
@@ -182,6 +183,9 @@ export async function createFfmpegPipeline(params: {
       const frames: number = bufferedFrames
       bufferedFrames = 0
       activeBufferIndex = (activeBufferIndex + 1) % batchBuffers.length
+      if (activeBufferIndex === lastDispatchedBufferIndex) {
+        activeBufferIndex = (activeBufferIndex + 1) % batchBuffers.length
+      }
       // 重复指令依赖后端手里的「上一批」，因此必须先排空在飞批次，保证顺序与内容都对得上。
       await drainAllInFlight()
       if (aborted || !sessionId) return
@@ -195,6 +199,8 @@ export async function createFfmpegPipeline(params: {
 
     const dispatchedIndex: number = activeBufferIndex
     const dispatchedFrames: number = bufferedFrames
+    const batchSeq: number = nextBatchSeq
+    nextBatchSeq += 1
     bufferedFrames = 0
     activeBufferIndex = (activeBufferIndex + 1) % batchBuffers.length
 
@@ -204,9 +210,11 @@ export async function createFfmpegPipeline(params: {
     if (aborted || !sessionId) return
 
     const session: string = sessionId
-    const push: Promise<void> = pushVideoBatch(session, payload).catch((err: unknown): void => {
-      if (inFlightError === null) inFlightError = err
-    })
+    const push: Promise<void> = pushVideoBatch(session, payload, batchSeq).catch(
+      (err: unknown): void => {
+        if (inFlightError === null) inFlightError = err
+      }
+    )
     inFlight.push(push)
     lastDispatchedBufferIndex = dispatchedIndex
     lastDispatchedFrames = dispatchedFrames

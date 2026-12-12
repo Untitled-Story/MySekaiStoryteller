@@ -8,7 +8,6 @@ use commands::{
 use log::LevelFilter;
 #[cfg(desktop)]
 use std::path::PathBuf;
-#[cfg(desktop)]
 use tauri::Manager;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, WEBVIEW_TARGET};
 
@@ -80,6 +79,10 @@ pub fn run() {
                 log::error!(target: "backend::panic", "unhandled panic: {panic_info}");
                 default_panic_hook(panic_info);
             }));
+            let cleanup_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                video_export::cleanup_stale_export_dirs(&cleanup_handle);
+            });
             #[cfg(desktop)]
             {
                 let args: Vec<String> = std::env::args().collect();
@@ -197,6 +200,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
     app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(sessions) = app.try_state::<video_export::VideoExportSessions>() {
+                sessions.cleanup_all();
+            }
+            return;
+        }
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = event {
             let paths = urls
@@ -209,7 +218,5 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (app, event);
     });
 }

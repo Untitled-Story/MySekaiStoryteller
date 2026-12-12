@@ -29,7 +29,7 @@ export function probeFfmpegCapabilities(ffmpegPath?: string): Promise<FfmpegCapa
     return Promise.resolve(cached.value)
   }
   return invoke<FfmpegCapabilities>('probe_ffmpeg_capabilities', {
-    ffmpegPath: ffmpegPath ?? null
+    customPath: ffmpegPath ?? null
   }).then((value: FfmpegCapabilities): FfmpegCapabilities => {
     ffmpegCapabilityCache.set(key, { at: Date.now(), value })
     return value
@@ -68,11 +68,16 @@ export function writeExportChunk(
   return invoke<void>('export_write_chunk', payload, { headers })
 }
 
-export function pushVideoBatch(sessionId: string, batchData: Uint8Array): Promise<void> {
+export function pushVideoBatch(
+  sessionId: string,
+  batchData: Uint8Array,
+  batchSeq: number
+): Promise<void> {
   const payload: Uint8Array = toExactUint8Array(batchData)
   return invoke<void>('export_push_video_batch', payload, {
     headers: {
-      'x-export-id': sessionId
+      'x-export-id': sessionId,
+      'x-batch-seq': String(batchSeq)
     }
   })
 }

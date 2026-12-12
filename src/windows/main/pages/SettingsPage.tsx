@@ -34,7 +34,11 @@ import { getRuntimePlatform, isMobileRuntime } from '@/lib/platform'
 import { clearSekaiModelCache, getSekaiModelCacheSize } from '@/modelDownload/api'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/style'
-import { probeFfmpegCapabilities, type FfmpegCapabilities } from '@/export'
+import {
+  invalidateFfmpegCapabilityCache,
+  probeFfmpegCapabilities,
+  type FfmpegCapabilities
+} from '@/export'
 
 export default function SettingsPage(): JSX.Element {
   const { t } = useTranslation()
@@ -89,8 +93,11 @@ export default function SettingsPage(): JSX.Element {
   }, [exportSettings.ffmpegPath])
 
   const checkFfmpegStatus = useCallback(
-    async (customPath?: string): Promise<void> => {
+    async (customPath?: string, forceRefresh: boolean = false): Promise<void> => {
       if (mobileRuntime) return
+      if (forceRefresh) {
+        invalidateFfmpegCapabilityCache()
+      }
       setCheckingFfmpeg(true)
       try {
         const caps: FfmpegCapabilities = await probeFfmpegCapabilities(customPath)
@@ -587,9 +594,10 @@ export default function SettingsPage(): JSX.Element {
                     const trimmed: string = ffmpegPathInput.trim()
                     const targetPath: string | undefined = trimmed.length > 0 ? trimmed : undefined
                     if (targetPath !== exportSettings.ffmpegPath) {
+                      invalidateFfmpegCapabilityCache()
                       setFfmpegPath(targetPath)
                     } else {
-                      void checkFfmpegStatus(targetPath)
+                      void checkFfmpegStatus(targetPath, true)
                     }
                   }}
                 >

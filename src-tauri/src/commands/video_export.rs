@@ -1,5 +1,7 @@
 use crate::commands::project::write_picked_destination;
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, desktop))]
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -26,8 +28,14 @@ const MIN_WIDTH: u32 = 320;
 const MIN_HEIGHT: u32 = 240;
 const MIN_FPS: f64 = 1.0;
 const MAX_FPS: f64 = 240.0;
-#[cfg(desktop)]
-const FFMPEG_PIPE_QUEUE_CAPACITY: usize = 12;
+#[cfg(any(test, desktop))]
+const MAX_PIPE_QUEUE_BYTES: usize = 256 * 1024 * 1024;
+#[cfg(any(test, desktop))]
+const MIN_PIPE_QUEUE_CAPACITY: usize = 2;
+#[cfg(any(test, desktop))]
+const MAX_PIPE_QUEUE_CAPACITY: usize = 12;
+#[cfg(any(test, desktop))]
+const MAX_PENDING_REORDER_BATCHES: usize = 16;
 #[cfg(desktop)]
 const WRITER_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 #[cfg(desktop)]
@@ -41,6 +49,106 @@ static NEXT_SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 #[derive(Default)]
 pub struct VideoExportSessions {
     inner: Mutex<HashMap<String, ExportSessionEntry>>,
+}
+
+impl VideoExportSessions {
+    pub fn cleanup_all(&self) {
+        let entries: Vec<ExportSessionEntry> = {
+            let Ok(mut map) = self.inner.lock() else {
+                return;
+            };
+            map.drain().map(|(_, entry)| entry).collect()
+        };
+        for entry in entries {
+            cleanup_session(entry);
+        }
+    }
+}
+
+pub fn cleanup_stale_export_dirs(app: &AppHandle) {
+    let Ok(root) = export_temp_root(app) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("vexp-"))
+        {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(any(test, desktop))]
+struct OrderedBatchQueue {
+    next_seq: u64,
+    pending: BTreeMap<u64, (Arc<Vec<u8>>, u64)>,
+    max_pending: usize,
+}
+
+#[cfg(any(test, desktop))]
+impl OrderedBatchQueue {
+    fn new(max_pending: usize) -> Self {
+        Self {
+            next_seq: 0,
+            pending: BTreeMap::new(),
+            max_pending,
+        }
+    }
+
+    fn push(
+        &mut self,
+        seq: Option<u64>,
+        chunk: Arc<Vec<u8>>,
+        frames: u64,
+    ) -> Result<Vec<(Arc<Vec<u8>>, u64)>, String> {
+        let assigned_seq = seq.unwrap_or(self.next_seq);
+        if assigned_seq < self.next_seq || self.pending.contains_key(&assigned_seq) {
+            return Err(format!(
+                "Duplicate or stale video batch sequence: seq={assigned_seq}, expected>={}",
+                self.next_seq
+            ));
+        }
+        if assigned_seq > self.next_seq && self.pending.len() >= self.max_pending {
+            return Err(format!(
+                "Too many out-of-order video batches queued (limit={})",
+                self.max_pending
+            ));
+        }
+
+        self.pending.insert(assigned_seq, (chunk, frames));
+        let mut ready = Vec::new();
+        while let Some(item) = self.pending.remove(&self.next_seq) {
+            self.next_seq = self.next_seq.saturating_add(1);
+            ready.push(item);
+        }
+        Ok(ready)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+}
+
+#[cfg(any(test, desktop))]
+fn compute_pipe_queue_capacity(expected_frame_bytes: usize) -> usize {
+    let estimated_batch_bytes = expected_frame_bytes.saturating_mul(4).max(1);
+    (MAX_PIPE_QUEUE_BYTES / estimated_batch_bytes)
+        .clamp(MIN_PIPE_QUEUE_CAPACITY, MAX_PIPE_QUEUE_CAPACITY)
 }
 
 enum ExportSessionEntry {
@@ -66,13 +174,14 @@ struct FfmpegSession {
     container: String,
     audio_codec: String,
     frame_tx: Option<SyncSender<Arc<Vec<u8>>>>,
+    send_gate: Arc<Mutex<()>>,
+    batch_queue: OrderedBatchQueue,
     writer_handle: Option<JoinHandle<Result<(), String>>>,
     stderr_handle: Option<JoinHandle<String>>,
     child: Option<Child>,
     expected_frame_bytes: usize,
     frames_written: u64,
-    /// 最近一批已写入管道的原始字节。前端识别出「与上一批逐字节相同」的重复帧时，
-    /// 只需发一条 repeat 指令，由后端把这些字节再次写入管道，避免重复过 IPC 传输。
+    /// 最近一批已按序提交到管道的原始字节，供重复帧复用。
     last_batch: Option<Arc<Vec<u8>>>,
     /// last_batch 中包含的帧数，用于重复写入时正确累加 frames_written。
     last_batch_frames: u64,
@@ -171,9 +280,6 @@ pub async fn export_start_session(
 
     let session_id = next_session_id();
     let session_dir = export_temp_root(&app)?.join(&session_id);
-    fs::create_dir_all(&session_dir)
-        .map_err(|error| format!("创建视频导出缓存目录失败: {error}"))?;
-
     let container_ext = container_extension(&request.container)?;
     let expected_frame_bytes = if request.mode == "webcodecs" {
         0
@@ -181,140 +287,154 @@ pub async fn export_start_session(
         expected_raw_frame_bytes(request.width, request.height, &request.pixel_format)?
     };
 
-    let created = match request.mode.as_str() {
-        "webcodecs" => {
-            let output_path = session_dir.join(format!("output.{container_ext}"));
-            let file = OpenOptions::new()
-                .create(true)
-                .truncate(true)
-                .read(true)
-                .write(true)
-                .open(&output_path)
-                .map_err(|error| {
-                    let _ = fs::remove_dir_all(&session_dir);
-                    format!("创建导出临时文件失败: {error}")
-                })?;
+    let session_id_for_spawn = session_id.clone();
+    let created = tauri::async_runtime::spawn_blocking(move || {
+        fs::create_dir_all(&session_dir)
+            .map_err(|error| format!("创建视频导出缓存目录失败: {error}"))?;
 
-            let entry = ExportSessionEntry::WebCodecs(Arc::new(Mutex::new(WebCodecsSession {
-                session_dir: session_dir.clone(),
-                output_path,
-                file,
-                bytes_written: 0,
-            })));
-            (entry, None)
-        }
-        "ffmpeg" => {
-            #[cfg(not(desktop))]
-            {
-                let _ = fs::remove_dir_all(&session_dir);
-                return Err("移动平台暂不支持 FFmpeg 后端，请使用 WebCodecs 引擎。".into());
-            }
-
-            #[cfg(desktop)]
-            {
-                let caps = probe_ffmpeg_sync(request.ffmpeg_path.as_deref());
-                if caps.custom_path_invalid {
-                    let _ = fs::remove_dir_all(&session_dir);
-                    return Err("设置中指定的 FFmpeg 路径无效或不可执行。".into());
-                }
-                let executable_path = match caps.executable_path {
-                    Some(path) => PathBuf::from(path),
-                    None => {
-                        let _ = fs::remove_dir_all(&session_dir);
-                        return Err("未检测到可用的 FFmpeg 可执行文件，请在设置中配置路径。".into());
-                    }
-                };
-                let selected_encoder = select_ffmpeg_encoder(
-                    &request.video_codec,
-                    request.hardware_accel,
-                    request.pixel_format == "rgba",
-                    &caps.hardware_encoders,
-                    &caps.software_encoders,
-                )
-                .ok_or_else(|| {
-                    let _ = fs::remove_dir_all(&session_dir);
-                    format!("当前 FFmpeg 未包含可用的 {} 编码器。", request.video_codec)
-                })?;
-
-                let video_only_path = session_dir.join(format!("video_only.{container_ext}"));
-                let wav_path = session_dir.join("audio.wav");
-                let final_path = session_dir.join(format!("final.{container_ext}"));
-                let args = build_ffmpeg_video_args(&request, &selected_encoder, &video_only_path)?;
-
-                let mut command = configure_ffmpeg_command(&executable_path);
-                command
-                    .args(&args)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::piped());
-
-                let mut child = command.spawn().map_err(|error| {
-                    let _ = fs::remove_dir_all(&session_dir);
-                    format!("启动 FFmpeg 失败: {error}")
-                })?;
-
-                let stdin = child.stdin.take().ok_or_else(|| {
-                    let _ = child.kill();
-                    let _ = fs::remove_dir_all(&session_dir);
-                    "无法打开 FFmpeg 标准输入管道".to_string()
-                })?;
-                let stderr = child.stderr.take();
-
-                let (tx, rx) = mpsc::sync_channel::<Arc<Vec<u8>>>(FFMPEG_PIPE_QUEUE_CAPACITY);
-                let writer_handle = std::thread::Builder::new()
-                    .name(format!("ffmpeg-pipe-{session_id}"))
-                    .spawn(move || {
-                        let mut writer = BufWriter::with_capacity(WRITER_BUFFER_BYTES, stdin);
-                        for chunk in rx {
-                            writer
-                                .write_all(&chunk[..])
-                                .map_err(|error| format!("写入 FFmpeg 视频管道失败: {error}"))?;
-                        }
-                        writer
-                            .flush()
-                            .map_err(|error| format!("刷新 FFmpeg 视频管道失败: {error}"))?;
-                        Ok(())
-                    })
+        match request.mode.as_str() {
+            "webcodecs" => {
+                let output_path = session_dir.join(format!("output.{container_ext}"));
+                let file = OpenOptions::new()
+                    .create(true)
+                    .truncate(true)
+                    .read(true)
+                    .write(true)
+                    .open(&output_path)
                     .map_err(|error| {
-                        let _ = child.kill();
                         let _ = fs::remove_dir_all(&session_dir);
-                        format!("创建 FFmpeg 写入线程失败: {error}")
+                        format!("创建导出临时文件失败: {error}")
                     })?;
 
-                let stderr_handle = stderr
-                    .map(|mut pipe| {
+                let entry = ExportSessionEntry::WebCodecs(Arc::new(Mutex::new(WebCodecsSession {
+                    session_dir: session_dir.clone(),
+                    output_path,
+                    file,
+                    bytes_written: 0,
+                })));
+                Ok((entry, None))
+            }
+            "ffmpeg" => {
+                #[cfg(not(desktop))]
+                {
+                    let _ = fs::remove_dir_all(&session_dir);
+                    Err("移动平台暂不支持 FFmpeg 后端，请使用 WebCodecs 引擎。".into())
+                }
+
+                #[cfg(desktop)]
+                {
+                    let caps = probe_ffmpeg_sync(request.ffmpeg_path.as_deref());
+                    if caps.custom_path_invalid {
+                        let _ = fs::remove_dir_all(&session_dir);
+                        return Err("设置中指定的 FFmpeg 路径无效或不可执行。".into());
+                    }
+                    let executable_path = match caps.executable_path {
+                        Some(path) => PathBuf::from(path),
+                        None => {
+                            let _ = fs::remove_dir_all(&session_dir);
+                            return Err(
+                                "未检测到可用的 FFmpeg 可执行文件，请在设置中配置路径。".into()
+                            );
+                        }
+                    };
+                    let selected_encoder = select_ffmpeg_encoder(
+                        &request.video_codec,
+                        request.hardware_accel,
+                        request.pixel_format == "rgba",
+                        &caps.hardware_encoders,
+                        &caps.software_encoders,
+                    )
+                    .ok_or_else(|| {
+                        let _ = fs::remove_dir_all(&session_dir);
+                        format!("当前 FFmpeg 未包含可用的 {} 编码器。", request.video_codec)
+                    })?;
+
+                    let video_only_path = session_dir.join(format!("video_only.{container_ext}"));
+                    let wav_path = session_dir.join("audio.wav");
+                    let final_path = session_dir.join(format!("final.{container_ext}"));
+                    let args =
+                        build_ffmpeg_video_args(&request, &selected_encoder, &video_only_path)?;
+
+                    let mut command = configure_ffmpeg_command(&executable_path);
+                    command
+                        .args(&args)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::piped());
+
+                    let mut child = command.spawn().map_err(|error| {
+                        let _ = fs::remove_dir_all(&session_dir);
+                        format!("启动 FFmpeg 失败: {error}")
+                    })?;
+
+                    let stdin = child.stdin.take().ok_or_else(|| {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        let _ = fs::remove_dir_all(&session_dir);
+                        "无法打开 FFmpeg 标准输入管道".to_string()
+                    })?;
+                    let stderr = child.stderr.take();
+
+                    let queue_capacity = compute_pipe_queue_capacity(expected_frame_bytes);
+                    let (tx, rx) = mpsc::sync_channel::<Arc<Vec<u8>>>(queue_capacity);
+                    let writer_handle = std::thread::Builder::new()
+                        .name(format!("ffmpeg-pipe-{session_id_for_spawn}"))
+                        .spawn(move || {
+                            let mut writer = BufWriter::with_capacity(WRITER_BUFFER_BYTES, stdin);
+                            for chunk in rx {
+                                writer
+                                    .write_all(&chunk[..])
+                                    .map_err(|error| format!("写入 FFmpeg 视频管道失败: {error}"))?;
+                            }
+                            writer
+                                .flush()
+                                .map_err(|error| format!("刷新 FFmpeg 视频管道失败: {error}"))?;
+                            Ok(())
+                        })
+                        .map_err(|error| {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            let _ = fs::remove_dir_all(&session_dir);
+                            format!("创建 FFmpeg 写入线程失败: {error}")
+                        })?;
+
+                    let stderr_handle = stderr.and_then(|mut pipe| {
                         std::thread::Builder::new()
-                            .name(format!("ffmpeg-err-{session_id}"))
+                            .name(format!("ffmpeg-err-{session_id_for_spawn}"))
                             .spawn(move || read_capped_stderr(&mut pipe))
                             .ok()
-                    })
-                    .flatten();
+                    });
 
-                let entry = ExportSessionEntry::Ffmpeg(Arc::new(Mutex::new(FfmpegSession {
-                    session_dir,
-                    video_only_path,
-                    wav_path,
-                    final_path,
-                    ffmpeg_path: executable_path,
-                    container: request.container.clone(),
-                    audio_codec: request.audio_codec.clone(),
-                    frame_tx: Some(tx),
-                    writer_handle: Some(writer_handle),
-                    stderr_handle,
-                    child: Some(child),
-                    expected_frame_bytes,
-                    frames_written: 0,
-                    last_batch: None,
-                    last_batch_frames: 0,
-                })));
-                (entry, Some(selected_encoder))
+                    let entry = ExportSessionEntry::Ffmpeg(Arc::new(Mutex::new(FfmpegSession {
+                        session_dir,
+                        video_only_path,
+                        wav_path,
+                        final_path,
+                        ffmpeg_path: executable_path,
+                        container: request.container.clone(),
+                        audio_codec: request.audio_codec.clone(),
+                        frame_tx: Some(tx),
+                        send_gate: Arc::new(Mutex::new(())),
+                        batch_queue: OrderedBatchQueue::new(MAX_PENDING_REORDER_BATCHES),
+                        writer_handle: Some(writer_handle),
+                        stderr_handle,
+                        child: Some(child),
+                        expected_frame_bytes,
+                        frames_written: 0,
+                        last_batch: None,
+                        last_batch_frames: 0,
+                    })));
+                    Ok((entry, Some(selected_encoder)))
+                }
+            }
+            other => {
+                let _ = fs::remove_dir_all(&session_dir);
+                Err(format!("不支持的视频导出模式: {other}"))
             }
         }
-        other => {
-            let _ = fs::remove_dir_all(&session_dir);
-            return Err(format!("不支持的视频导出模式: {other}"));
-        }
-    };
+    })
+    .await
+    .map_err(|error| format!("启动视频导出会话任务失败: {error}"))??;
 
     {
         let mut map = sessions
@@ -407,12 +527,19 @@ pub async fn export_push_video_batch(
     #[cfg(desktop)]
     {
         let session_id = header_str(&request, "x-export-id")?;
+        let batch_seq = request
+            .headers()
+            .get("x-batch-seq")
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.trim().parse::<u64>())
+            .transpose()
+            .map_err(|_| "无效的 x-batch-seq 批次序号".to_string())?;
         let bytes: Vec<u8> = extract_raw_body(&request)?;
         if bytes.is_empty() {
             return Ok(());
         }
 
-        let (tx, shared) = {
+        let (session_arc, send_gate) = {
             let map = sessions
                 .inner
                 .lock()
@@ -424,35 +551,55 @@ pub async fn export_push_video_batch(
                 }
                 None => return Err("视频导出会话不存在或已取消".into()),
             };
-            let mut session = session_arc
-                .lock()
-                .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
-            if session.expected_frame_bytes == 0 || bytes.len() % session.expected_frame_bytes != 0
-            {
-                return Err(format!(
-                    "视频帧字节数与分辨率不匹配: bytes={}, expected_frame={}",
-                    bytes.len(),
-                    session.expected_frame_bytes
-                ));
-            }
-            let batch_frames = (bytes.len() / session.expected_frame_bytes) as u64;
-            session.frames_written = session.frames_written.saturating_add(batch_frames);
-            let tx = session
-                .frame_tx
-                .as_ref()
-                .cloned()
-                .ok_or_else(|| "FFmpeg 视频输入通道已关闭".to_string())?;
-            // 用 Arc 共享同一份字节：一路送进写管道，一路留在会话里供「重复帧」复用，
-            // 这样保留副本不需要再拷贝一次整批（4K RGBA 批次可达 95 MB）。
-            let shared: Arc<Vec<u8>> = Arc::new(bytes);
-            session.last_batch = Some(Arc::clone(&shared));
-            session.last_batch_frames = batch_frames;
-            (tx, shared)
+            let send_gate = {
+                let session = session_arc
+                    .lock()
+                    .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
+                if session.expected_frame_bytes == 0
+                    || bytes.len() % session.expected_frame_bytes != 0
+                {
+                    return Err(format!(
+                        "视频帧字节数与分辨率不匹配: bytes={}, expected_frame={}",
+                        bytes.len(),
+                        session.expected_frame_bytes
+                    ));
+                }
+                Arc::clone(&session.send_gate)
+            };
+            (session_arc, send_gate)
         };
 
         tauri::async_runtime::spawn_blocking(move || {
-            tx.send(shared)
-                .map_err(|_| "FFmpeg 写入通道已断开（编码器可能已异常退出）".to_string())
+            let _gate = send_gate
+                .lock()
+                .map_err(|_| "FFmpeg 发送顺序锁已损坏".to_string())?;
+            let (tx, ready_chunks) = {
+                let mut session = session_arc
+                    .lock()
+                    .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
+                let batch_frames = (bytes.len() / session.expected_frame_bytes) as u64;
+                let tx = session
+                    .frame_tx
+                    .as_ref()
+                    .cloned()
+                    .ok_or_else(|| "FFmpeg 视频输入通道已关闭".to_string())?;
+                let shared: Arc<Vec<u8>> = Arc::new(bytes);
+                let ready = session.batch_queue.push(batch_seq, shared, batch_frames)?;
+                let mut ready_chunks = Vec::with_capacity(ready.len());
+                for (chunk, frames) in ready {
+                    session.frames_written = session.frames_written.saturating_add(frames);
+                    session.last_batch = Some(Arc::clone(&chunk));
+                    session.last_batch_frames = frames;
+                    ready_chunks.push(chunk);
+                }
+                (tx, ready_chunks)
+            };
+
+            for chunk in ready_chunks {
+                tx.send(chunk)
+                    .map_err(|_| "FFmpeg 写入通道已断开（编码器可能已异常退出）".to_string())?;
+            }
+            Ok::<(), String>(())
         })
         .await
         .map_err(|error| format!("推送视频批次任务失败: {error}"))?
@@ -484,7 +631,7 @@ pub async fn export_repeat_video_batch(
             ));
         }
 
-        let (tx, bytes) = {
+        let (session_arc, send_gate) = {
             let map = sessions
                 .inner
                 .lock()
@@ -496,25 +643,41 @@ pub async fn export_repeat_video_batch(
                 }
                 None => return Err("视频导出会话不存在或已取消".into()),
             };
-            let mut session = session_arc
-                .lock()
-                .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
-            let Some(bytes) = session.last_batch.as_ref().map(Arc::clone) else {
-                return Err("没有可重复的视频批次（尚未收到任何帧）".into());
+            let send_gate = {
+                let session = session_arc
+                    .lock()
+                    .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
+                Arc::clone(&session.send_gate)
             };
-            let tx = session
-                .frame_tx
-                .as_ref()
-                .cloned()
-                .ok_or_else(|| "FFmpeg 视频输入通道已关闭".to_string())?;
-            let frames = session.last_batch_frames;
-            session.frames_written = session
-                .frames_written
-                .saturating_add(frames.saturating_mul(repeat_count as u64));
-            (tx, bytes)
+            (session_arc, send_gate)
         };
 
         tauri::async_runtime::spawn_blocking(move || {
+            let _gate = send_gate
+                .lock()
+                .map_err(|_| "FFmpeg 发送顺序锁已损坏".to_string())?;
+            let (tx, bytes) = {
+                let mut session = session_arc
+                    .lock()
+                    .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
+                if !session.batch_queue.is_empty() {
+                    return Err("存在未按序到达的视频批次，无法执行重复写入".into());
+                }
+                let Some(bytes) = session.last_batch.as_ref().map(Arc::clone) else {
+                    return Err("没有可重复的视频批次（尚未收到任何帧）".into());
+                };
+                let tx = session
+                    .frame_tx
+                    .as_ref()
+                    .cloned()
+                    .ok_or_else(|| "FFmpeg 视频输入通道已关闭".to_string())?;
+                let frames = session.last_batch_frames;
+                session.frames_written = session
+                    .frames_written
+                    .saturating_add(frames.saturating_mul(repeat_count as u64));
+                (tx, bytes)
+            };
+
             for _ in 0..repeat_count {
                 tx.send(Arc::clone(&bytes))
                     .map_err(|_| "FFmpeg 写入通道已断开（编码器可能已异常退出）".to_string())?;
@@ -598,6 +761,7 @@ pub async fn export_finish_session(
             let session = arc
                 .lock()
                 .map_err(|_| "WebCodecs 导出会话锁已损坏".to_string())?;
+            let _temp_guard = TempDirGuard(session.session_dir.clone());
             session
                 .file
                 .sync_all()
@@ -606,13 +770,9 @@ pub async fn export_finish_session(
                 .map(|m| m.len())
                 .unwrap_or(session.bytes_written);
             if size == 0 {
-                let _ = fs::remove_dir_all(&session.session_dir);
                 return Err("导出的视频文件为空".into());
             }
-            let write_result =
-                move_picked_destination(&app, &destination_path, &session.output_path);
-            let _ = fs::remove_dir_all(&session.session_dir);
-            write_result?;
+            move_picked_destination(&app, &destination_path, &session.output_path)?;
             Ok(FinishExportResponse {
                 output_path: destination_path,
                 file_size_bytes: size,
@@ -623,12 +783,37 @@ pub async fn export_finish_session(
             let mut session = arc
                 .lock()
                 .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
+            let _temp_guard = TempDirGuard(session.session_dir.clone());
             session.frame_tx.take();
 
+            if !session.batch_queue.is_empty() {
+                if let Some(mut child) = session.child.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                if let Some(handle) = session.writer_handle.take() {
+                    let _ = handle.join();
+                }
+                if let Some(handle) = session.stderr_handle.take() {
+                    let _ = handle.join();
+                }
+                return Err("视频帧批次缺失，导出已中止".into());
+            }
+
             let writer_result = if let Some(handle) = session.writer_handle.take() {
-                handle
-                    .join()
-                    .map_err(|_| "FFmpeg 管道写入线程崩溃".to_string())?
+                match handle.join() {
+                    Ok(res) => res,
+                    Err(_) => {
+                        if let Some(mut child) = session.child.take() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                        if let Some(err_handle) = session.stderr_handle.take() {
+                            let _ = err_handle.join();
+                        }
+                        return Err("FFmpeg 管道写入线程崩溃".into());
+                    }
+                }
             } else {
                 Ok(())
             };
@@ -644,16 +829,12 @@ pub async fn export_finish_session(
                     .wait()
                     .map_err(|error| format!("等待 FFmpeg 完成失败: {error}"))?;
                 if !status.success() {
-                    let _ = fs::remove_dir_all(&session.session_dir);
                     let tail = tail_lines(&stderr_text, 12);
                     return Err(format!("FFmpeg 视频编码失败 ({status}): {tail}"));
                 }
             }
 
-            if let Err(error) = writer_result {
-                let _ = fs::remove_dir_all(&session.session_dir);
-                return Err(error);
-            }
+            writer_result?;
 
             let source_file =
                 if has_audio && session.audio_codec != "none" && session.wav_path.is_file() {
@@ -671,13 +852,9 @@ pub async fn export_finish_session(
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped())
                         .output()
-                        .map_err(|error| {
-                            let _ = fs::remove_dir_all(&session.session_dir);
-                            format!("启动 FFmpeg 音视频混流失败: {error}")
-                        })?;
+                        .map_err(|error| format!("启动 FFmpeg 音视频混流失败: {error}"))?;
                     if !output.status.success() {
                         let stderr_tail = tail_lines(&String::from_utf8_lossy(&output.stderr), 12);
-                        let _ = fs::remove_dir_all(&session.session_dir);
                         return Err(format!(
                             "FFmpeg 音视频混流失败 ({}): {stderr_tail}",
                             output.status
@@ -690,13 +867,10 @@ pub async fn export_finish_session(
 
             let size = fs::metadata(source_file).map(|m| m.len()).unwrap_or(0);
             if size == 0 {
-                let _ = fs::remove_dir_all(&session.session_dir);
                 return Err("FFmpeg 输出文件为空".into());
             }
 
-            let write_result = move_picked_destination(&app, &destination_path, source_file);
-            let _ = fs::remove_dir_all(&session.session_dir);
-            write_result?;
+            move_picked_destination(&app, &destination_path, source_file)?;
 
             Ok(FinishExportResponse {
                 output_path: destination_path,
@@ -1783,5 +1957,47 @@ mod tests {
         assert_eq!(decode_base64("YQ==").unwrap(), b"a");
         assert!(decode_base64("abc").is_err());
         assert!(decode_base64("SGVs$G8=").is_err());
+    }
+
+    #[test]
+    fn ordered_batch_queue_reorders_out_of_order_batches_and_rejects_duplicates() {
+        let mut queue = OrderedBatchQueue::new(8);
+        let b0 = Arc::new(vec![0u8; 4]);
+        let b1 = Arc::new(vec![1u8; 4]);
+        let b2 = Arc::new(vec![2u8; 4]);
+
+        // Batch 2 arrives first -> buffered, nothing emitted yet
+        let out = queue.push(Some(2), Arc::clone(&b2), 2).unwrap();
+        assert!(out.is_empty());
+        assert!(!queue.is_empty());
+
+        // Duplicate seq 2 -> rejected
+        assert!(queue.push(Some(2), Arc::clone(&b2), 2).is_err());
+
+        // Batch 0 arrives -> emits batch 0 only
+        let out = queue.push(Some(0), Arc::clone(&b0), 2).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(&*out[0].0, &[0u8; 4]);
+
+        // Stale seq 0 -> rejected
+        assert!(queue.push(Some(0), Arc::clone(&b0), 2).is_err());
+
+        // Batch 1 arrives -> emits batch 1 then batch 2 in strict order
+        let out = queue.push(Some(1), Arc::clone(&b1), 2).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(&*out[0].0, &[1u8; 4]);
+        assert_eq!(&*out[1].0, &[2u8; 4]);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn pipe_queue_capacity_scales_with_frame_size_budget() {
+        // 4K yuv444p (~24.9 MB/frame) should stay near minimum capacity to cap RAM
+        let uhd_yuv444_frame = expected_raw_frame_bytes(3840, 2160, "yuv444p").unwrap();
+        assert_eq!(compute_pipe_queue_capacity(uhd_yuv444_frame), 2);
+
+        // 1080p nv12 (~3.1 MB/frame) can use the maximum capacity
+        let fhd_nv12_frame = expected_raw_frame_bytes(1920, 1080, "nv12").unwrap();
+        assert_eq!(compute_pipe_queue_capacity(fhd_nv12_frame), 12);
     }
 }
