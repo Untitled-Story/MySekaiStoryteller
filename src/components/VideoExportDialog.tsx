@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -100,7 +101,7 @@ export type VideoExportDialogProps = {
   loadProjectData?: () => Promise<VideoExportProjectData>
 }
 
-export function VideoExportDialog({
+export const VideoExportDialog = memo(function VideoExportDialog({
   open,
   onOpenChange,
   projectName,
@@ -130,6 +131,7 @@ export function VideoExportDialog({
     key: string
     status: WebCodecsSupportStatus
   } | null>(null)
+  const [probesReady, setProbesReady] = useState<boolean>(false)
 
   const [status, setStatus] = useState<ExportStatus>('idle')
   const [pickingDestination, setPickingDestination] = useState<boolean>(false)
@@ -140,6 +142,7 @@ export function VideoExportDialog({
   const abortControllerRef = useRef<AbortController | null>(null)
   const exportStartingRef = useRef<boolean>(false)
   const mountedRef = useRef<boolean>(true)
+  const configRef = useRef<VideoExportConfig>(config)
   const projectDataRef = useRef<VideoExportProjectData | null | undefined>(projectData)
   const loadProjectDataRef = useRef<(() => Promise<VideoExportProjectData>) | undefined>(
     loadProjectData
@@ -158,6 +161,25 @@ export function VideoExportDialog({
     loadProjectDataRef.current = loadProjectData
     tRef.current = t
   }, [projectData, loadProjectData, t])
+
+  useEffect((): void => {
+    configRef.current = config
+  }, [config])
+
+  useEffect((): (() => void) => {
+    if (!open) {
+      setProbesReady(false)
+      return (): void => undefined
+    }
+    // Wait for the 200ms dialog open transition to finish before running WebCodecs/FFmpeg probes
+    // so main-thread/GPUProcess XPC calls do not hitch the opening frames.
+    const timerId: number = window.setTimeout((): void => {
+      setProbesReady(true)
+    }, 220)
+    return (): void => {
+      window.clearTimeout(timerId)
+    }
+  }, [open])
 
   useEffect((): (() => void) | void => {
     if (!open) return
@@ -186,24 +208,29 @@ export function VideoExportDialog({
     setProjectLoading(true)
     setLoadedProject(null)
 
-    void loader()
-      .then((loaded: VideoExportProjectData): void => {
-        if (cancelled) return
-        setLoadedProject(loaded)
-        setProjectLoading(false)
-      })
-      .catch((error: unknown): void => {
-        if (cancelled) return
-        setProjectLoading(false)
-        setProjectLoadError(
-          tRef.current('videoExport.loadProjectFailed', {
-            error: error instanceof Error ? error.message : String(error)
-          })
-        )
-      })
+    // Start project data IPC after the first frame of the open animation is scheduled.
+    const rafId: number = window.requestAnimationFrame((): void => {
+      if (cancelled) return
+      void loader()
+        .then((loaded: VideoExportProjectData): void => {
+          if (cancelled) return
+          setLoadedProject(loaded)
+          setProjectLoading(false)
+        })
+        .catch((error: unknown): void => {
+          if (cancelled) return
+          setProjectLoading(false)
+          setProjectLoadError(
+            tRef.current('videoExport.loadProjectFailed', {
+              error: error instanceof Error ? error.message : String(error)
+            })
+          )
+        })
+    })
 
     return (): void => {
       cancelled = true
+      window.cancelAnimationFrame(rafId)
     }
   }, [open, projectName])
 
@@ -228,6 +255,7 @@ export function VideoExportDialog({
       setFfmpegCaps(null)
       return
     }
+    if (!probesReady) return
     let cancelled: boolean = false
     void probeFfmpegCapabilities(config.ffmpegPath)
       .then((caps: FfmpegCapabilities): void => {
@@ -248,19 +276,20 @@ export function VideoExportDialog({
     return (): void => {
       cancelled = true
     }
-  }, [open, mobileRuntime, config.ffmpegPath])
+  }, [open, probesReady, mobileRuntime, config.ffmpegPath])
 
   const webCodecsProbeKey: string = `${config.container}:${config.videoCodec}:${config.audioCodec}:${config.width}x${config.height}@${config.fps}:${config.bitrateMbps}:${config.hardwareAccel}:${config.transparentAlpha}:${hasAudioTrack}`
   const webCodecsSupport: WebCodecsSupportStatus | null =
     webCodecsProbeState?.key === webCodecsProbeKey ? webCodecsProbeState.status : null
 
   useEffect((): (() => void) => {
-    if (!open) {
+    if (!open || !probesReady) {
       return (): void => undefined
     }
     let cancelled: boolean = false
     const currentKey: string = webCodecsProbeKey
-    void probeWebCodecsSupport(config, hasAudioTrack)
+    const currentConfig: VideoExportConfig = configRef.current
+    void probeWebCodecsSupport(currentConfig, hasAudioTrack)
       .then((support: WebCodecsSupportStatus): void => {
         if (!cancelled) setWebCodecsProbeState({ key: currentKey, status: support })
       })
@@ -278,7 +307,7 @@ export function VideoExportDialog({
     return (): void => {
       cancelled = true
     }
-  }, [open, config, hasAudioTrack, webCodecsProbeKey])
+  }, [open, probesReady, hasAudioTrack, webCodecsProbeKey])
 
   useEffect((): (() => void) => {
     mountedRef.current = true
@@ -684,12 +713,7 @@ export function VideoExportDialog({
           <DialogDescription>{t('videoExport.dialogDescription')}</DialogDescription>
         </DialogHeader>
 
-        {projectLoading ? (
-          <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-4 py-6 text-sm text-muted-foreground">
-            <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none shrink-0" />
-            <span>{t('videoExport.loadingProject')}</span>
-          </div>
-        ) : projectLoadError ? (
+        {projectLoadError ? (
           <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
             <XCircle className="mt-0.5 size-4 shrink-0" />
             <span>{projectLoadError}</span>
@@ -1177,7 +1201,11 @@ export function VideoExportDialog({
                   void handleStartExport()
                 }}
               >
-                <Film className="size-4 mr-1.5" />
+                {projectLoading ? (
+                  <LoaderCircle className="size-4 mr-1.5 animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <Film className="size-4 mr-1.5" />
+                )}
                 {t('videoExport.startExport')}
               </Button>
             </>
@@ -1186,4 +1214,4 @@ export function VideoExportDialog({
       </DialogContent>
     </Dialog>
   )
-}
+})

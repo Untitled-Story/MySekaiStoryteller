@@ -97,6 +97,12 @@ export default function ProjectsPage(): JSX.Element {
   const [exportingProject, setExportingProject] = useState<string | null>(null)
   const [exportNotice, setExportNotice] = useState<ExportNotice | null>(null)
   const [videoExportTarget, setVideoExportTarget] = useState<string | null>(null)
+  const [videoExportOpen, setVideoExportOpen] = useState<boolean>(false)
+
+  function openVideoExportDialog(projectTitle: string): void {
+    setVideoExportTarget(projectTitle)
+    setVideoExportOpen(true)
+  }
 
   const filtered = useMemo(() => {
     let result: ProjectMetadata[] = [...projects]
@@ -390,7 +396,7 @@ export default function ProjectsPage(): JSX.Element {
                         className={phoneLayout ? 'size-10' : 'size-9'}
                         aria-label={t('videoExport.exportVideo')}
                         title={t('videoExport.exportVideo')}
-                        onClick={(): void => setVideoExportTarget(metadata.title)}
+                        onClick={(): void => openVideoExportDialog(metadata.title)}
                       >
                         <Film className="w-3.5 h-3.5" />
                       </Button>
@@ -430,7 +436,7 @@ export default function ProjectsPage(): JSX.Element {
                       ? t('projectArchive.exporting')
                       : t('projectArchive.export')}
                   </ContextMenuItem>
-                  <ContextMenuItem onClick={(): void => setVideoExportTarget(metadata.title)}>
+                  <ContextMenuItem onClick={(): void => openVideoExportDialog(metadata.title)}>
                     <Film className="w-4 h-4 mr-2" />
                     {t('videoExport.exportVideo')}
                   </ContextMenuItem>
@@ -525,10 +531,8 @@ export default function ProjectsPage(): JSX.Element {
 
       {videoExportTarget && (
         <VideoExportDialog
-          open={Boolean(videoExportTarget)}
-          onOpenChange={(open: boolean): void => {
-            if (!open) setVideoExportTarget(null)
-          }}
+          open={videoExportOpen}
+          onOpenChange={setVideoExportOpen}
           projectName={videoExportTarget}
           loadProjectData={async (): Promise<VideoExportProjectData> => {
             const targetName: string = videoExportTarget
