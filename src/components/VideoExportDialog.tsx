@@ -44,6 +44,7 @@ import {
   coerceCodecsForContainer,
   computeRecommendedBitrateMbps,
   createDefaultExportConfig,
+  ffmpegSupportsConfig,
   isWebKitBrowser,
   normalizeEvenDimension,
   normalizeExportFps,
@@ -137,6 +138,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
 
   const [status, setStatus] = useState<ExportStatus>('idle')
   const [pickingDestination, setPickingDestination] = useState<boolean>(false)
+  const [commitLocked, setCommitLocked] = useState<boolean>(false)
   const [progress, setProgress] = useState<VideoExportProgress | null>(null)
   const [result, setResult] = useState<VideoExportResult | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -144,6 +146,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
   const abortControllerRef = useRef<AbortController | null>(null)
   const exportStartingRef = useRef<boolean>(false)
   const mountedRef = useRef<boolean>(true)
+  const openRef = useRef<boolean>(open)
   const configRef = useRef<VideoExportConfig>(config)
   const projectDataRef = useRef<VideoExportProjectData | null | undefined>(projectData)
   const loadProjectDataRef = useRef<(() => Promise<VideoExportProjectData>) | undefined>(
@@ -151,7 +154,8 @@ export const VideoExportDialog = memo(function VideoExportDialog({
   )
   const tRef = useRef<TFunction>(t)
   const isExporting: boolean = status === 'exporting' || status === 'cancelling'
-  const isCommitting: boolean = progress?.phase === 'saving'
+  const preventClose: boolean = isExporting || pickingDestination
+  const isCommitting: boolean = commitLocked
 
   const hasAudioTrack: boolean = useMemo(
     (): boolean => (loadedProject ? hasStoryAudio(loadedProject.story) : false),
@@ -167,6 +171,10 @@ export const VideoExportDialog = memo(function VideoExportDialog({
   useEffect((): void => {
     configRef.current = config
   }, [config])
+
+  useEffect((): void => {
+    openRef.current = open
+  }, [open])
 
   useEffect((): (() => void) => {
     if (!open) {
@@ -540,7 +548,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
       return
     }
 
-    if (!destination || !mountedRef.current) {
+    if (!destination || !mountedRef.current || !openRef.current) {
       exportStartingRef.current = false
       if (mountedRef.current) {
         setPickingDestination(false)
@@ -549,6 +557,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
     }
 
     setPickingDestination(false)
+    setCommitLocked(false)
     const controller: AbortController = new AbortController()
     abortControllerRef.current = controller
     setErrorMessage(null)
@@ -569,6 +578,9 @@ export const VideoExportDialog = memo(function VideoExportDialog({
         signal: controller.signal,
         onProgress: (nextProgress: VideoExportProgress): void => {
           if (mountedRef.current) {
+            if (nextProgress.phase === 'saving') {
+              setCommitLocked(true)
+            }
             setProgress(nextProgress)
           }
         }
@@ -587,6 +599,9 @@ export const VideoExportDialog = memo(function VideoExportDialog({
       }
     } finally {
       exportStartingRef.current = false
+      if (mountedRef.current) {
+        setCommitLocked(false)
+      }
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null
       }
@@ -600,7 +615,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
   }
 
   const handleOpenChange = (nextOpen: boolean): void => {
-    if (!nextOpen && isExporting) return
+    if (!nextOpen && preventClose) return
     onOpenChange(nextOpen)
   }
 
@@ -652,13 +667,17 @@ export const VideoExportDialog = memo(function VideoExportDialog({
     )
   }, [progress])
 
+  const ffmpegConfigSupported: boolean = Boolean(
+    ffmpegCaps && ffmpegSupportsConfig(ffmpegCaps, config, hasAudioTrack)
+  )
+
   const showFfmpegFallbackWarning: boolean = Boolean(
     !prefersFfmpegAuto &&
       webCodecsSupport &&
       !webCodecsSupport.supported &&
       config.engineMode === 'auto' &&
       !mobileRuntime &&
-      ffmpegCaps?.available
+      ffmpegConfigSupported
   )
 
   const showWebCodecsUnavailableWarning: boolean = Boolean(
@@ -678,7 +697,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
       !webCodecsSupport.supported &&
       config.engineMode === 'auto' &&
       ffmpegCaps !== null &&
-      !ffmpegCaps.available
+      !ffmpegConfigSupported
   )
 
   const showCrfInput: boolean =
@@ -700,10 +719,10 @@ export const VideoExportDialog = memo(function VideoExportDialog({
       <DialogContent
         className="max-h-[90vh] overflow-y-auto sm:max-w-2xl select-none"
         onInteractOutside={(event: { preventDefault: () => void }): void => {
-          if (isExporting) event.preventDefault()
+          if (preventClose) event.preventDefault()
         }}
         onEscapeKeyDown={(event: { preventDefault: () => void }): void => {
-          if (isExporting) event.preventDefault()
+          if (preventClose) event.preventDefault()
         }}
       >
         <DialogHeader>
