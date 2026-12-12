@@ -1,6 +1,8 @@
 use super::FfmpegCapabilities;
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 use super::StartExportRequest;
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+use std::ffi::OsString;
 #[cfg(desktop)]
 use std::io::{Read, Write};
 #[cfg(windows)]
@@ -11,6 +13,8 @@ use std::path::Path;
 use std::path::PathBuf;
 #[cfg(desktop)]
 use std::process::{Command, Output, Stdio};
+#[cfg(desktop)]
+use std::sync::mpsc;
 #[cfg(desktop)]
 use std::time::{Duration, Instant};
 
@@ -64,7 +68,9 @@ pub(super) fn configure_ffmpeg_command(executable: &Path) -> Command {
 }
 
 #[cfg(desktop)]
-pub(super) fn probe_ffmpeg_sync(custom_path: Option<&str>) -> FfmpegCapabilities {
+pub(super) fn probe_ffmpeg_with_path(
+    custom_path: Option<&str>,
+) -> (FfmpegCapabilities, Option<PathBuf>) {
     let trimmed_custom = custom_path
         .map(|value| value.trim())
         .filter(|value| !value.is_empty());
@@ -80,27 +86,36 @@ pub(super) fn probe_ffmpeg_sync(custom_path: Option<&str>) -> FfmpegCapabilities
     };
 
     let Some((executable, version)) = resolved else {
-        return FfmpegCapabilities {
-            available: false,
-            executable_path: None,
-            version: None,
-            custom_path_invalid,
-            hardware_encoders: Vec::new(),
-            software_encoders: Vec::new(),
-        };
+        return (
+            FfmpegCapabilities {
+                available: false,
+                executable_path: None,
+                version: None,
+                custom_path_invalid,
+                hardware_encoders: Vec::new(),
+                software_encoders: Vec::new(),
+            },
+            None,
+        );
     };
 
     let (compiled_hw, software_encoders) = read_ffmpeg_encoders(&executable);
     let hardware_encoders = filter_usable_hardware_encoders(&executable, compiled_hw);
 
-    FfmpegCapabilities {
+    let caps = FfmpegCapabilities {
         available: true,
         executable_path: Some(executable.to_string_lossy().into_owned()),
         version: Some(version),
         custom_path_invalid,
         hardware_encoders,
         software_encoders,
-    }
+    };
+    (caps, Some(executable))
+}
+
+#[cfg(desktop)]
+pub(super) fn probe_ffmpeg_sync(custom_path: Option<&str>) -> FfmpegCapabilities {
+    probe_ffmpeg_with_path(custom_path).0
 }
 
 #[cfg(not(desktop))]
@@ -191,20 +206,31 @@ fn run_command_with_timeout(
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    if let (Some(payload), Some(mut stdin)) = (stdin_payload, child.stdin.take()) {
-        let _ = stdin.write_all(payload);
-        drop(stdin);
-    }
+
+    // Start the shared deadline immediately so stdin writes and stdout draining are both bounded.
+    let deadline = Instant::now() + timeout;
+
+    let stdin_writer = if let (Some(payload), Some(mut stdin)) = (stdin_payload, child.stdin.take())
+    {
+        let owned = payload.to_vec();
+        Some(std::thread::spawn(move || {
+            let _ = stdin.write_all(&owned);
+            drop(stdin);
+        }))
+    } else {
+        None
+    };
+
     let stdout_pipe = child.stdout.take();
-    let stdout_handle = std::thread::spawn(move || {
+    let (stdout_tx, stdout_rx) = mpsc::sync_channel::<Vec<u8>>(1);
+    let _stdout_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut pipe) = stdout_pipe {
             let _ = pipe.read_to_end(&mut buf);
         }
-        buf
+        let _ = stdout_tx.send(buf);
     });
 
-    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -212,7 +238,9 @@ fn run_command_with_timeout(
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = stdout_handle.join();
+                    // Do not join stdout/stdin threads unconditionally: a descendant process may
+                    // still hold inherited pipe handles open after the direct child exits.
+                    drop(stdin_writer);
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -220,12 +248,19 @@ fn run_command_with_timeout(
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = stdout_handle.join();
+                drop(stdin_writer);
                 return None;
             }
         }
     };
-    let stdout = stdout_handle.join().unwrap_or_default();
+
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let stdout = stdout_rx.recv_timeout(remaining).ok()?;
+    if let Some(handle) = stdin_writer {
+        if handle.is_finished() {
+            let _ = handle.join();
+        }
+    }
     Some(Output {
         status,
         stdout,
@@ -370,6 +405,7 @@ pub(super) fn select_ffmpeg_encoder(
     requested_codec: &str,
     prefer_hardware: bool,
     transparent_alpha: bool,
+    has_crf: bool,
     hardware_encoders: &[String],
     software_encoders: &[String],
 ) -> Option<String> {
@@ -446,10 +482,11 @@ pub(super) fn select_ffmpeg_encoder(
         }
     }
 
-    // Also try hardware fallback if user disabled hardware preference only as soft preference and SW encoder missing
+    // Hardware fallback when software encoder is missing: skip if CRF was requested unless the
+    // hardware encoder honors constant quality (`*_nvenc` supports `-cq`), so CRF is never silently ignored.
     if !prefer_hardware {
         for candidate in candidates {
-            if has_hw(candidate) {
+            if has_hw(candidate) && (!has_crf || candidate.ends_with("_nvenc")) {
                 return Some((*candidate).to_string());
             }
         }
@@ -472,7 +509,7 @@ pub(super) fn build_ffmpeg_video_args(
     request: &StartExportRequest,
     encoder: &str,
     output_path: &Path,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<OsString>, String> {
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -736,8 +773,9 @@ pub(super) fn build_ffmpeg_video_args(
         ]);
     }
 
-    args.push(output_path.to_string_lossy().into_owned());
-    Ok(args)
+    let mut os_args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+    os_args.push(output_path.as_os_str().to_os_string());
+    Ok(os_args)
 }
 
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
@@ -747,7 +785,7 @@ pub(super) fn build_ffmpeg_mux_args(
     final_path: &Path,
     container: &str,
     audio_codec: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<OsString>, String> {
     let codec_name = match (container, audio_codec) {
         ("webm", _) => "libopus",
         (_, "opus") => "libopus",
@@ -760,34 +798,34 @@ pub(super) fn build_ffmpeg_mux_args(
         }
     };
 
-    let mut args = vec![
-        "-hide_banner".to_string(),
-        "-loglevel".to_string(),
-        "error".to_string(),
-        "-i".to_string(),
-        video_only_path.to_string_lossy().into_owned(),
-        "-i".to_string(),
-        wav_path.to_string_lossy().into_owned(),
-        "-map".to_string(),
-        "0:v:0".to_string(),
-        "-map".to_string(),
-        "1:a:0".to_string(),
-        "-c:v".to_string(),
-        "copy".to_string(),
-        "-c:a".to_string(),
-        codec_name.to_string(),
+    let mut args: Vec<OsString> = vec![
+        OsString::from("-hide_banner"),
+        OsString::from("-loglevel"),
+        OsString::from("error"),
+        OsString::from("-i"),
+        video_only_path.as_os_str().to_os_string(),
+        OsString::from("-i"),
+        wav_path.as_os_str().to_os_string(),
+        OsString::from("-map"),
+        OsString::from("0:v:0"),
+        OsString::from("-map"),
+        OsString::from("1:a:0"),
+        OsString::from("-c:v"),
+        OsString::from("copy"),
+        OsString::from("-c:a"),
+        OsString::from(codec_name),
     ];
 
     if codec_name != "pcm_s16le" {
-        args.extend(["-b:a".to_string(), "192k".to_string()]);
+        args.extend([OsString::from("-b:a"), OsString::from("192k")]);
     }
-    args.push("-shortest".to_string());
+    args.push(OsString::from("-shortest"));
 
     if container == "mp4" || container == "mov" {
-        args.extend(["-movflags".to_string(), "+faststart".to_string()]);
+        args.extend([OsString::from("-movflags"), OsString::from("+faststart")]);
     }
 
-    args.push(final_path.to_string_lossy().into_owned());
+    args.push(final_path.as_os_str().to_os_string());
     Ok(args)
 }
 

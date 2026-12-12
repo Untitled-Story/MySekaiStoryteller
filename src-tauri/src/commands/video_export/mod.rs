@@ -5,8 +5,8 @@ mod power;
 use ffmpeg::probe_ffmpeg_sync;
 #[cfg(desktop)]
 use ffmpeg::{
-    build_ffmpeg_mux_args, build_ffmpeg_video_args, configure_ffmpeg_command, read_capped_stderr,
-    select_ffmpeg_encoder, tail_lines,
+    build_ffmpeg_mux_args, build_ffmpeg_video_args, configure_ffmpeg_command,
+    probe_ffmpeg_with_path, read_capped_stderr, select_ffmpeg_encoder, tail_lines,
 };
 use io::{
     container_extension, expected_raw_frame_bytes, export_temp_root, extract_raw_body, header_str,
@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 #[cfg(any(test, desktop))]
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::ipc::Request;
@@ -67,16 +67,43 @@ impl VideoExportSessions {
 }
 
 const STALE_EXPORT_DIR_MIN_AGE: Duration = Duration::from_secs(60);
+const SESSION_LOCK_FILE: &str = ".session.lock";
 
-pub fn cleanup_stale_export_dirs(app: &AppHandle) {
-    let Ok(root) = export_temp_root(app) else {
-        return;
+fn acquire_session_dir_lock(session_dir: &Path) -> Result<File, String> {
+    let lock_path = session_dir.join(SESSION_LOCK_FILE);
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| format!("创建视频导出会话锁文件失败: {error}"))?;
+    file.try_lock()
+        .map_err(|error| format!("锁定视频导出会话目录失败: {error}"))?;
+    Ok(file)
+}
+
+fn is_session_dir_locked_by_another_process(session_dir: &Path) -> bool {
+    let lock_path = session_dir.join(SESSION_LOCK_FILE);
+    if !lock_path.exists() {
+        return false;
+    }
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
+        // If we cannot open the lock file (e.g., Windows sharing violation), assume it is in use.
+        return true;
     };
-    let active_ids: HashSet<String> = app
-        .try_state::<VideoExportSessions>()
-        .and_then(|sessions| sessions.inner.lock().ok().map(|map| map.keys().cloned().collect()))
-        .unwrap_or_default();
-    let Ok(entries) = fs::read_dir(&root) else {
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.unlock();
+            false
+        }
+        Err(TryLockError::WouldBlock) => true,
+        Err(TryLockError::Error(_)) => true,
+    }
+}
+
+fn cleanup_stale_export_dirs_in(root: &Path, active_ids: &HashSet<String>, min_age: Duration) {
+    let Ok(entries) = fs::read_dir(root) else {
         return;
     };
     let now = SystemTime::now();
@@ -91,35 +118,68 @@ pub fn cleanup_stale_export_dirs(app: &AppHandle) {
         if !name.starts_with("vexp-") || active_ids.contains(name) {
             continue;
         }
-        // Avoid racing with a freshly started export session.
-        if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
-            if now
-                .duration_since(modified)
-                .map(|age| age < STALE_EXPORT_DIR_MIN_AGE)
-                .unwrap_or(true)
-            {
-                continue;
+        // Cross-process ownership check: skip directories locked by another live app instance.
+        if is_session_dir_locked_by_another_process(&path) {
+            continue;
+        }
+        // Secondary guard: avoid racing with a freshly created dir before its lock file exists.
+        if !min_age.is_zero() {
+            if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+                if now
+                    .duration_since(modified)
+                    .map(|age| age < min_age)
+                    .unwrap_or(true)
+                {
+                    continue;
+                }
             }
         }
         let _ = fs::remove_dir_all(&path);
     }
 }
 
-struct TempDirGuard(Option<PathBuf>);
+pub fn cleanup_stale_export_dirs(app: &AppHandle) {
+    let Ok(root) = export_temp_root(app) else {
+        return;
+    };
+    let active_ids: HashSet<String> = app
+        .try_state::<VideoExportSessions>()
+        .and_then(|sessions| sessions.inner.lock().ok().map(|map| map.keys().cloned().collect()))
+        .unwrap_or_default();
+    cleanup_stale_export_dirs_in(&root, &active_ids, STALE_EXPORT_DIR_MIN_AGE);
+}
+
+struct TempDirGuard {
+    path: Option<PathBuf>,
+    lock_file: Option<File>,
+}
 
 impl TempDirGuard {
     fn new(path: PathBuf) -> Self {
-        Self(Some(path))
+        Self {
+            path: Some(path),
+            lock_file: None,
+        }
+    }
+
+    fn with_lock(path: PathBuf, lock_file: Option<File>) -> Self {
+        Self {
+            path: Some(path),
+            lock_file,
+        }
     }
 
     fn disarm(&mut self) {
-        self.0 = None;
+        self.path = None;
+        self.lock_file = None;
     }
 }
 
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
+        // Release the lock file handle before removing the directory (required on Windows).
+        drop(self.lock_file.take());
+        if let Some(path) = self.path.take() {
             let _ = fs::remove_dir_all(&path);
         }
     }
@@ -193,6 +253,7 @@ struct WebCodecsSession {
     session_dir: PathBuf,
     output_path: PathBuf,
     file: Option<File>,
+    lock_file: Option<File>,
     bytes_written: u64,
     _activity_guard: ExportActivityGuard,
 }
@@ -200,6 +261,7 @@ struct WebCodecsSession {
 #[cfg(desktop)]
 struct FfmpegSession {
     session_dir: PathBuf,
+    lock_file: Option<File>,
     video_only_path: PathBuf,
     wav_path: PathBuf,
     final_path: PathBuf,
@@ -297,6 +359,7 @@ pub async fn export_start_session(
         fs::create_dir_all(&session_dir)
             .map_err(|error| format!("创建视频导出缓存目录失败: {error}"))?;
         let mut temp_guard = TempDirGuard::new(session_dir.clone());
+        let lock_file = acquire_session_dir_lock(&session_dir)?;
 
         match request.mode.as_str() {
             "webcodecs" => {
@@ -313,6 +376,7 @@ pub async fn export_start_session(
                     session_dir: session_dir.clone(),
                     output_path,
                     file: Some(file),
+                    lock_file: Some(lock_file),
                     bytes_written: 0,
                     _activity_guard: ExportActivityGuard::acquire("Video export (WebCodecs)"),
                 })));
@@ -322,17 +386,19 @@ pub async fn export_start_session(
             "ffmpeg" => {
                 #[cfg(not(desktop))]
                 {
+                    drop(lock_file);
                     Err("移动平台暂不支持 FFmpeg 后端，请使用 WebCodecs 引擎。".into())
                 }
 
                 #[cfg(desktop)]
                 {
-                    let caps = probe_ffmpeg_sync(request.ffmpeg_path.as_deref());
+                    let (caps, executable_path) =
+                        probe_ffmpeg_with_path(request.ffmpeg_path.as_deref());
                     if caps.custom_path_invalid {
                         return Err("设置中指定的 FFmpeg 路径无效或不可执行。".into());
                     }
-                    let executable_path = match caps.executable_path {
-                        Some(path) => PathBuf::from(path),
+                    let executable_path = match executable_path {
+                        Some(path) => path,
                         None => {
                             return Err(
                                 "未检测到可用的 FFmpeg 可执行文件，请在设置中配置路径。".into()
@@ -343,11 +409,19 @@ pub async fn export_start_session(
                         &request.video_codec,
                         request.hardware_accel,
                         request.pixel_format == "rgba",
+                        request.crf.is_some(),
                         &caps.hardware_encoders,
                         &caps.software_encoders,
                     )
                     .ok_or_else(|| {
-                        format!("当前 FFmpeg 未包含可用的 {} 编码器。", request.video_codec)
+                        if request.crf.is_some() {
+                            format!(
+                                "当前 FFmpeg 未包含支持 CRF 质量模式的 {} 编码器，请改用码率模式或开启硬件加速。",
+                                request.video_codec
+                            )
+                        } else {
+                            format!("当前 FFmpeg 未包含可用的 {} 编码器。", request.video_codec)
+                        }
                     })?;
 
                     let video_only_path = session_dir.join(format!("video_only.{container_ext}"));
@@ -405,6 +479,7 @@ pub async fn export_start_session(
 
                     let entry = ExportSessionEntry::Ffmpeg(Arc::new(Mutex::new(FfmpegSession {
                         session_dir,
+                        lock_file: Some(lock_file),
                         video_only_path,
                         wav_path,
                         final_path,
@@ -753,24 +828,26 @@ pub async fn export_finish_session(
 
     tauri::async_runtime::spawn_blocking(move || match entry {
         ExportSessionEntry::WebCodecs(arc) => {
-            let (session_dir, output_path, bytes_written) = {
+            let (session_dir, output_path, bytes_written, lock_file) = {
                 let mut session = arc
                     .lock()
                     .map_err(|_| "WebCodecs 导出会话锁已损坏".to_string())?;
                 let dir = session.session_dir.clone();
                 let out = session.output_path.clone();
+                let lock = session.lock_file.take();
                 // Close the file handle before renaming/deleting on Windows (avoids ERROR_SHARING_VIOLATION).
                 if let Some(file) = session.file.take() {
                     if let Err(error) = file.sync_all() {
                         drop(file);
+                        drop(lock);
                         let _ = fs::remove_dir_all(&dir);
                         return Err(format!("刷新导出缓存文件失败: {error}"));
                     }
                     drop(file);
                 }
-                (dir, out, session.bytes_written)
+                (dir, out, session.bytes_written, lock)
             };
-            let _temp_guard = TempDirGuard::new(session_dir);
+            let _temp_guard = TempDirGuard::with_lock(session_dir, lock_file);
             let size = fs::metadata(&output_path)
                 .map(|m| m.len())
                 .unwrap_or(bytes_written);
@@ -788,7 +865,8 @@ pub async fn export_finish_session(
             let mut session = arc
                 .lock()
                 .map_err(|_| "FFmpeg 导出会话锁已损坏".to_string())?;
-            let _temp_guard = TempDirGuard::new(session.session_dir.clone());
+            let _temp_guard =
+                TempDirGuard::with_lock(session.session_dir.clone(), session.lock_file.take());
             session.frame_tx.take();
 
             if !session.batch_queue.is_empty() {
@@ -912,8 +990,9 @@ fn cleanup_session(entry: ExportSessionEntry) {
     match entry {
         ExportSessionEntry::WebCodecs(arc) => {
             if let Ok(mut session) = arc.lock() {
-                // Close handle before removing directory so Windows does not fail with sharing violation.
+                // Close handles before removing directory so Windows does not fail with sharing violation.
                 drop(session.file.take());
+                drop(session.lock_file.take());
                 let _ = fs::remove_dir_all(&session.session_dir);
             }
         }
@@ -931,6 +1010,7 @@ fn cleanup_session(entry: ExportSessionEntry) {
                 if let Some(handle) = session.stderr_handle.take() {
                     let _ = handle.join();
                 }
+                drop(session.lock_file.take());
                 let _ = fs::remove_dir_all(&session.session_dir);
             }
         }
@@ -1037,10 +1117,10 @@ mod tests {
         ];
         let sw = vec!["libx264".to_string(), "libx265".to_string()];
 
-        let selected = select_ffmpeg_encoder("hevc", true, false, &hw, &sw);
+        let selected = select_ffmpeg_encoder("hevc", true, false, false, &hw, &sw);
         assert_eq!(selected.as_deref(), Some("hevc_videotoolbox"));
 
-        let sw_selected = select_ffmpeg_encoder("h264", false, false, &hw, &sw);
+        let sw_selected = select_ffmpeg_encoder("h264", false, false, false, &hw, &sw);
         assert_eq!(sw_selected.as_deref(), Some("libx264"));
 
         let req = sample_request();
@@ -1106,7 +1186,7 @@ mod tests {
     #[test]
     fn supports_prores_alpha_and_mov_pcm_muxing() {
         let sw = vec!["prores_ks".to_string(), "libvpx-vp9".to_string()];
-        let selected = select_ffmpeg_encoder("prores", true, true, &[], &sw);
+        let selected = select_ffmpeg_encoder("prores", true, true, false, &[], &sw);
         assert_eq!(selected.as_deref(), Some("prores_ks"));
 
         let mut req = sample_request();
@@ -1252,9 +1332,61 @@ mod tests {
         let hw = vec![];
         let sw = vec!["libvpx-vp9".to_string(), "libsvtav1".to_string()];
         assert_eq!(
-            select_ffmpeg_encoder("vp9", false, true, &hw, &sw).as_deref(),
+            select_ffmpeg_encoder("vp9", false, true, false, &hw, &sw).as_deref(),
             Some("libvpx-vp9")
         );
-        assert_eq!(select_ffmpeg_encoder("av1", false, true, &hw, &sw), None);
+        assert_eq!(
+            select_ffmpeg_encoder("av1", false, true, false, &hw, &sw),
+            None
+        );
+    }
+
+    #[test]
+    fn crf_mode_does_not_silently_fallback_to_non_crf_hardware_encoders() {
+        let hw_qsv = vec!["h264_qsv".to_string()];
+        let hw_nvenc = vec!["h264_nvenc".to_string()];
+        let no_sw: Vec<String> = Vec::new();
+
+        // Without CRF, QSV hardware fallback is allowed when software encoder is missing.
+        assert_eq!(
+            select_ffmpeg_encoder("h264", false, false, false, &hw_qsv, &no_sw).as_deref(),
+            Some("h264_qsv")
+        );
+        // With CRF requested, QSV ignores CRF so it must not be silently selected.
+        assert_eq!(
+            select_ffmpeg_encoder("h264", false, false, true, &hw_qsv, &no_sw),
+            None
+        );
+        // NVENC maps CRF to -cq, so it may still satisfy CRF fallback.
+        assert_eq!(
+            select_ffmpeg_encoder("h264", false, false, true, &hw_nvenc, &no_sw).as_deref(),
+            Some("h264_nvenc")
+        );
+    }
+
+    #[test]
+    fn cleanup_stale_export_dirs_respects_cross_process_lock() {
+        let root = std::env::temp_dir().join(format!("mss-lock-test-{}", next_session_id()));
+        let locked_dir = root.join("vexp-locked-session");
+        let stale_dir = root.join("vexp-stale-session");
+        fs::create_dir_all(&locked_dir).unwrap();
+        fs::create_dir_all(&stale_dir).unwrap();
+
+        let lock_file = acquire_session_dir_lock(&locked_dir).unwrap();
+        // Create an unlocked lock file in stale_dir (simulating a crashed prior process).
+        let stale_lock = acquire_session_dir_lock(&stale_dir).unwrap();
+        drop(stale_lock);
+
+        let active_ids: HashSet<String> = HashSet::new();
+        cleanup_stale_export_dirs_in(&root, &active_ids, Duration::ZERO);
+
+        assert!(locked_dir.exists(), "locked export dir must not be deleted");
+        assert!(!stale_dir.exists(), "unlocked stale export dir should be deleted");
+
+        drop(lock_file);
+        cleanup_stale_export_dirs_in(&root, &active_ids, Duration::ZERO);
+        assert!(!locked_dir.exists(), "dir should be deleted after lock release");
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

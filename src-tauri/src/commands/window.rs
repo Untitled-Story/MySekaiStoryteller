@@ -9,7 +9,7 @@ use tauri::{Emitter, Manager, WebviewUrl};
 // Must match `app.windows[0].additionalBrowserArgs` in `tauri.conf.json` verbatim:
 // WebView2 requires all windows sharing a user data directory to pass identical browser args.
 #[cfg(desktop)]
-const WINDOWS_ADDITIONAL_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows";
+const WINDOWS_ADDITIONAL_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required";
 
 #[tauri::command]
 // Keep dynamic window commands async. A synchronous command can deadlock while
