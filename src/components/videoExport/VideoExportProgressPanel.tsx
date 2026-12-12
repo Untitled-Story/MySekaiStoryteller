@@ -35,7 +35,11 @@ export function VideoExportProgressPanel({
             <span className="flex items-center gap-2">
               {isExporting && (
                 <LoaderCircle
-                  className={mobileRuntime ? 'size-4 shrink-0' : 'size-4 animate-spin shrink-0'}
+                  className={
+                    mobileRuntime
+                      ? 'size-4 shrink-0'
+                      : 'size-4 animate-spin motion-reduce:animate-none shrink-0'
+                  }
                 />
               )}
               <span>

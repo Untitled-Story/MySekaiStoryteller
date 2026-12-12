@@ -716,7 +716,7 @@ export const zhHK: LocaleShape = {
     renderQualityBalanced: '均衡（4:2:2）',
     renderQualityQuality: '品質優先（4:4:4，無損）',
     transparentAlpha: '保留透明背景通道',
-    transparentAlphaHint: '僅 WebM (VP9/AV1) 與 MOV (ProRes) 支援匯出透明背景影片。',
+    transparentAlphaHint: '僅 WebM (VP9) 與 MOV (ProRes) 支援匯出透明背景影片。',
     codecH264: 'H.264 (AVC)',
     codecHevc: 'H.265 (HEVC)',
     codecVp9: 'VP9',

@@ -342,7 +342,7 @@ export function createStoryScene({
           for (const instance of models.values()) {
             stopModelMotions(instance.model)
             resetModelParameters(instance.model)
-            setAlphaFilterValue(ensureAlphaFilter(instance.model), 0)
+            setAlphaFilterValue(ensureAlphaFilter(instance.model, alphaFilterResolution), 0)
             instance.model.visible = false
             instance.model.removeFromParent()
           }
@@ -350,7 +350,7 @@ export function createStoryScene({
           if (backgroundSprite) backgroundSprite.visible = false
           if (dialogueUi || dialogueUiPromise) {
             await this.hideDialogue()
-            resetTelopUi(await getDialogueUi())
+            resetTelopUi(await getDialogueUi(), alphaFilterResolution)
           }
           if (fadeOverlay) await this.fadeIn({ duration: 0 })
           restoredState = createInitialStorySceneState()
@@ -500,13 +500,18 @@ export function createStoryScene({
 
       if (fastForwarding) {
         await applyModelLastFrame(model, options.motion, options.facial)
-        setAlphaFilterValue(ensureAlphaFilter(model), 1)
+        setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 1)
         return
       }
 
       await playModelLastFrame(model, waitUntil, options.motion, options.facial)
 
-      const showTask = showModelWithFade(model, MODEL_SHOW_TIME_MS, animateLinear)
+      const showTask = showModelWithFade(
+        model,
+        MODEL_SHOW_TIME_MS,
+        animateLinear,
+        alphaFilterResolution
+      )
       if (options.motion) {
         await closeModelEyes(model, 0, animateLinear)
       }
@@ -524,13 +529,13 @@ export function createStoryScene({
     async clearModel(options: StoryModelClearOptions): Promise<void> {
       const { model } = getModel(options.modelKey)
       if (fastForwarding) {
-        setAlphaFilterValue(ensureAlphaFilter(model), 0)
+        setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 0)
         await setLayoutHologram(options.modelKey, false)
         model.visible = false
         model.removeFromParent()
         return
       }
-      await hideModelWithFade(model, MODEL_HIDE_TIME_MS, animateLinear)
+      await hideModelWithFade(model, MODEL_HIDE_TIME_MS, animateLinear, alphaFilterResolution)
       await setLayoutHologram(options.modelKey, false)
       model.visible = false
       model.removeFromParent()
@@ -632,9 +637,9 @@ export function createStoryScene({
       if (fastForwarding) return
       const ui: DialogueUiState = await getDialogueUi()
       ui.telopText.text = options.content
-      await showTelop(ui, animateLinear)
+      await showTelop(ui, animateLinear, alphaFilterResolution)
       await delayMs(TELOP_HOLD_TIME_MS)
-      await hideTelop(ui, animateLinear)
+      await hideTelop(ui, animateLinear, alphaFilterResolution)
     },
     async fadeOut(options: StoryFadeOutOptions): Promise<void> {
       const overlay: Graphics = getFadeOverlay()
@@ -869,7 +874,7 @@ export function createStoryScene({
     if (!state.visible) return
 
     attachModel(modelKey)
-    setAlphaFilterValue(ensureAlphaFilter(model), 1)
+    setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 1)
     await setLayoutHologram(modelKey, state.hologram)
   }
 
@@ -1036,9 +1041,10 @@ function moveModelBetween(
 function showModelWithFade(
   model: StoryModelDisplay,
   timeMs: number,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
+  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
+  filterResolution: number
 ): Promise<void> {
-  const alphaFilter: AlphaFilter = ensureAlphaFilter(model)
+  const alphaFilter: AlphaFilter = ensureAlphaFilter(model, filterResolution)
   model.visible = true
   return animateLinear((progress: number): void => {
     setAlphaFilterValue(alphaFilter, progress)
@@ -1048,9 +1054,10 @@ function showModelWithFade(
 function hideModelWithFade(
   model: StoryModelDisplay,
   timeMs: number,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
+  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
+  filterResolution: number
 ): Promise<void> {
-  const alphaFilter: AlphaFilter = ensureAlphaFilter(model)
+  const alphaFilter: AlphaFilter = ensureAlphaFilter(model, filterResolution)
   return animateLinear((progress: number): void => {
     setAlphaFilterValue(alphaFilter, 1 - progress)
   }, timeMs)
@@ -1305,11 +1312,12 @@ function startDisplayDialogueContent(
 
 function showTelop(
   ui: DialogueUiState,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
+  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
+  filterResolution: number
 ): Promise<void> {
   const startX: number = ui.telopContainer.x - 10
   const originalX: number = ui.telopContainer.x
-  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(ui.telopContainer)
+  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(ui.telopContainer, filterResolution)
 
   ui.telopContainer.visible = true
   return animateLinear((progress: number): void => {
@@ -1320,11 +1328,12 @@ function showTelop(
 
 function hideTelop(
   ui: DialogueUiState,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
+  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
+  filterResolution: number
 ): Promise<void> {
   const startX: number = ui.telopContainer.x
   const originalX: number = ui.telopContainer.x + 10
-  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(ui.telopContainer)
+  const alphaFilter: AlphaFilter = ensureDisplayAlphaFilter(ui.telopContainer, filterResolution)
 
   return animateLinear((progress: number): void => {
     setAlphaFilterValue(alphaFilter, 1 - progress)
@@ -1335,11 +1344,11 @@ function hideTelop(
   })
 }
 
-function resetTelopUi(ui: DialogueUiState): void {
+function resetTelopUi(ui: DialogueUiState, filterResolution: number): void {
   ui.telopContainer.visible = false
   ui.telopContainer.x = 0
   ui.telopText.text = ''
-  setAlphaFilterValue(ensureDisplayAlphaFilter(ui.telopContainer), 0)
+  setAlphaFilterValue(ensureDisplayAlphaFilter(ui.telopContainer, filterResolution), 0)
 }
 
 function showDisplayObject(
@@ -1573,23 +1582,25 @@ function setAlphaFilterValue(filter: AlphaFilter, alpha: number): void {
   filter.enabled = alpha < 0.9999
 }
 
-function ensureAlphaFilter(model: StoryModelDisplay, resolution: number = 2): AlphaFilter {
+function ensureAlphaFilter(model: StoryModelDisplay, resolution?: number): AlphaFilter {
   const filters: Filter[] = model.filters ? [...model.filters] : []
   const existing: AlphaFilter | undefined = filters.find(
     (filter: Filter): filter is AlphaFilter => filter instanceof AlphaFilter
   )
   if (existing) {
-    const existingResolution: number =
-      typeof existing.resolution === 'number' ? existing.resolution : 0
-    if (resolution > existingResolution) {
-      existing.resolution = resolution
+    if (resolution !== undefined) {
+      const existingResolution: number =
+        typeof existing.resolution === 'number' ? existing.resolution : 0
+      if (resolution > existingResolution) {
+        existing.resolution = resolution
+      }
     }
     return existing
   }
 
   const alphaFilter: AlphaFilter = new AlphaFilter({ alpha: 0 })
   alphaFilter.enabled = true
-  alphaFilter.resolution = resolution
+  alphaFilter.resolution = resolution ?? 1
   model.filters = [alphaFilter, ...filters]
 
   return alphaFilter
@@ -1597,7 +1608,7 @@ function ensureAlphaFilter(model: StoryModelDisplay, resolution: number = 2): Al
 
 function ensureDisplayAlphaFilter(
   target: Container | Sprite | Text,
-  resolution: number = 2
+  resolution?: number
 ): AlphaFilter {
   const currentFilters: readonly Filter[] | Filter | null | undefined = target.filters
   const filters: Filter[] = Array.isArray(currentFilters)
@@ -1609,17 +1620,19 @@ function ensureDisplayAlphaFilter(
     (filter: Filter): filter is AlphaFilter => filter instanceof AlphaFilter
   )
   if (existing) {
-    const existingResolution: number =
-      typeof existing.resolution === 'number' ? existing.resolution : 0
-    if (resolution > existingResolution) {
-      existing.resolution = resolution
+    if (resolution !== undefined) {
+      const existingResolution: number =
+        typeof existing.resolution === 'number' ? existing.resolution : 0
+      if (resolution > existingResolution) {
+        existing.resolution = resolution
+      }
     }
     return existing
   }
 
   const alphaFilter: AlphaFilter = new AlphaFilter({ alpha: 0 })
   alphaFilter.enabled = true
-  alphaFilter.resolution = resolution
+  alphaFilter.resolution = resolution ?? 1
   target.filters = [alphaFilter, ...filters]
 
   return alphaFilter

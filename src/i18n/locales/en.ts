@@ -748,7 +748,7 @@ export const en: LocaleShape = {
     renderQualityBalanced: 'Balanced (4:2:2)',
     renderQualityQuality: 'Quality (4:4:4, lossless)',
     transparentAlpha: 'Keep Transparent Background (Alpha)',
-    transparentAlphaHint: 'Alpha transparency requires WebM (VP9/AV1) or MOV (ProRes).',
+    transparentAlphaHint: 'Alpha transparency requires WebM (VP9) or MOV (ProRes).',
     codecH264: 'H.264 (AVC)',
     codecHevc: 'H.265 (HEVC)',
     codecVp9: 'VP9',

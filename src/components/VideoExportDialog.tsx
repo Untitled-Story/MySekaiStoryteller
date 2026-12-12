@@ -368,7 +368,11 @@ export function VideoExportDialog({
 
   const handleContainerChange = (nextContainer: VideoContainerFormat): void => {
     setConfig((prev: VideoExportConfig): VideoExportConfig => {
-      const coerced = coerceCodecsForContainer(
+      const coerced: {
+        videoCodec: ExportVideoCodec
+        audioCodec: ExportAudioCodec
+        transparentAlpha: boolean
+      } = coerceCodecsForContainer(
         nextContainer,
         prev.videoCodec,
         prev.audioCodec,
@@ -390,7 +394,11 @@ export function VideoExportDialog({
 
   const handleVideoCodecChange = (nextCodec: ExportVideoCodec): void => {
     setConfig((prev: VideoExportConfig): VideoExportConfig => {
-      const coerced = coerceCodecsForContainer(
+      const coerced: {
+        videoCodec: ExportVideoCodec
+        audioCodec: ExportAudioCodec
+        transparentAlpha: boolean
+      } = coerceCodecsForContainer(
         prev.container,
         nextCodec,
         prev.audioCodec,
@@ -425,12 +433,24 @@ export function VideoExportDialog({
 
     const committedDims: { width: number; height: number } = commitDimensionInputs()
     const committedFps: number = commitFpsInput()
+    const geometryOrFpsChanged: boolean =
+      committedDims.width !== config.width ||
+      committedDims.height !== config.height ||
+      committedFps !== config.fps
     const finalConfig: VideoExportConfig = {
       ...config,
       presetId: findMatchingResolutionPreset(committedDims.width, committedDims.height),
       width: committedDims.width,
       height: committedDims.height,
       fps: committedFps,
+      bitrateMbps: geometryOrFpsChanged
+        ? computeRecommendedBitrateMbps(
+            committedDims.width,
+            committedDims.height,
+            committedFps,
+            config.videoCodec
+          )
+        : config.bitrateMbps,
       engineMode: mobileRuntime && config.engineMode === 'ffmpeg' ? 'auto' : config.engineMode,
       memorySizeMb: loadedProject.settings?.playback.memorySizeMb ?? config.memorySizeMb,
       ffmpegPath: loadedProject.settings?.export?.ffmpegPath
@@ -618,7 +638,7 @@ export function VideoExportDialog({
 
         {projectLoading ? (
           <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-4 py-6 text-sm text-muted-foreground">
-            <LoaderCircle className="size-4 animate-spin shrink-0" />
+            <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none shrink-0" />
             <span>{t('videoExport.loadingProject')}</span>
           </div>
         ) : projectLoadError ? (
@@ -1068,7 +1088,7 @@ export function VideoExportDialog({
                   type="button"
                   variant="outline"
                   onClick={(): void => {
-                    void revealItemInDir(result.outputPath)
+                    void revealItemInDir(result.outputPath).catch((): void => undefined)
                   }}
                 >
                   <FolderOpen className="size-4 mr-1.5" />

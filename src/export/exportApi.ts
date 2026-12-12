@@ -24,7 +24,8 @@ const ffmpegCapabilityCache: Map<string, { at: number; value: FfmpegCapabilities
 
 export function probeFfmpegCapabilities(ffmpegPath?: string): Promise<FfmpegCapabilities> {
   const key: string = ffmpegPath ?? ''
-  const cached = ffmpegCapabilityCache.get(key)
+  const cached: { at: number; value: FfmpegCapabilities } | undefined =
+    ffmpegCapabilityCache.get(key)
   if (cached && Date.now() - cached.at < FFMPEG_CAPABILITY_TTL_MS) {
     return Promise.resolve(cached.value)
   }
@@ -123,7 +124,9 @@ function toExactUint8Array(data: Uint8Array): Uint8Array {
 }
 
 function encodeUint8ArrayToBase64(data: Uint8Array): string {
-  const nativeEncoder = (data as Uint8Array & { toBase64?: () => string }).toBase64
+  const nativeEncoder: (() => string) | undefined = (
+    data as Uint8Array & { toBase64?: () => string }
+  ).toBase64
   if (typeof nativeEncoder === 'function') {
     return nativeEncoder.call(data)
   }

@@ -1,5 +1,5 @@
 import type { ChangeEvent, JSX, MouseEvent as ReactMouseEvent } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/ui/Input'
 import { Switch } from '@/components/ui/Switch'
 import { Button } from '@/components/ui/Button'
@@ -77,6 +77,7 @@ export default function SettingsPage(): JSX.Element {
   )
   const [ffmpegCaps, setFfmpegCaps] = useState<FfmpegCapabilities | null>(null)
   const [checkingFfmpeg, setCheckingFfmpeg] = useState<boolean>(false)
+  const ffmpegProbeSeqRef = useRef<number>(0)
   const [dataFonts, setDataFonts] = useState<DataFontInfo[]>([])
   const [logPath, setLogPath] = useState<string>(() => t('settings.logDefault'))
   const [shortcutConflict, setShortcutConflict] = useState<ShortcutConflict | null>(null)
@@ -95,14 +96,17 @@ export default function SettingsPage(): JSX.Element {
   const checkFfmpegStatus = useCallback(
     async (customPath?: string, forceRefresh: boolean = false): Promise<void> => {
       if (mobileRuntime) return
+      const probeSeq: number = ++ffmpegProbeSeqRef.current
       if (forceRefresh) {
         invalidateFfmpegCapabilityCache()
       }
       setCheckingFfmpeg(true)
       try {
         const caps: FfmpegCapabilities = await probeFfmpegCapabilities(customPath)
+        if (ffmpegProbeSeqRef.current !== probeSeq) return
         setFfmpegCaps(caps)
       } catch {
+        if (ffmpegProbeSeqRef.current !== probeSeq) return
         setFfmpegCaps({
           available: false,
           executablePath: null,
@@ -112,15 +116,20 @@ export default function SettingsPage(): JSX.Element {
           softwareEncoders: []
         })
       } finally {
-        setCheckingFfmpeg(false)
+        if (ffmpegProbeSeqRef.current === probeSeq) {
+          setCheckingFfmpeg(false)
+        }
       }
     },
     [mobileRuntime]
   )
 
-  useEffect((): void => {
-    if (mobileRuntime) return
+  useEffect((): (() => void) | undefined => {
+    if (mobileRuntime) return undefined
     void checkFfmpegStatus(exportSettings.ffmpegPath)
+    return (): void => {
+      ffmpegProbeSeqRef.current += 1
+    }
   }, [mobileRuntime, exportSettings.ffmpegPath, checkFfmpegStatus])
 
   useEffect(() => {
@@ -560,13 +569,15 @@ export default function SettingsPage(): JSX.Element {
                       directory: false,
                       multiple: false,
                       title: t('videoExport.ffmpegPath')
-                    }).then((selected: string | string[] | null): void => {
-                      if (typeof selected === 'string' && selected.trim().length > 0) {
-                        const nextPath: string = selected.trim()
-                        setFfmpegPathInput(nextPath)
-                        setFfmpegPath(nextPath)
-                      }
                     })
+                      .then((selected: string | string[] | null): void => {
+                        if (typeof selected === 'string' && selected.trim().length > 0) {
+                          const nextPath: string = selected.trim()
+                          setFfmpegPathInput(nextPath)
+                          setFfmpegPath(nextPath)
+                        }
+                      })
+                      .catch((): void => undefined)
                   }}
                 >
                   {t('videoExport.browseFfmpeg')}

@@ -343,6 +343,7 @@ export class GlFramePacker {
   private readonly resetExternalState?: () => void
   private readonly program: WebGLProgram
   private readonly uvProgram: WebGLProgram | null
+  private readonly uvChromaChannelLocation: WebGLUniformLocation | null
   private readonly ownedSourceTexture: WebGLTexture | null
   private readonly outputTexture: WebGLTexture
   private readonly framebuffer: WebGLFramebuffer
@@ -371,50 +372,6 @@ export class GlFramePacker {
     this.flipTextureY = options?.flipTextureY ?? false
     this.layout = computeStageFitLayout(width, height)
 
-    // 打包器把 4 个连续采样塞进 1 个 RGBA texel，所以半平面格式要求 width 能被 4 整除。
-    // alpha 只能由 RGBA 承载。
-    const layoutIsFullStage: boolean =
-      this.layout.offsetX === 0 &&
-      this.layout.offsetY === 0 &&
-      this.layout.renderedWidth === width &&
-      this.layout.renderedHeight === height
-    const requestedChroma: ChromaMode = options?.chromaMode ?? '420'
-    const canPackSemiPlanar: boolean = !transparentAlpha && width % 4 === 0
-    if (transparentAlpha || requestedChroma === '444') {
-      this.pixelFormat = 'rgba'
-    } else if (requestedChroma === '444p' && canPackSemiPlanar && layoutIsFullStage) {
-      // 平面 4:4:4 只在满舞台下启用（带信箱的通用三平面着色器未实现）；
-      // 退化到 RGBA 时画质等价，只是多传字节并在后端多一次格式转换。
-      this.pixelFormat = 'yuv444p'
-    } else if (requestedChroma === '422' && canPackSemiPlanar) {
-      this.pixelFormat = 'nv16'
-    } else if (canPackSemiPlanar && height % 2 === 0) {
-      this.pixelFormat = 'nv12'
-    } else {
-      this.pixelFormat = 'rgba'
-    }
-    this.fboWidth = this.pixelFormat === 'rgba' ? width : width / 4
-    this.fboHeight =
-      this.pixelFormat === 'rgba'
-        ? height
-        : this.pixelFormat === 'nv12'
-          ? height + height / 2
-          : this.pixelFormat === 'yuv444p'
-            ? height * 3
-            : height * 2
-    this.frameBytes =
-      this.pixelFormat === 'rgba'
-        ? width * height * 4
-        : this.pixelFormat === 'nv12'
-          ? (width * height * 3) / 2
-          : this.pixelFormat === 'yuv444p'
-            ? width * height * 3
-            : width * height * 2
-    this.batchGroupFrames = computeOptimalPboGroupFrames(this.frameBytes)
-    const baseSlotCount: number = computeOptimalPboSlotCount(this.frameBytes)
-    const inFlightBatches: number = Math.max(2, Math.ceil(baseSlotCount / this.batchGroupFrames))
-    this.pboSlotCount = inFlightBatches * this.batchGroupFrames
-
     let gl: WebGL2RenderingContext | null = options?.sharedGl ?? null
     if (gl) {
       this.sharedContext = true
@@ -438,6 +395,80 @@ export class GlFramePacker {
     }
     this.gl = gl
 
+    // 打包器把 4 个连续采样塞进 1 个 RGBA texel，所以半平面格式要求 width 能被 4 整除。
+    // alpha 只能由 RGBA 承载。
+    const layoutIsFullStage: boolean =
+      this.layout.offsetX === 0 &&
+      this.layout.offsetY === 0 &&
+      this.layout.renderedWidth === width &&
+      this.layout.renderedHeight === height
+    const requestedChroma: ChromaMode = options?.chromaMode ?? '420'
+    const canPackSemiPlanar: boolean = !transparentAlpha && width % 4 === 0
+    const rawMaxTextureSize: unknown = gl.getParameter(gl.MAX_TEXTURE_SIZE)
+    const maxTextureSize: number =
+      typeof rawMaxTextureSize === 'number' && rawMaxTextureSize > 0 ? rawMaxTextureSize : 8192
+
+    let chosenFormat: 'nv12' | 'nv16' | 'yuv444p' | 'rgba'
+    if (transparentAlpha || requestedChroma === '444') {
+      chosenFormat = 'rgba'
+    } else if (requestedChroma === '444p' && canPackSemiPlanar && layoutIsFullStage) {
+      // 平面 4:4:4 只在满舞台下启用（带信箱的通用三平面着色器未实现）；
+      // 退化到 RGBA 时画质等价，只是多传字节并在后端多一次格式转换。
+      chosenFormat = 'yuv444p'
+    } else if (requestedChroma === '422' && canPackSemiPlanar) {
+      chosenFormat = 'nv16'
+    } else if (canPackSemiPlanar && height % 2 === 0) {
+      chosenFormat = 'nv12'
+    } else {
+      chosenFormat = 'rgba'
+    }
+
+    const fitsMaxTexture = (format: 'nv12' | 'nv16' | 'yuv444p' | 'rgba'): boolean => {
+      const candidateWidth: number = format === 'rgba' ? width : width / 4
+      const candidateHeight: number =
+        format === 'rgba'
+          ? height
+          : format === 'nv12'
+            ? height + height / 2
+            : format === 'yuv444p'
+              ? height * 3
+              : height * 2
+      return candidateWidth <= maxTextureSize && candidateHeight <= maxTextureSize
+    }
+
+    if (!fitsMaxTexture(chosenFormat)) {
+      if (fitsMaxTexture('rgba')) {
+        chosenFormat = 'rgba'
+      } else if (chosenFormat === 'yuv444p' && canPackSemiPlanar && fitsMaxTexture('nv16')) {
+        chosenFormat = 'nv16'
+      } else if (canPackSemiPlanar && height % 2 === 0 && fitsMaxTexture('nv12')) {
+        chosenFormat = 'nv12'
+      }
+    }
+
+    this.pixelFormat = chosenFormat
+    this.fboWidth = this.pixelFormat === 'rgba' ? width : width / 4
+    this.fboHeight =
+      this.pixelFormat === 'rgba'
+        ? height
+        : this.pixelFormat === 'nv12'
+          ? height + height / 2
+          : this.pixelFormat === 'yuv444p'
+            ? height * 3
+            : height * 2
+    this.frameBytes =
+      this.pixelFormat === 'rgba'
+        ? width * height * 4
+        : this.pixelFormat === 'nv12'
+          ? (width * height * 3) / 2
+          : this.pixelFormat === 'yuv444p'
+            ? width * height * 3
+            : width * height * 2
+    this.batchGroupFrames = computeOptimalPboGroupFrames(this.frameBytes)
+    const baseSlotCount: number = computeOptimalPboSlotCount(this.frameBytes)
+    const inFlightBatches: number = Math.max(2, Math.ceil(baseSlotCount / this.batchGroupFrames))
+    this.pboSlotCount = inFlightBatches * this.batchGroupFrames
+
     const isFullStage: boolean = layoutIsFullStage
 
     if (this.pixelFormat !== 'rgba' && isFullStage) {
@@ -455,6 +486,10 @@ export class GlFramePacker {
           ? YUV444_CHROMA_FRAGMENT_SHADER_SOURCE
           : NV12_UV_FRAGMENT_SHADER_SOURCE
       )
+      this.uvChromaChannelLocation =
+        this.pixelFormat === 'yuv444p'
+          ? gl.getUniformLocation(this.uvProgram, 'uChromaChannel')
+          : null
       const stepX: number = 1 / this.width
       const flipFlag: number = this.flipTextureY ? 1 : 0
       for (const prog of [this.program, this.uvProgram]) {
@@ -468,6 +503,7 @@ export class GlFramePacker {
         this.pixelFormat === 'rgba' ? RGBA_FRAGMENT_SHADER_SOURCE : NV12_FRAGMENT_SHADER_SOURCE
       this.program = createShaderProgram(gl, VERTEX_SHADER_SOURCE, fragSource)
       this.uvProgram = null
+      this.uvChromaChannelLocation = null
       gl.useProgram(this.program)
       gl.uniform1i(gl.getUniformLocation(this.program, 'uSource'), 0)
       gl.uniform4i(
@@ -709,10 +745,10 @@ export class GlFramePacker {
 
       if (this.pixelFormat === 'yuv444p') {
         // 平面 4:4:4：U、V 各自占一个全高平面，用 uChromaChannel 复用同一个着色器。
-        for (let channel = 0; channel < 2; channel += 1) {
+        gl.useProgram(this.uvProgram)
+        for (let channel: number = 0; channel < 2; channel += 1) {
           gl.viewport(0, this.height * (1 + channel), this.fboWidth, this.height)
-          gl.useProgram(this.uvProgram)
-          gl.uniform1i(gl.getUniformLocation(this.uvProgram, 'uChromaChannel'), channel)
+          gl.uniform1i(this.uvChromaChannelLocation, channel)
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
         }
       } else {

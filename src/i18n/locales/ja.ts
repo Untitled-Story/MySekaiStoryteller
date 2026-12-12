@@ -744,7 +744,7 @@ export const ja: typeof en = {
     renderQualityBalanced: 'バランス（4:2:2）',
     renderQualityQuality: '品質優先（4:4:4、可逆）',
     transparentAlpha: '背景を透過（アルファチャンネル保持）',
-    transparentAlphaHint: '透過背景は WebM (VP9/AV1) または MOV (ProRes) のみ対応しています。',
+    transparentAlphaHint: '透過背景は WebM (VP9) または MOV (ProRes) のみ対応しています。',
     codecH264: 'H.264 (AVC)',
     codecHevc: 'H.265 (HEVC)',
     codecVp9: 'VP9',

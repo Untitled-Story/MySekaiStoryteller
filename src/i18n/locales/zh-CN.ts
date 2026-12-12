@@ -713,7 +713,7 @@ export const zhCN = {
     renderQualityBalanced: '均衡（4:2:2）',
     renderQualityQuality: '质量优先（4:4:4，无损）',
     transparentAlpha: '保留透明通道',
-    transparentAlphaHint: '仅 WebM (VP9/AV1) 与 MOV (ProRes) 支持导出透明背景视频。',
+    transparentAlphaHint: '仅 WebM (VP9) 与 MOV (ProRes) 支持导出透明背景视频。',
     codecH264: 'H.264 (AVC)',
     codecHevc: 'H.265 (HEVC)',
     codecVp9: 'VP9',
