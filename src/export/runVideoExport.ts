@@ -34,7 +34,8 @@ import {
   createWebCodecsPipeline,
   isWebKitBrowser,
   probeWebCodecsSupport,
-  type WebCodecsPipeline
+  type WebCodecsPipeline,
+  type WebCodecsSupportStatus
 } from './webCodecsBackend'
 import type {
   ExportAudioEvent,
@@ -131,17 +132,23 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
   const progressIntervalMs: number = softwareWebGL || mobileRuntime ? 400 : 100
   const uiYieldIntervalMs: number = softwareWebGL || mobileRuntime ? 250 : 64
   let runtime: StoryRuntime | null = null
+  let speechCoordinator: OfflineSpeechCoordinator | null = null
   let preloadedModels: StoryModelInstance[] | null = null
   let effectLibrary: StoryEffectLibrary | null = null
   let pipeline: ExportPipeline | null = null
   let renderTarget: RenderTexture | null = null
-  const yieldScheduler: BackgroundYieldScheduler = createBackgroundYieldScheduler()
-  const releaseWebLock: () => void = acquireExportWebLock()
-  const releaseWakeLock: () => Promise<void> = await acquireScreenWakeLock()
-  const restoreTickers: () => void = suspendInteractivePixiTickers()
+  let yieldScheduler: BackgroundYieldScheduler | null = null
+  let releaseWebLock: (() => void) | null = null
+  let releaseWakeLock: (() => Promise<void>) | null = null
+  let restoreTickers: (() => void) | null = null
 
   try {
-    await ensureSekaiLive2DReady()
+    yieldScheduler = createBackgroundYieldScheduler()
+    releaseWebLock = acquireExportWebLock()
+    releaseWakeLock = await acquireScreenWakeLock()
+    restoreTickers = suspendInteractivePixiTickers()
+
+    await ensureSekaiLive2DReady(config.memorySizeMb)
     await app.init({
       width: layout.logicalWidth,
       height: layout.logicalHeight,
@@ -169,7 +176,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       StoryEffectLibrary
     ] = await Promise.all([
       loadPlaybackFontFamily(settings, dataPath),
-      decodeProjectVoices(projectPath, assets),
+      decodeProjectVoices(projectPath, assets, referencedVoices),
       preloadStoryModels({
         app,
         dataPath,
@@ -205,7 +212,6 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       Math.ceil((estimatedDurationMs / 1000) * config.fps)
     )
 
-    let speechCoordinator: OfflineSpeechCoordinator | null = null
     runtime = createStoryRuntime({
       app,
       dataPath,
@@ -225,15 +231,15 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     preloadedModels = null
     effectLibrary = null
 
-    const clock = runtime.clock
-    const scene = runtime.scene
+    const clock: StoryRuntime['clock'] = runtime.clock
+    const scene: StoryRuntime['scene'] = runtime.scene
     speechCoordinator = new OfflineSpeechCoordinator(
       decodedVoices,
       (): number => clock.elapsedTimeMs
     )
 
     if (resolvedEngine === 'webcodecs') {
-      const support = await probeWebCodecsSupport(config, hasAudioTrack)
+      const support: WebCodecsSupportStatus = await probeWebCodecsSupport(config, hasAudioTrack)
       pipeline = await createWebCodecsPipeline({
         config,
         appCanvas: app.canvas,
@@ -313,10 +319,17 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     const subSteps: readonly number[] = splitSubStepDeltas(frameDurationMs)
     const attachedModels: readonly StoryModelInstance[] = Array.from(runtime.models.values())
     const isFinished = (): boolean => storyFinished
+    const hasPendingTimeTasks = (): boolean =>
+      clock.activeTaskCount > 0 || (speechCoordinator?.activeCount ?? 0) > 0
     const clearColor: [number, number, number, number] = config.transparentAlpha
       ? [0, 0, 0, 0]
       : [0, 0, 0, 1]
-    const renderOptions = renderTarget
+    const renderOptions: {
+      container: Application['stage']
+      target: RenderTexture
+      clear: boolean
+      clearColor: [number, number, number, number]
+    } | null = renderTarget
       ? {
           container: app.stage,
           target: renderTarget,
@@ -325,7 +338,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         }
       : null
 
-    await settleDispatcher(clock, isFinished, yieldScheduler, signal)
+    await settleDispatcher(hasPendingTimeTasks, isFinished, yieldScheduler, signal)
     await scene.waitForVisualEffectsReady()
     stepAttachedModels(attachedModels, 0)
 
@@ -383,10 +396,10 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         throwIfAborted(signal)
         if (storyError) throw storyError
 
-        speechCoordinator.updateAt(clock.elapsedTimeMs)
         const taskCompleted: boolean = clock.step(subMs)
-        if (taskCompleted || clock.activeTaskCount === 0) {
-          await settleDispatcher(clock, isFinished, yieldScheduler, signal)
+        const speechCompleted: boolean = speechCoordinator.updateAt(clock.elapsedTimeMs)
+        if (taskCompleted || speechCompleted || !hasPendingTimeTasks()) {
+          await settleDispatcher(hasPendingTimeTasks, isFinished, yieldScheduler, signal)
           if (storyError) throw storyError
         }
 
@@ -467,6 +480,10 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     }
     throw error
   } finally {
+    if (speechCoordinator && runtime) {
+      speechCoordinator.finalizeAll(runtime.clock.elapsedTimeMs)
+      speechCoordinator = null
+    }
     if (pipeline) {
       await pipeline.abort().catch((): void => undefined)
     }
@@ -495,10 +512,10 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     } catch {
       // Ignore cleanup errors if init failed partway
     }
-    yieldScheduler.dispose()
-    releaseWebLock()
-    restoreTickers()
-    await releaseWakeLock()
+    yieldScheduler?.dispose()
+    releaseWebLock?.()
+    restoreTickers?.()
+    await releaseWakeLock?.()
   }
 }
 
@@ -651,14 +668,14 @@ async function preloadReferencedMotions(
 }
 
 async function settleDispatcher(
-  clock: StoryRuntime['clock'],
+  hasPendingTimeTasks: () => boolean,
   isFinished: () => boolean,
   yieldScheduler: BackgroundYieldScheduler,
   signal?: AbortSignal
 ): Promise<void> {
   await flushMicrotasks(2)
   let zeroTaskYields: number = 0
-  while (!isFinished() && clock.activeTaskCount === 0 && zeroTaskYields < 5000) {
+  while (!isFinished() && !hasPendingTimeTasks() && zeroTaskYields < 5000) {
     throwIfAborted(signal)
     if (zeroTaskYields < 4) {
       await yieldScheduler.yieldImmediate()

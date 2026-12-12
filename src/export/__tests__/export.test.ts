@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { computeMouthOpenFromSamples, encodeAudioBufferToWav } from '../audioTimeline'
+import {
+  OfflineSpeechCoordinator,
+  computeMouthOpenFromSamples,
+  encodeAudioBufferToWav
+} from '../audioTimeline'
 import { estimateStoryDurationMs } from '../durationEstimator'
 import {
   computeOptimalPboGroupFrames,
@@ -212,4 +216,50 @@ test('estimateStoryDurationMs accounts for talk UI open, voice duration, paralle
   // Parallel: max(HideTalk 200, FadeOut 200 + 800) = 1000
   // Total: 3200ms
   assert.equal(estimateStoryDurationMs(story, voices), 3200)
+})
+
+test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and re-asserts lip-sync', async () => {
+  let elapsedMs: number = 0
+  const samples = new Float32Array(48000).fill(0.25)
+  const mockBuffer = {
+    numberOfChannels: 1,
+    length: samples.length,
+    sampleRate: 48000,
+    duration: 1.0,
+    getChannelData: (): Float32Array => samples
+  } as unknown as AudioBuffer
+
+  const motionManager: { currentAudio?: unknown; mouthSync?: () => number } = {}
+  const mockModel = { internalModel: { lipSync: false, motionManager } } as never
+
+  const coordinator = new OfflineSpeechCoordinator(
+    new Map([['v1', mockBuffer]]),
+    (): number => elapsedMs
+  )
+  assert.equal(coordinator.activeCount, 0)
+
+  let resolved: boolean = false
+  const speakPromise = coordinator
+    .speak({ model: mockModel, modelKey: 'm1', voiceKey: 'v1', voiceUrl: 'mss://v1' })
+    .then((): void => {
+      resolved = true
+    })
+
+  assert.equal(coordinator.activeCount, 1)
+  assert.equal(typeof (motionManager.currentAudio as { pause?: unknown })?.pause, 'function')
+
+  // Simulate a concurrent Motion clearing currentAudio
+  motionManager.currentAudio = undefined
+  elapsedMs = 500
+  assert.equal(coordinator.updateAt(elapsedMs), false)
+  assert.equal(coordinator.activeCount, 1)
+  assert.ok(motionManager.currentAudio !== undefined)
+  assert.ok((motionManager.mouthSync?.() ?? 0) > 0)
+
+  // Advance to speech end
+  elapsedMs = 1000
+  assert.equal(coordinator.updateAt(elapsedMs), true)
+  assert.equal(coordinator.activeCount, 0)
+  await speakPromise
+  assert.equal(resolved, true)
 })

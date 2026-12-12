@@ -20,6 +20,13 @@ type InternalModelWithLipSync = {
   motionManager?: MotionManagerLike
 }
 
+type DummyAudioToken = {
+  pause(): void
+  destroy(): void
+  currentTime: number
+  duration: number
+}
+
 type ActiveSpeech = {
   modelKey: string
   internalModel?: InternalModelWithLipSync
@@ -67,30 +74,30 @@ export function computeMouthOpenFromSamples(
 
 export async function decodeProjectVoices(
   projectPath: string,
-  assets: ProjectAssets
+  assets: ProjectAssets,
+  referencedVoices?: ReadonlySet<string>
 ): Promise<Map<string, AudioBuffer>> {
-  const voiceEntries: readonly [string, { path: string }][] = Object.entries(assets.voices)
+  const voiceEntries: readonly [string, { path: string }][] = Object.entries(assets.voices).filter(
+    ([voiceKey]: readonly [string, { path: string }]): boolean =>
+      !referencedVoices || referencedVoices.has(voiceKey)
+  )
   const result: Map<string, AudioBuffer> = new Map<string, AudioBuffer>()
   if (voiceEntries.length === 0) return result
 
-  const audioCtx: AudioContext = new AudioContext({ sampleRate: EXPORT_AUDIO_SAMPLE_RATE })
-  try {
-    await Promise.all(
-      voiceEntries.map(async ([voiceKey]: readonly [string, { path: string }]): Promise<void> => {
-        const resolved = resolveVoiceUrl(projectPath, assets, voiceKey)
-        const response: Response = await fetch(resolved.url)
-        if (!response.ok) {
-          throw new Error(`Failed to load voice asset (${voiceKey}): HTTP ${response.status}`)
-        }
-        const arrayBuffer: ArrayBuffer = await response.arrayBuffer()
-        const decoded: AudioBuffer = await audioCtx.decodeAudioData(arrayBuffer)
-        result.set(voiceKey, decoded)
-      })
-    )
-    return result
-  } finally {
-    await audioCtx.close().catch((): void => undefined)
-  }
+  const decodeCtx: OfflineAudioContext = new OfflineAudioContext(2, 1, EXPORT_AUDIO_SAMPLE_RATE)
+  await Promise.all(
+    voiceEntries.map(async ([voiceKey]: readonly [string, { path: string }]): Promise<void> => {
+      const resolved: { url: string } = resolveVoiceUrl(projectPath, assets, voiceKey)
+      const response: Response = await fetch(resolved.url)
+      if (!response.ok) {
+        throw new Error(`Failed to load voice asset (${voiceKey}): HTTP ${response.status}`)
+      }
+      const arrayBuffer: ArrayBuffer = await response.arrayBuffer()
+      const decoded: AudioBuffer = await decodeCtx.decodeAudioData(arrayBuffer)
+      result.set(voiceKey, decoded)
+    })
+  )
+  return result
 }
 
 export class OfflineSpeechCoordinator {
@@ -98,11 +105,20 @@ export class OfflineSpeechCoordinator {
   private readonly activeByModel: Map<string, ActiveSpeech> = new Map<string, ActiveSpeech>()
   private readonly events: ExportAudioEvent[] = []
   private readonly getElapsedTimeMs: () => number
-  private readonly dummyAudioToken: object = {}
+  private readonly dummyAudioToken: DummyAudioToken = {
+    pause(): void {},
+    destroy(): void {},
+    currentTime: 0,
+    duration: 0
+  }
 
   constructor(decodedVoices: ReadonlyMap<string, AudioBuffer>, getElapsedTimeMs: () => number) {
     this.decodedVoices = decodedVoices
     this.getElapsedTimeMs = getElapsedTimeMs
+  }
+
+  get activeCount(): number {
+    return this.activeByModel.size
   }
 
   speak(context: StorySpeakContext): Promise<void> {
@@ -164,11 +180,13 @@ export class OfflineSpeechCoordinator {
     })
   }
 
-  updateAt(elapsedMs: number): void {
+  updateAt(elapsedMs: number): boolean {
+    let anySettled: boolean = false
     for (const speech of [...this.activeByModel.values()]) {
       const localMs: number = elapsedMs - speech.startMs
       if (localMs >= speech.durationMs) {
         this.finishSpeech(speech, elapsedMs)
+        anySettled = true
         continue
       }
 
@@ -178,7 +196,15 @@ export class OfflineSpeechCoordinator {
         speech.buffer.sampleRate,
         localMs / 1000
       )
+
+      // Re-assert lip-sync bindings in case a concurrent Motion cleared currentAudio.
+      const motionManager: MotionManagerLike | undefined = speech.internalModel?.motionManager
+      if (motionManager && motionManager.currentAudio !== this.dummyAudioToken) {
+        motionManager.currentAudio = this.dummyAudioToken
+        motionManager.mouthSync = (): number => speech.currentLipValue
+      }
     }
+    return anySettled
   }
 
   finalizeAll(totalElapsedMs: number): readonly ExportAudioEvent[] {
