@@ -534,9 +534,9 @@ export const VideoExportDialog = memo(function VideoExportDialog({
       destination = await save({
         title: t('videoExport.saveTitle'),
         defaultPath: `${loadedProject.projectName}.${finalConfig.container}`,
-        filters: mobileRuntime
-          ? [filter, { name: t('common.allFiles'), extensions: ['*/*'] }]
-          : [filter]
+        // No wildcard fallback filter here: on Android the save dialog then never hands its result back, and
+        // the export waits on "choosing a destination" with a grey button.
+        filters: [filter]
       })
     } catch {
       exportStartingRef.current = false
@@ -741,7 +741,7 @@ export const VideoExportDialog = memo(function VideoExportDialog({
             <span>{projectLoadError}</span>
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-5">
             {/* Resolution Presets */}
             <div className="space-y-2">
               <div className="text-sm font-medium">{t('videoExport.resolution')}</div>

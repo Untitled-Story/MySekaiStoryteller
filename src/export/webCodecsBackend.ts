@@ -16,6 +16,7 @@ import {
   startExportSession,
   writeExportChunk
 } from './exportApi'
+import { logger } from '../lib/logger'
 import { isMobileRuntime } from '../lib/platform'
 import {
   CONTAINER_AUDIO_CODECS,
@@ -385,16 +386,26 @@ export async function createWebCodecsPipeline(params: {
           throw new DOMException('Video export cancelled', 'AbortError')
         }
       }
+      const finalizeStartPerf: number = performance.now()
+      const markStep = (step: string): void => {
+        logger.info('export.finalize_step', {
+          step,
+          elapsedMs: Math.round(performance.now() - finalizeStartPerf)
+        })
+      }
       try {
         throwIfCancelled()
+        markStep('start')
         if (audioSource) {
           const targetAudioBuffer: AudioBuffer = audioBuffer ?? createSilentAudioBuffer(48000, 480)
           await audioSource.add(targetAudioBuffer)
           audioSource.close()
+          markStep('audioEncoded')
         }
         throwIfCancelled()
         videoSource.close()
         await output.finalize()
+        markStep('outputFinalized')
         throwIfCancelled()
         // Notify before locking `closed` so a throwing callback still cleans up the session.
         options?.onCommitting?.()
