@@ -17,7 +17,6 @@ import {
 } from '@/story'
 import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { isMobileRuntime } from '@/lib/platform'
-import { installPixiWebGLStateCache, isSoftwareWebGLRenderer } from '@/lib/glStateCache'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
 import { suspendInteractivePixiTickers } from '@/lib/pixiTickerControl'
 import type { SnippetData, StoryData } from '@/story/schema'
@@ -150,7 +149,6 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       background: '#000000',
       backgroundAlpha: config.transparentAlpha ? 0 : 1
     })
-    installPixiWebGLStateCache(app.renderer)
     app.ticker.stop()
     app.ticker.autoStart = false
 
@@ -712,4 +710,57 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new StoryAbortError('Video export aborted')
   }
+}
+
+const SOFTWARE_RENDERER_PATTERN: RegExp =
+  /swiftshader|llvmpipe|softpipe|microsoft basic render|software/i
+
+let cachedIsSoftwareWebGL: boolean | null = null
+
+function isSoftwareWebGLRenderer(): boolean {
+  if (cachedIsSoftwareWebGL !== null) {
+    return cachedIsSoftwareWebGL
+  }
+  if (typeof document === 'undefined') {
+    cachedIsSoftwareWebGL = false
+    return false
+  }
+
+  let detected: boolean = false
+  try {
+    const canvas: HTMLCanvasElement = document.createElement('canvas')
+    canvas.width = 1
+    canvas.height = 1
+    const gl: WebGLRenderingContext | WebGL2RenderingContext | null =
+      (canvas.getContext('webgl2', {
+        failIfMajorPerformanceCaveat: false
+      }) as WebGL2RenderingContext | null) ??
+      (canvas.getContext('webgl', {
+        failIfMajorPerformanceCaveat: false
+      }) as WebGLRenderingContext | null)
+
+    if (gl) {
+      const debugExt: { UNMASKED_RENDERER_WEBGL: number } | null = gl.getExtension(
+        'WEBGL_debug_renderer_info'
+      ) as { UNMASKED_RENDERER_WEBGL: number } | null
+      const unmaskedRenderer: unknown = debugExt
+        ? gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL)
+        : null
+      const renderer: unknown = unmaskedRenderer ?? gl.getParameter(gl.RENDERER)
+      if (typeof renderer === 'string' && SOFTWARE_RENDERER_PATTERN.test(renderer)) {
+        detected = true
+      }
+      const loseExt: { loseContext: () => void } | null = gl.getExtension('WEBGL_lose_context') as {
+        loseContext: () => void
+      } | null
+      loseExt?.loseContext()
+    }
+    canvas.width = 0
+    canvas.height = 0
+  } catch {
+    detected = false
+  }
+
+  cachedIsSoftwareWebGL = detected
+  return detected
 }

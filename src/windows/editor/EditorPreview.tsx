@@ -7,7 +7,6 @@ import { cn } from '@/lib/style'
 import { ExtensionSlot } from '@/extensions'
 import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { describeError as describeLogError, logger } from '@/lib/logger'
-import { installPixiWebGLStateCache } from '@/lib/glStateCache'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
 import { registerInteractivePixiApp } from '@/lib/pixiTickerControl'
 import type { ModelRegistry } from '@/modelRegistry/schema'
@@ -176,7 +175,6 @@ export function EditorPreview({
           resolution: resolveRenderPrecision(input.settings?.playback?.renderPrecision),
           backgroundAlpha: 0
         })
-        installPixiWebGLStateCache(previewApp.renderer)
         unregisterApp = registerInteractivePixiApp(previewApp)
         appInitialized = true
         if (disposed) return

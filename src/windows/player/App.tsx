@@ -14,7 +14,6 @@ import {
 import { closePlayerWindow } from '@/windows/api'
 import { useWindowProjectName } from '@/windows/useWindowProjectName'
 import { cn } from '@/lib/style'
-import { installPixiWebGLStateCache } from '@/lib/glStateCache'
 import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
 import { registerInteractivePixiApp } from '@/lib/pixiTickerControl'
@@ -352,7 +351,6 @@ export default function App({
         resolution: resolveRenderPrecision(currentStoryInput.settings),
         backgroundAlpha: 0
       })
-      installPixiWebGLStateCache(playerApp.renderer)
       unregisterApp = registerInteractivePixiApp(playerApp)
 
       appInitialized = true
