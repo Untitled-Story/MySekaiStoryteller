@@ -45,7 +45,7 @@ Get the latest release from [GitHub Releases](https://github.com/Untitled-Story/
 
 ## Development
 
-Requirements: Node.js 22, pnpm 10, Rust, and the [Tauri v2 system dependencies](https://v2.tauri.app/start/prerequisites/) for your platform.
+Requirements: Node.js 22.15+, pnpm 10, Rust, and the [Tauri v2 system dependencies](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
 pnpm install
@@ -55,6 +55,7 @@ pnpm tauri dev
 Common checks:
 
 ```bash
+pnpm test
 pnpm typecheck
 pnpm lint
 pnpm build
