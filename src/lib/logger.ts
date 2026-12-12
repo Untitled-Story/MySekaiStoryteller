@@ -140,7 +140,8 @@ function handleUnhandledRejection(event: PromiseRejectionEvent): void {
 }
 
 function writeLog(level: FrontendLogLevel, event: string, details?: LogDetails): void {
-  // The backend drops debug entries in release builds, so skip the IPC round trip that would carry them.
+  // Debug entries are only kept under the Vite dev server. Built apps log at Info or above, so skip the IPC
+  // round trip that would carry them.
   if (level === 'debug' && !import.meta.env.DEV) return
   const message: string = serializeRecord(level, event, details)
   if (!pluginAvailable) {

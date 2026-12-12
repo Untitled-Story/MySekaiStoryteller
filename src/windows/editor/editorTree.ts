@@ -183,7 +183,10 @@ function findTreeNodeAtPath(
   let index: Map<string, FlatTreeNode> | undefined = nodesByPathCache.get(nodes)
   if (!index) {
     index = new Map<string, FlatTreeNode>()
-    for (const candidate of nodes) index.set(candidate.path.join('.'), candidate)
+    for (const candidate of nodes) {
+      const key: string = candidate.path.join('.')
+      if (!index.has(key)) index.set(key, candidate)
+    }
     nodesByPathCache.set(nodes, index)
   }
   return index.get(path.join('.'))
