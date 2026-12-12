@@ -17,7 +17,12 @@ import {
   writeExportChunk
 } from './exportApi'
 import { isMobileRuntime } from '../lib/platform'
-import { computeStageFitLayout, computeWebCodecsString, type StageFitLayout } from './presets'
+import {
+  CONTAINER_AUDIO_CODECS,
+  computeStageFitLayout,
+  computeWebCodecsCandidates,
+  type StageFitLayout
+} from './presets'
 import type {
   ExportAudioCodec,
   ExportVideoCodec,
@@ -30,6 +35,7 @@ export type WebCodecsSupportStatus = {
   supported: boolean
   reason?: string
   codecString?: string
+  resolvedAudioCodec?: ExportAudioCodec
   hardwareAcceleration: 'prefer-hardware' | 'no-preference'
   latencyMode?: 'quality' | 'realtime'
 }
@@ -79,11 +85,7 @@ export async function probeWebCodecsSupport(
   config: VideoExportConfig,
   hasAudioTrack: boolean
 ): Promise<WebCodecsSupportStatus> {
-  if (
-    typeof VideoEncoder === 'undefined' ||
-    typeof VideoFrame === 'undefined' ||
-    (hasAudioTrack && typeof AudioEncoder === 'undefined' && config.audioCodec !== 'pcm_s16le')
-  ) {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
     return {
       supported: false,
       reason: 'WebCodecs API unavailable in current webview',
@@ -100,14 +102,14 @@ export async function probeWebCodecsSupport(
     }
   }
 
-  const codecString: string | undefined = computeWebCodecsString(
+  const codecCandidates: readonly string[] = computeWebCodecsCandidates(
     config.videoCodec,
     config.width,
     config.height,
     config.fps,
     isWebKitBrowser()
   )
-  if (!codecString) {
+  if (codecCandidates.length === 0) {
     return {
       supported: false,
       reason: `Unsupported WebCodecs codec ${config.videoCodec}`,
@@ -119,34 +121,41 @@ export async function probeWebCodecsSupport(
     ? ['prefer-hardware', 'no-preference']
     : ['no-preference']
 
+  let selectedCodecString: string | null = null
   let selectedAccel: 'prefer-hardware' | 'no-preference' | null = null
   let selectedLatencyMode: 'quality' | 'realtime' | undefined = undefined
   const mobileRuntime: boolean = isMobileRuntime()
-  for (const hardwareAcceleration of accelCandidates) {
-    const preferredLatency: 'realtime' | undefined =
-      mobileRuntime || hardwareAcceleration === 'no-preference' ? 'realtime' : undefined
-    const latencyCandidates: readonly ('realtime' | undefined)[] = preferredLatency
-      ? ['realtime', undefined]
-      : [undefined]
-    for (const latencyMode of latencyCandidates) {
-      try {
-        const support: VideoEncoderSupport = await VideoEncoder.isConfigSupported({
-          codec: codecString,
-          width: config.width,
-          height: config.height,
-          framerate: config.fps,
-          bitrate: Math.round(config.bitrateMbps * 1_000_000),
-          hardwareAcceleration,
-          ...(latencyMode ? { latencyMode } : {}),
-          alpha: config.transparentAlpha ? 'keep' : 'discard'
-        })
-        if (support.supported) {
-          selectedAccel = hardwareAcceleration
-          selectedLatencyMode = latencyMode
-          break
+  for (const codecString of codecCandidates) {
+    for (const hardwareAcceleration of accelCandidates) {
+      const preferredLatency: 'realtime' | undefined =
+        mobileRuntime || hardwareAcceleration === 'no-preference' ? 'realtime' : undefined
+      const latencyCandidates: readonly ('realtime' | undefined)[] = preferredLatency
+        ? ['realtime', undefined]
+        : [undefined]
+      for (const latencyMode of latencyCandidates) {
+        try {
+          const support: VideoEncoderSupport = await VideoEncoder.isConfigSupported({
+            codec: codecString,
+            width: config.width,
+            height: config.height,
+            framerate: config.fps,
+            bitrate: Math.round(config.bitrateMbps * 1_000_000),
+            hardwareAcceleration,
+            ...(latencyMode ? { latencyMode } : {}),
+            alpha: config.transparentAlpha ? 'keep' : 'discard'
+          })
+          if (support.supported) {
+            selectedCodecString = codecString
+            selectedAccel = hardwareAcceleration
+            selectedLatencyMode = latencyMode
+            break
+          }
+        } catch {
+          // Try next configuration candidate
         }
-      } catch {
-        // Try next configuration candidate
+      }
+      if (selectedAccel) {
+        break
       }
     }
     if (selectedAccel) {
@@ -154,45 +163,67 @@ export async function probeWebCodecsSupport(
     }
   }
 
-  if (!selectedAccel) {
+  if (!selectedAccel || !selectedCodecString) {
     return {
       supported: false,
-      reason: `WebCodecs video configuration unsupported (${codecString}, ${config.width}x${config.height}@${config.fps})`,
-      codecString,
+      reason: `WebCodecs video configuration unsupported (${codecCandidates[0]}, ${config.width}x${config.height}@${config.fps})`,
+      codecString: codecCandidates[0],
       hardwareAcceleration: 'no-preference'
     }
   }
 
-  if (hasAudioTrack && config.audioCodec !== 'pcm_s16le') {
-    const audioCodecString: string = config.audioCodec === 'aac' ? 'mp4a.40.2' : 'opus'
-    try {
-      const audioSupport: AudioEncoderSupport = await AudioEncoder.isConfigSupported({
-        codec: audioCodecString,
-        sampleRate: 48000,
-        numberOfChannels: 2,
-        bitrate: 192_000
-      })
-      if (!audioSupport.supported) {
-        return {
-          supported: false,
-          reason: `WebCodecs audio codec unsupported (${audioCodecString})`,
-          codecString,
-          hardwareAcceleration: selectedAccel
-        }
+  let resolvedAudioCodec: ExportAudioCodec = config.audioCodec
+  if (hasAudioTrack) {
+    const allowedContainerAudio: readonly ExportAudioCodec[] =
+      CONTAINER_AUDIO_CODECS[config.container]
+    const audioCandidates: ExportAudioCodec[] = [
+      config.audioCodec,
+      ...allowedContainerAudio.filter(
+        (candidate: ExportAudioCodec): boolean => candidate !== config.audioCodec
+      )
+    ]
+
+    let supportedAudio: ExportAudioCodec | null = null
+    for (const candidate of audioCandidates) {
+      if (candidate === 'pcm_s16le') {
+        supportedAudio = candidate
+        break
       }
-    } catch {
+      if (typeof AudioEncoder === 'undefined') {
+        continue
+      }
+      const audioCodecString: string = candidate === 'aac' ? 'mp4a.40.2' : 'opus'
+      try {
+        const audioSupport: AudioEncoderSupport = await AudioEncoder.isConfigSupported({
+          codec: audioCodecString,
+          sampleRate: 48000,
+          numberOfChannels: 2,
+          bitrate: 192_000
+        })
+        if (audioSupport.supported) {
+          supportedAudio = candidate
+          break
+        }
+      } catch {
+        // Try next audio codec candidate allowed by the container
+      }
+    }
+
+    if (!supportedAudio) {
       return {
         supported: false,
-        reason: `WebCodecs audio codec check failed (${audioCodecString})`,
-        codecString,
+        reason: `WebCodecs audio codec unsupported (${audioCandidates.join(', ')})`,
+        codecString: selectedCodecString,
         hardwareAcceleration: selectedAccel
       }
     }
+    resolvedAudioCodec = supportedAudio
   }
 
   return {
     supported: true,
-    codecString,
+    codecString: selectedCodecString,
+    resolvedAudioCodec,
     hardwareAcceleration: selectedAccel,
     ...(selectedLatencyMode ? { latencyMode: selectedLatencyMode } : {})
   }
@@ -240,11 +271,12 @@ export async function createWebCodecsPipeline(params: {
     encodeCanvas = compositeCanvas
   }
 
+  const effectiveAudioCodec: ExportAudioCodec = support.resolvedAudioCodec ?? config.audioCodec
   const session = await startExportSession({
     mode: 'webcodecs',
     container: config.container,
     videoCodec: config.videoCodec,
-    audioCodec: config.audioCodec,
+    audioCodec: effectiveAudioCodec,
     pixelFormat: 'encoded',
     width: config.width,
     height: config.height,
@@ -285,7 +317,7 @@ export async function createWebCodecsPipeline(params: {
   output.addVideoTrack(videoSource, { frameRate: config.fps })
 
   let audioSource: AudioBufferSource | null = null
-  const audioCodec: AudioCodec = mapAudioCodec(config.audioCodec)
+  const audioCodec: AudioCodec = mapAudioCodec(effectiveAudioCodec)
   if (hasAudioTrack) {
     audioSource = new AudioBufferSource(
       audioCodec === 'pcm-s16' ? { codec: audioCodec } : { codec: audioCodec, bitrate: 192_000 }

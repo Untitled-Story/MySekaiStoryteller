@@ -118,7 +118,7 @@ export function VideoExportDialog({
 
   const [config, setConfig] = useState<VideoExportConfig>(
     (): VideoExportConfig =>
-      createDefaultExportConfig(projectData?.settings?.playback.memorySizeMb ?? 512)
+      createDefaultExportConfig(projectData?.settings?.playback.memorySizeMb ?? 512, mobileRuntime)
   )
   const [widthText, setWidthText] = useState<string>((): string => String(config.width))
   const [heightText, setHeightText] = useState<string>((): string => String(config.height))
@@ -516,8 +516,29 @@ export function VideoExportDialog({
     : supportsFineChroma
       ? (config.renderQuality ?? 'quality')
       : 'speed'
-  const allowedVideoCodecs: readonly ExportVideoCodec[] = CONTAINER_VIDEO_CODECS[config.container]
+  const allowedVideoCodecs: readonly ExportVideoCodec[] = useMemo(
+    (): readonly ExportVideoCodec[] =>
+      mobileRuntime
+        ? CONTAINER_VIDEO_CODECS[config.container].filter(
+            (codec: ExportVideoCodec): boolean => codec !== 'prores'
+          )
+        : CONTAINER_VIDEO_CODECS[config.container],
+    [config.container, mobileRuntime]
+  )
   const allowedAudioCodecs: readonly ExportAudioCodec[] = CONTAINER_AUDIO_CODECS[config.container]
+
+  useEffect((): void => {
+    if (!allowedVideoCodecs.includes(config.videoCodec) && allowedVideoCodecs.length > 0) {
+      const fallbackCodec: ExportVideoCodec = allowedVideoCodecs[0]
+      setConfig(
+        (prev: VideoExportConfig): VideoExportConfig => ({
+          ...prev,
+          videoCodec: fallbackCodec,
+          transparentAlpha: prev.container === 'webm' ? prev.transparentAlpha : false
+        })
+      )
+    }
+  }, [allowedVideoCodecs, config.videoCodec])
 
   const progressPercent: number = useMemo((): number => {
     if (!progress) return 0

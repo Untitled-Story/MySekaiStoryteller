@@ -11,7 +11,9 @@ import {
 import {
   coerceCodecsForContainer,
   computeStageFitLayout,
+  computeWebCodecsCandidates,
   computeWebCodecsString,
+  createDefaultExportConfig,
   normalizeEvenDimension,
   splitSubStepDeltas
 } from '../presets'
@@ -53,6 +55,25 @@ test('computeWebCodecsString picks 4K 120fps levels without under-specifying', (
   assert.equal(computeWebCodecsString('h264', 1920, 1080, 60, true), 'avc1.42402a')
   assert.equal(computeWebCodecsString('vp9', 3840, 2160, 120, false), 'vp09.00.52.08')
   assert.equal(computeWebCodecsString('av1', 3840, 2160, 120, false), 'av01.0.14M.08')
+})
+
+test('computeWebCodecsCandidates provides H.264 profile fallbacks for mobile/hardware encoders', () => {
+  assert.deepEqual(computeWebCodecsCandidates('h264', 1920, 1080, 30, false), [
+    'avc1.640028',
+    'avc1.4d0028',
+    'avc1.42e028',
+    'avc1.420028'
+  ])
+  assert.deepEqual(computeWebCodecsCandidates('h264', 1920, 1080, 30, true), [
+    'avc1.424028',
+    'avc1.640028',
+    'avc1.4d0028'
+  ])
+})
+
+test('createDefaultExportConfig uses conservative 30fps default on mobile', () => {
+  assert.equal(createDefaultExportConfig(256, false).fps, 60)
+  assert.equal(createDefaultExportConfig(256, true).fps, 30)
 })
 
 test('splitSubStepDeltas subdivides low FPS frames under 16.67ms without drift', () => {

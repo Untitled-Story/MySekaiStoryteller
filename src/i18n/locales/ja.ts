@@ -804,7 +804,8 @@ export const ja: typeof en = {
     recheckFfmpeg: '再チェック',
     checkingFfmpeg: '確認中…',
     ffmpegCustomInvalid: '指定された FFmpeg パスは有効ではないか実行できません。',
-    ffmpegHwEncoders: 'ハードウェアエンコーダー: {{encoders}}'
+    ffmpegHwEncoders: 'ハードウェアエンコーダー: {{encoders}}',
+    mobileKeepForeground: '書き出し中はアプリをフォアグラウンドのままにしてください。'
   },
   extensions: {
     navGroupLabel: '拡張ページ',

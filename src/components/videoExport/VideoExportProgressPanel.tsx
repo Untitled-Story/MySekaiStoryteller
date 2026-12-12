@@ -76,6 +76,12 @@ export function VideoExportProgressPanel({
               </div>
             </div>
           )}
+
+          {mobileRuntime && isExporting && (
+            <div className="text-xs text-muted-foreground">
+              {t('videoExport.mobileKeepForeground')}
+            </div>
+          )}
         </div>
       )}
 

@@ -772,7 +772,8 @@ export const zhHK: LocaleShape = {
     recheckFfmpeg: '重新檢查',
     checkingFfmpeg: '檢查中…',
     ffmpegCustomInvalid: '指定的自訂 FFmpeg 路徑無效或無法執行。',
-    ffmpegHwEncoders: '可用硬體編碼器：{{encoders}}'
+    ffmpegHwEncoders: '可用硬體編碼器：{{encoders}}',
+    mobileKeepForeground: '匯出過程中請保持應用程式在前景執行並避免鎖定螢幕。'
   },
   extensions: {
     navGroupLabel: '擴充頁面',

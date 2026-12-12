@@ -769,7 +769,8 @@ export const zhCN = {
     recheckFfmpeg: '重新检测',
     checkingFfmpeg: '检测中…',
     ffmpegCustomInvalid: '指定的自定义 FFmpeg 路径不可用，请检查文件是否可执行。',
-    ffmpegHwEncoders: '可用硬件编码器：{{encoders}}'
+    ffmpegHwEncoders: '可用硬件编码器：{{encoders}}',
+    mobileKeepForeground: '导出过程中请保持应用在前台运行并避免锁屏。'
   },
   extensions: {
     navGroupLabel: '扩展页面',

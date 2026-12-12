@@ -135,6 +135,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
   let effectLibrary: StoryEffectLibrary | null = null
   let pipeline: ExportPipeline | null = null
   let renderTarget: RenderTexture | null = null
+  const releaseWakeLock: () => Promise<void> = await acquireScreenWakeLock()
   const restoreTickers: () => void = suspendInteractivePixiTickers()
 
   try {
@@ -493,6 +494,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       // Ignore cleanup errors if init failed partway
     }
     restoreTickers()
+    await releaseWakeLock()
   }
 }
 
@@ -501,8 +503,7 @@ async function selectExportEngine(
   hasAudioTrack: boolean,
   mobileRuntime: boolean
 ): Promise<'webcodecs' | 'ffmpeg'> {
-  const requiresFfmpegOnly: boolean =
-    config.videoCodec === 'prores' || config.audioCodec === 'pcm_s16le'
+  const requiresFfmpegOnly: boolean = config.videoCodec === 'prores'
 
   if (config.engineMode === 'ffmpeg') {
     if (mobileRuntime) {
@@ -712,6 +713,30 @@ function createMulberry32(seed: number): () => number {
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new StoryAbortError('Video export aborted')
+  }
+}
+
+async function acquireScreenWakeLock(): Promise<() => Promise<void>> {
+  if (typeof navigator === 'undefined') {
+    return async (): Promise<void> => undefined
+  }
+  const wakeLockApi = (
+    navigator as Navigator & {
+      wakeLock?: {
+        request: (type: 'screen') => Promise<{ release: () => Promise<void> }>
+      }
+    }
+  ).wakeLock
+  if (!wakeLockApi) {
+    return async (): Promise<void> => undefined
+  }
+  try {
+    const sentinel = await wakeLockApi.request('screen')
+    return async (): Promise<void> => {
+      await sentinel.release().catch((): void => undefined)
+    }
+  } catch {
+    return async (): Promise<void> => undefined
   }
 }
 

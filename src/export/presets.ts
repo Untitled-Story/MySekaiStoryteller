@@ -135,17 +135,21 @@ export function resolveChromaMode(
   return '444p'
 }
 
-export function createDefaultExportConfig(memorySizeMb: number): VideoExportConfig {
+export function createDefaultExportConfig(
+  memorySizeMb: number,
+  mobileRuntime: boolean = false
+): VideoExportConfig {
+  const defaultFps: number = mobileRuntime ? 30 : 60
   return {
     presetId: '1080p',
     width: 1920,
     height: 1080,
-    fps: 60,
+    fps: defaultFps,
     container: 'mp4',
     videoCodec: 'h264',
     audioCodec: 'aac',
     engineMode: 'auto',
-    bitrateMbps: computeRecommendedBitrateMbps(1920, 1080, 60, 'h264'),
+    bitrateMbps: computeRecommendedBitrateMbps(1920, 1080, defaultFps, 'h264'),
     crf: 18,
     hardwareAccel: true,
     transparentAlpha: false,
@@ -198,20 +202,22 @@ export function splitSubStepDeltas(deltaMs: number, maxStepMs: number = MAX_SUBS
   return steps
 }
 
-export function computeWebCodecsString(
+export function computeWebCodecsCandidates(
   codec: ExportVideoCodec,
   width: number,
   height: number,
   fps: number,
   isWebKit: boolean
-): string | undefined {
+): string[] {
   const lumaSamples: number = width * height
   const lumaRate: number = lumaSamples * fps
   const totalMacroblocks: number = Math.ceil(width / 16) * Math.ceil(height / 16)
   const macroblockRate: number = totalMacroblocks * fps
 
   if (codec === 'h264') {
-    const profile: string = isWebKit ? '4240' : '6400'
+    const profiles: readonly string[] = isWebKit
+      ? ['4240', '6400', '4d00']
+      : ['6400', '4d00', '42e0', '4200']
     type AvcLevel = { code: string; maxMb: number; maxMbPerSec: number }
     const levels: readonly AvcLevel[] = [
       { code: '1f', maxMb: 3600, maxMbPerSec: 108000 },
@@ -230,7 +236,7 @@ export function computeWebCodecsString(
         (lvl: AvcLevel): boolean =>
           totalMacroblocks <= lvl.maxMb && macroblockRate <= lvl.maxMbPerSec
       ) ?? levels[levels.length - 1]
-    return `avc1.${profile}${picked.code}`
+    return profiles.map((profile: string): string => `avc1.${profile}${picked.code}`)
   }
 
   if (codec === 'hevc') {
@@ -249,7 +255,7 @@ export function computeWebCodecsString(
       levels.find(
         (lvl: HevcLevel): boolean => lumaSamples <= lvl.maxSamples && lumaRate <= lvl.maxRate
       ) ?? levels[levels.length - 1]
-    return `hvc1.1.6.L${picked.code}.B0`
+    return [`hvc1.1.6.L${picked.code}.B0`]
   }
 
   if (codec === 'vp9') {
@@ -268,7 +274,7 @@ export function computeWebCodecsString(
       levels.find(
         (lvl: Vp9Level): boolean => lumaSamples <= lvl.maxSamples && lumaRate <= lvl.maxRate
       ) ?? levels[levels.length - 1]
-    return `vp09.00.${picked.code}.08`
+    return [`vp09.00.${picked.code}.08`]
   }
 
   if (codec === 'av1') {
@@ -288,8 +294,18 @@ export function computeWebCodecsString(
       levels.find(
         (lvl: Av1Level): boolean => lumaSamples <= lvl.maxSamples && lumaRate <= lvl.maxRate
       ) ?? levels[levels.length - 1]
-    return `av01.0.${picked.code}.08`
+    return [`av01.0.${picked.code}.08`]
   }
 
-  return undefined
+  return []
+}
+
+export function computeWebCodecsString(
+  codec: ExportVideoCodec,
+  width: number,
+  height: number,
+  fps: number,
+  isWebKit: boolean
+): string | undefined {
+  return computeWebCodecsCandidates(codec, width, height, fps, isWebKit)[0]
 }

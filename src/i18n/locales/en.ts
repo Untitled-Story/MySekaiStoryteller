@@ -807,7 +807,8 @@ export const en: LocaleShape = {
     recheckFfmpeg: 'Re-check',
     checkingFfmpeg: 'Checking…',
     ffmpegCustomInvalid: 'Configured custom FFmpeg path is invalid or not executable.',
-    ffmpegHwEncoders: 'Hardware encoders: {{encoders}}'
+    ffmpegHwEncoders: 'Hardware encoders: {{encoders}}',
+    mobileKeepForeground: 'Keep the app open in the foreground while exporting.'
   },
   extensions: {
     navGroupLabel: 'Extensions',
