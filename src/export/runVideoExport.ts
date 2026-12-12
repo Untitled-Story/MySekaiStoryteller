@@ -16,6 +16,7 @@ import {
   type StoryRuntime
 } from '@/story'
 import { destroyPixiApp } from '@/lib/destroyPixiApp'
+import { logger } from '@/lib/logger'
 import { isMobileRuntime } from '@/lib/platform'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
 import { suspendInteractivePixiTickers } from '@/lib/pixiTickerControl'
@@ -101,6 +102,13 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     onProgress
   } = params
   const exportStartPerf: number = performance.now()
+  // Written to the frontend log so a slow stage can be found without a debugger.
+  const markStage = (stage: string): void => {
+    logger.info('export.stage', {
+      stage,
+      elapsedMs: Math.round(performance.now() - exportStartPerf)
+    })
+  }
   const mobileRuntime: boolean = isMobileRuntime()
   const referencedVoices: Set<string> = collectReferencedVoices(story)
   const hasAudioTrack: boolean = referencedVoices.size > 0
@@ -117,6 +125,9 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     fpsSpeed: 0,
     etaMs: null
   })
+  // The dialog must be drawn before the heavy preparation below starts, or it looks frozen.
+  await waitForPaint()
+  markStage('preparing')
 
   // Select backend before allocating WebGL stage or preloading models
   const engineSelection: EngineSelectionResult = await selectExportEngine(
@@ -124,6 +135,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     hasAudioTrack,
     mobileRuntime
   )
+  markStage('engineSelected')
   const resolvedEngine: 'webcodecs' | 'ffmpeg' = engineSelection.engine
   const probedFfmpegCaps: FfmpegCapabilities | null = engineSelection.ffmpegCaps
   const probedWebCodecsSupport: WebCodecsSupportStatus | null = engineSelection.webCodecsSupport
@@ -164,6 +176,8 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     })
     app.ticker.stop()
     app.ticker.autoStart = false
+    markStage('rendererReady')
+    await waitForPaint()
 
     // Keep canvas detached from document.body so the browser compositor does not create
     // a live TextureLayer or contend with WebGL rendering on Android DrawFn_DrawGL.
@@ -206,6 +220,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     if (modelsResult.status === 'rejected') throw modelsResult.reason
     if (effectsResult.status === 'rejected') throw effectsResult.reason
 
+    markStage('assetsPreloaded')
     const fontFamily: string = fontResult.value
     const decodedVoices: Map<string, AudioBuffer> = voicesResult.value
     const models: StoryModelInstance[] = modelsResult.value
@@ -463,12 +478,15 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       fpsSpeed: (renderedFrames * 1000) / Math.max(1, performance.now() - renderStartPerf),
       etaMs: null
     })
+    markStage('renderFinished')
+    await waitForPaint()
 
     const mixedAudio: AudioBuffer | null = hasAudioTrack
       ? await mixAudioEventsToBuffer(audioEvents, decodedVoices, totalVideoDurationMs)
       : null
 
     throwIfAborted(signal)
+    markStage('audioMixed')
 
     onProgress?.({
       phase: 'muxing',
@@ -480,6 +498,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       fpsSpeed: (renderedFrames * 1000) / Math.max(1, performance.now() - renderStartPerf),
       etaMs: null
     })
+    await waitForPaint()
 
     const finishResponse: FinishExportResponse = await pipeline.finalize(mixedAudio, {
       signal,
@@ -497,6 +516,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       }
     })
     pipeline = null
+    markStage('finalized')
 
     onProgress?.({
       phase: 'completed',
@@ -807,6 +827,26 @@ async function settleDispatcher(
     zeroTaskYields += 1
     await flushMicrotasks(4)
   }
+}
+
+/**
+ * Resolves after the browser has had a chance to draw what was just reported: two animation frames, or a
+ * timer if frames are throttled. Without it the progress state is set but never painted, because the
+ * preparation that follows keeps the main thread busy.
+ */
+function waitForPaint(): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    let settled: boolean = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    window.setTimeout(finish, 120)
+    requestAnimationFrame((): void => {
+      requestAnimationFrame(finish)
+    })
+  })
 }
 
 async function flushMicrotasks(rounds: number): Promise<void> {
