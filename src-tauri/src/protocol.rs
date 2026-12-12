@@ -92,6 +92,10 @@ enum RangeRequest {
 /// Parses a single `bytes=` range. Anything else (other units, several ranges, malformed input) is
 /// ignored, which HTTP allows, and the whole file is served.
 fn parse_range(header: Option<&str>, length: u64) -> RangeRequest {
+    // Nothing to slice in an empty file; answer it like any other whole file.
+    if length == 0 {
+        return RangeRequest::Whole;
+    }
     let Some(spec) = header.and_then(|value| value.trim().strip_prefix("bytes=")) else {
         return RangeRequest::Whole;
     };
@@ -107,7 +111,7 @@ fn parse_range(header: Option<&str>, length: u64) -> RangeRequest {
         let Ok(suffix) = last.parse::<u64>() else {
             return RangeRequest::Whole;
         };
-        if suffix == 0 || length == 0 {
+        if suffix == 0 {
             return RangeRequest::Unsatisfiable;
         }
         (length.saturating_sub(suffix), length - 1)
@@ -333,6 +337,12 @@ mod tests {
         assert_eq!(parse_range(Some("items=0-1"), 100), RangeRequest::Whole);
         assert_eq!(parse_range(Some("bytes=9-3"), 100), RangeRequest::Whole);
         assert_eq!(parse_range(Some("bytes=a-b"), 100), RangeRequest::Whole);
+    }
+
+    #[test]
+    fn an_empty_file_is_always_served_whole() {
+        assert_eq!(parse_range(Some("bytes=0-"), 0), RangeRequest::Whole);
+        assert_eq!(parse_range(Some("bytes=-5"), 0), RangeRequest::Whole);
     }
 
     #[test]
