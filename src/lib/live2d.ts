@@ -1,5 +1,6 @@
 import { extensions, type Ticker } from 'pixi.js'
 import type { Live2DFactoryOptions, Live2DModel } from 'untitled-pixi-live2d-engine'
+import { composeEyeBlinkWithEyeShape } from './live2dEyeBlink'
 
 type Live2DEngine = typeof import('untitled-pixi-live2d-engine')
 
@@ -40,7 +41,10 @@ export async function loadSekaiLive2DModel(
   return new Promise<SekaiLive2DModel>((resolve, reject): void => {
     const model: SekaiLive2DModel = engine.Live2DModel.fromSync(modelUrl, {
       ...factoryOptions,
-      onLoad: (): void => resolve(model),
+      onLoad: (): void => {
+        composeEyeBlinkWithEyeShape(model.internalModel)
+        resolve(model)
+      },
       onError: (error: Error): void => reject(error)
     })
     // fromSync defers loading, so the listener is attached before the settings JSON is read.
