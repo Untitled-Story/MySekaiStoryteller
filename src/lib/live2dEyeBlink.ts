@@ -7,6 +7,8 @@ type EyeBlinkController = {
   updateParameters?: (model: EyeBlinkCoreModel, deltaTimeSeconds: number) => void
 }
 
+const composedBlinks: WeakSet<object> = new WeakSet<object>()
+
 type InternalModelWithEyeBlink = {
   readonly eyeBlink?: EyeBlinkController
 }
@@ -21,9 +23,11 @@ type InternalModelWithEyeBlink = {
 export function composeEyeBlinkWithEyeShape(internalModel: object): void {
   const eyeBlink: EyeBlinkController | undefined = (internalModel as InternalModelWithEyeBlink)
     .eyeBlink
+  if (eyeBlink && composedBlinks.has(eyeBlink)) return
   const updateParameters: EyeBlinkController['updateParameters'] = eyeBlink?.updateParameters
   if (!eyeBlink || typeof updateParameters !== 'function') return
 
+  composedBlinks.add(eyeBlink)
   eyeBlink.updateParameters = (model: EyeBlinkCoreModel, deltaTimeSeconds: number): void => {
     const read: ((id: unknown) => number) | undefined = model.getParameterValueById
     const write: EyeBlinkCoreModel['setParameterValueById'] = model.setParameterValueById

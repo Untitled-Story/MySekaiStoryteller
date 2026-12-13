@@ -67,3 +67,13 @@ test('the writer is restored after the blink and a missing blink is ignored', ()
 
   assert.doesNotThrow((): void => composeEyeBlinkWithEyeShape({}))
 })
+
+test('installing twice does not scale the blink twice', () => {
+  const core: FakeCore = createCore(0.5)
+  const eyeBlink = createBlink(1)
+  const internalModel: { eyeBlink: typeof eyeBlink } = { eyeBlink }
+  composeEyeBlinkWithEyeShape(internalModel)
+  composeEyeBlinkWithEyeShape(internalModel)
+  eyeBlink.updateParameters(core, 0.016)
+  assert.deepEqual([core.values.get('L'), core.values.get('R')], [0.5, 0.5])
+})
