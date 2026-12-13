@@ -39,7 +39,7 @@ export function Toast({
     <div
       role={variant === 'error' ? 'alert' : 'status'}
       className={cn(
-        'fixed right-6 bottom-6 z-[100] flex w-[min(24rem,calc(100vw-3rem))] items-start gap-3 rounded-md border bg-popover px-4 py-3 text-popover-foreground shadow-lg transition-all duration-200',
+        'fixed right-6 bottom-[var(--toast-bottom,1.5rem)] z-[100] flex w-[min(24rem,calc(100vw-3rem))] items-start gap-3 rounded-md border bg-popover px-4 py-3 text-popover-foreground shadow-lg transition-all duration-200',
         variant === 'success' ? 'border-emerald-500/35' : 'border-destructive/35',
         closing ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100'
       )}
