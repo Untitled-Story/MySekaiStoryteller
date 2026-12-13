@@ -68,6 +68,11 @@ export type CreateStorySceneOptions = {
   idleFloat?: boolean
 }
 
+// Inside the presentation root: the fade covers the stage and the dialogue UI, and whole-screen effects are
+// drawn above it only while a fade is up, so they can play on a black screen.
+const FADE_OVERLAY_Z_INDEX: number = 35
+const SCREEN_EFFECT_ABOVE_FADE_Z_INDEX: number = 40
+
 const LAYER_Z_INDEX: Record<StoryLayerName, number> = {
   background: 0,
   models: 10,
@@ -238,6 +243,7 @@ export function createStoryScene({
   stageRoot.addChild(layers.background, layers.models, layers.effects)
   presentationRoot.addChild(stageRoot, layers.ui)
   app.stage.addChild(presentationRoot, layers.overlay)
+  presentationRoot.on('childAdded', (child: Container): void => orderScreenEffect(child))
   const customLayers = new Map<string, Container>()
   const disposers = new Set<StoryDisposeCallback>()
   const pendingActions = new Set<Promise<void>>()
@@ -648,6 +654,7 @@ export function createStoryScene({
       fadeColor = options.color
       drawFadeOverlay(overlay, app, options.color)
       overlay.visible = true
+      orderScreenEffects()
       if (fastForwarding) {
         overlay.alpha = 1
         return
@@ -663,6 +670,7 @@ export function createStoryScene({
       if (fastForwarding) {
         overlay.alpha = 0
         overlay.visible = false
+        orderScreenEffects()
         return
       }
       const startAlpha: number = overlay.alpha
@@ -670,6 +678,7 @@ export function createStoryScene({
         overlay.alpha = startAlpha * (1 - progress)
       }, secondsToMs(options.duration))
       overlay.visible = false
+      orderScreenEffects()
     },
     async applyEffect(options: StoryApplyEffectOptions): Promise<void> {
       const effectName: string =
@@ -758,9 +767,20 @@ export function createStoryScene({
     fadeOverlay = new Graphics()
     fadeOverlay.visible = false
     fadeOverlay.alpha = 0
-    layers.overlay.addChild(fadeOverlay)
+    fadeOverlay.zIndex = FADE_OVERLAY_Z_INDEX
+    presentationRoot.addChild(fadeOverlay)
 
     return fadeOverlay
+  }
+
+  // Whole-screen effects are children of the presentation root next to the stage, the dialogue UI and the fade.
+  function orderScreenEffect(child: Container): void {
+    if (child === stageRoot || child === layers.ui || child === fadeOverlay) return
+    child.zIndex = fadeOverlay?.visible ? SCREEN_EFFECT_ABOVE_FADE_Z_INDEX : 0
+  }
+
+  function orderScreenEffects(): void {
+    for (const child of presentationRoot.children) orderScreenEffect(child)
   }
 
   function attachModel(modelKey: string): StoryModelInstance {
