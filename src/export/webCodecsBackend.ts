@@ -10,6 +10,7 @@ import {
   type StreamTargetChunk,
   type VideoCodec
 } from 'mediabunny'
+import { ensureEncoderDequeueFallback } from './encoderDequeueFallback'
 import {
   abortExportSession,
   finishExportSession,
@@ -259,6 +260,7 @@ export async function createWebCodecsPipeline(params: {
   support: WebCodecsSupportStatus
 }): Promise<WebCodecsPipeline> {
   const { config, appCanvas, destinationPath, hasAudioTrack, support } = params
+  ensureEncoderDequeueFallback()
   const mediabunnyCodec: VideoCodec | null = mapVideoCodec(config.videoCodec)
   if (!mediabunnyCodec || !support.codecString) {
     throw new Error(`WebCodecs does not support video codec: ${config.videoCodec}`)

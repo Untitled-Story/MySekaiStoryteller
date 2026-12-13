@@ -21,6 +21,7 @@ import {
   normalizeEvenDimension,
   splitSubStepDeltas
 } from '../presets'
+import { installDequeueFallback } from '../encoderDequeueFallback'
 import type { StoryData } from '@/story/schema'
 
 test('normalizeEvenDimension clamps and rounds to even pixel bounds', () => {
@@ -304,4 +305,46 @@ test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and re-a
   assert.equal(coordinator.activeCount, 0)
   await speakPromise
   assert.equal(resolved, true)
+})
+
+test('the dequeue fallback fires once the encoder queue shrinks', async () => {
+  class FakeEncoder {
+    encodeQueueSize: number = 5
+    state: string = 'configured'
+  }
+  installDequeueFallback(FakeEncoder.prototype)
+  const encoder: FakeEncoder = new FakeEncoder()
+  const target: EventTarget = encoder as unknown as EventTarget
+
+  const dequeued: Promise<string> = new Promise<string>((resolve: (type: string) => void): void => {
+    target.addEventListener('dequeue', (event: Event): void => resolve(event.type), { once: true })
+  })
+  let settled: boolean = false
+  void dequeued.then((): void => {
+    settled = true
+  })
+
+  await new Promise<void>((resolve: () => void): void => {
+    setTimeout(resolve, 30)
+  })
+  assert.equal(settled, false)
+
+  encoder.encodeQueueSize = 4
+  assert.equal(await dequeued, 'dequeue')
+})
+
+test('the dequeue fallback also fires when the encoder closes', async () => {
+  class FakeEncoder {
+    encodeQueueSize: number = 5
+    state: string = 'configured'
+  }
+  installDequeueFallback(FakeEncoder.prototype)
+  const encoder: FakeEncoder = new FakeEncoder()
+  const target: EventTarget = encoder as unknown as EventTarget
+
+  const dequeued: Promise<string> = new Promise<string>((resolve: (type: string) => void): void => {
+    target.addEventListener('dequeue', (event: Event): void => resolve(event.type), { once: true })
+  })
+  encoder.state = 'closed'
+  assert.equal(await dequeued, 'dequeue')
 })
