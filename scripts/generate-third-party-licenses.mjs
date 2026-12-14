@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync
@@ -44,6 +45,8 @@ function licenseTextId(directory) {
   if (!existsSync(directory)) return undefined
   const files = readdirSync(directory)
     .filter((name) => LICENSE_FILE_PATTERN.test(name))
+    // e.g. LICENSE.spdx, which only names the license.
+    .filter((name) => !name.toLowerCase().endsWith('.spdx'))
     .filter((name) => {
       const stats = statSync(join(directory, name))
       return stats.isFile() && stats.size <= MAX_LICENSE_FILE_BYTES
@@ -67,9 +70,17 @@ function licenseTextId(directory) {
 function npmPackages() {
   const buildDirectory = mkdtempSync(join(tmpdir(), 'mss-licenses-'))
   try {
+    // Run Vite through the current Node: a bare `pnpm` is a .cmd shim on Windows and does not spawn.
     execFileSync(
-      'pnpm',
-      ['exec', 'vite', 'build', '--sourcemap', '--outDir', buildDirectory, '--emptyOutDir'],
+      process.execPath,
+      [
+        join(root, 'node_modules', 'vite', 'bin', 'vite.js'),
+        'build',
+        '--sourcemap',
+        '--outDir',
+        buildDirectory,
+        '--emptyOutDir'
+      ],
       { cwd: root, stdio: 'ignore' }
     )
 
@@ -81,6 +92,7 @@ function npmPackages() {
         if (directory) directories.add(directory)
       }
     }
+    for (const directory of cssImportedPackageDirectories()) directories.add(directory)
     // pnpm can install one version several times for different peer sets.
     const byVersion = new Map()
     for (const pkg of [...directories].map(npmPackage))
@@ -89,6 +101,24 @@ function npmPackages() {
   } finally {
     rmSync(buildDirectory, { recursive: true, force: true })
   }
+}
+
+// Packages pulled in with a CSS @import (tailwindcss, tw-animate-css) never show up in the
+// JavaScript source maps although their styles ship in the built CSS.
+function cssImportedPackageDirectories() {
+  const directories = []
+  for (const file of listFiles(join(root, 'src')).filter((name) => name.endsWith('.css'))) {
+    for (const [, specifier] of readFileSync(file, 'utf8').matchAll(
+      /@import\s+['"]([^'"]+)['"]/g
+    )) {
+      if (/^[./]|^https?:/.test(specifier)) continue
+      const parts = specifier.split('/')
+      const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+      const directory = join(root, 'node_modules', name)
+      if (existsSync(directory)) directories.push(realpathSync(directory))
+    }
+  }
+  return directories
 }
 
 function listFiles(directory) {
@@ -114,6 +144,21 @@ function packageDirectory(file) {
   return undefined
 }
 
+/** Turns the forms package.json uses (shorthands, git:// and git+ URLs) into a web address. */
+function webUrl(raw) {
+  if (!raw) return undefined
+  let url = raw
+    .trim()
+    .replace(/^git\+/, '')
+    .replace(/\.git$/, '')
+  if (url.startsWith('git://')) url = url.replace('git://', 'https://')
+  else if (/^(ssh:\/\/)?git@/.test(url))
+    url = url.replace(/^(ssh:\/\/)?git@([^:/]+)[:/]/, 'https://$2/')
+  else if (url.startsWith('github:')) url = `https://github.com/${url.slice('github:'.length)}`
+  else if (/^[\w.-]+\/[\w.-]+$/.test(url)) url = `https://github.com/${url}`
+  return /^https?:\/\//.test(url) ? url : undefined
+}
+
 function npmPackage(directory) {
   const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
   const declared = manifest.license ?? manifest.licenses
@@ -126,7 +171,7 @@ function npmPackage(directory) {
     name: manifest.name,
     version: manifest.version,
     license,
-    url: manifest.homepage || repository?.replace(/^git\+/, '').replace(/\.git$/, '') || undefined,
+    url: webUrl(manifest.homepage) ?? webUrl(repository),
     source: 'npm',
     text: licenseTextId(directory)
   }
@@ -161,17 +206,28 @@ function cargoPackages() {
       name: pkg.name,
       version: pkg.version,
       license: pkg.license || (pkg.license_file ? 'See license file' : 'Unknown'),
-      url: pkg.repository || pkg.homepage || undefined,
+      url: webUrl(pkg.repository) ?? webUrl(pkg.homepage),
       source: 'cargo',
       text: licenseTextId(dirname(pkg.manifest_path))
     }
   })
 }
 
+const npm = npmPackages()
+const cargo = cargoPackages()
+
+// The Tauri plugin npm packages only ship an SPDX stub; the crate of the same plugin carries the
+// real license files.
+for (const pkg of npm) {
+  if (pkg.text || !pkg.name.startsWith('@tauri-apps/plugin-')) continue
+  const crateName = `tauri-plugin-${pkg.name.slice('@tauri-apps/plugin-'.length)}`
+  pkg.text = cargo.find((crate) => crate.name === crateName)?.text
+}
+
 const packages = [
   ...BUNDLED_PACKAGES.map((pkg) => ({ ...pkg, source: 'bundled' })),
-  ...npmPackages(),
-  ...cargoPackages()
+  ...npm,
+  ...cargo
 ].sort(
   (a, b) =>
     a.name.localeCompare(b.name, 'en') ||

@@ -1,4 +1,4 @@
-import type { JSX } from 'react'
+import type { JSX, ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronRight, ExternalLink, Search } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -9,7 +9,8 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  DialogTrigger
 } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Input'
 import { loadThirdPartyLicenses } from '@/lib/loadThirdPartyLicenses'
@@ -19,8 +20,8 @@ import type { ThirdPartyLicenses, ThirdPartyPackage } from '@/types/thirdPartyLi
 const EXPAND_DURATION_MS: number = 200
 
 type OpenSourceLicensesDialogProps = {
-  open: boolean
-  onOpenChange: (open: boolean) => void
+  /** The control that opens the dialog; the dialog returns focus to it when it closes. */
+  trigger: ReactNode
 }
 
 function packageKey(pkg: ThirdPartyPackage): string {
@@ -28,11 +29,9 @@ function packageKey(pkg: ThirdPartyPackage): string {
 }
 
 /** Lists the third-party software bundled with the app and the license of each package. */
-export function OpenSourceLicensesDialog({
-  open,
-  onOpenChange
-}: OpenSourceLicensesDialogProps): JSX.Element {
+export function OpenSourceLicensesDialog({ trigger }: OpenSourceLicensesDialogProps): JSX.Element {
   const { t } = useTranslation()
+  const [open, setOpen] = useState<boolean>(false)
   const [licenses, setLicenses] = useState<ThirdPartyLicenses | null>(null)
   const [loadFailed, setLoadFailed] = useState<boolean>(false)
   const [query, setQuery] = useState<string>('')
@@ -65,7 +64,8 @@ export function OpenSourceLicensesDialog({
   }, [licenses, query])
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent className="flex h-[min(85dvh,42rem)] min-w-0 flex-col gap-3 overflow-hidden select-none sm:max-w-2xl sm:overflow-hidden">
         <DialogHeader className="pr-6">
           <DialogTitle>{t('about.openSourceLicenses')}</DialogTitle>
@@ -83,8 +83,19 @@ export function OpenSourceLicensesDialog({
             className="pl-9"
           />
         </div>
-        <p className="h-4 text-xs text-muted-foreground">
+        {/* Always mounted so assistive technology announces the result count, an empty search and a
+            failed load; the visible messages in the list below are not live regions. */}
+        <p role="status" className="h-4 text-xs text-muted-foreground">
           {licenses ? t('about.licensesCount', { count: matches.length }) : null}
+          <span className="sr-only">
+            {loadFailed
+              ? t('about.licensesLoadFailed')
+              : !licenses
+                ? t('about.licensesLoading')
+                : matches.length === 0
+                  ? t('about.licensesEmpty')
+                  : null}
+          </span>
         </p>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-md border scrollbar-thin scrollbar-thumb-muted-foreground/30 scrollbar-track-transparent">
           {loadFailed ? (
@@ -161,7 +172,7 @@ function LicenseRow({ pkg, text, expanded, onToggle }: LicenseRowProps): JSX.Ele
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-none"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-none motion-reduce:transition-none"
       >
         <ChevronRight
           className={cn(

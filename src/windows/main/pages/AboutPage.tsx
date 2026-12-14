@@ -1,5 +1,4 @@
 import type { JSX } from 'react'
-import { useState } from 'react'
 import { Scale, Sparkles } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import logo from '@/assets/logo.png'
@@ -61,7 +60,6 @@ function ExternalLinkText({ name, url }: ProjectLink): JSX.Element {
 export default function AboutPage(): JSX.Element {
   const { t } = useTranslation()
   const mobileRuntime: boolean = isMobileRuntime()
-  const [licensesOpen, setLicensesOpen] = useState<boolean>(false)
   return (
     <div
       className={cn(
@@ -130,18 +128,16 @@ export default function AboutPage(): JSX.Element {
             {t('about.acknowledgementsEveryone')}
           </p>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={(): void => setLicensesOpen(true)}
-            className="mt-2"
-          >
-            <Scale />
-            {t('about.openSourceLicenses')}
-          </Button>
+          <OpenSourceLicensesDialog
+            trigger={
+              <Button variant="outline" size="sm" className="mt-2">
+                <Scale />
+                {t('about.openSourceLicenses')}
+              </Button>
+            }
+          />
         </section>
       </div>
-      <OpenSourceLicensesDialog open={licensesOpen} onOpenChange={setLicensesOpen} />
     </div>
   )
 }
