@@ -284,7 +284,20 @@ export const zhHK: LocaleShape = {
     unordered: '排名不分先後',
     avatarAlt: '{{name}} 的頭像',
     you: '還有使用這個程式的你',
-    youDescription: '謝謝你，讓每一個故事都真實發生。'
+    youDescription: '謝謝你，讓每一個故事都真實發生。',
+    acknowledgements: '鳴謝',
+    acknowledgementsBuiltWith: '建基於',
+    acknowledgementsSekaiBest: '內置模型下載使用其 Live2D 模型資源',
+    acknowledgementsEveryone: '每一位參與測試、貢獻程式碼，以及用它講出自己故事的人',
+    openSourceLicenses: '開源授權',
+    licensesDescription: '本應用程式所包含的第三方軟件及其授權條款。',
+    licensesSearch: '搜尋軟件包或授權',
+    licensesCount: '共 {{count}} 個軟件包',
+    licensesEmpty: '沒有符合的軟件包',
+    licensesLoading: '正在載入…',
+    licensesLoadFailed: '無法載入授權列表',
+    licensesNoFile: '未在此軟件包中找到授權文本，請查看其專案主頁了解條款。',
+    licensesOpenProject: '開啟專案主頁'
   },
   agreement: {
     languageSwitch: '協議語言',

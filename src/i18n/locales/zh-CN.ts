@@ -280,7 +280,20 @@ export const zhCN = {
     unordered: '排名不分先后',
     avatarAlt: '{{name}} 的头像',
     you: '还有使用这个程序的你',
-    youDescription: '谢谢你，让每一个故事都鲜活起来。'
+    youDescription: '谢谢你，让每一个故事都鲜活起来。',
+    acknowledgements: '鸣谢',
+    acknowledgementsBuiltWith: '构建于',
+    acknowledgementsSekaiBest: '内置模型下载使用其 Live2D 模型资源',
+    acknowledgementsEveryone: '每一位参与测试、贡献代码，以及用它讲出自己故事的人',
+    openSourceLicenses: '开源许可',
+    licensesDescription: '本应用所包含的第三方软件及其许可证。',
+    licensesSearch: '搜索软件包或许可证',
+    licensesCount: '共 {{count}} 个软件包',
+    licensesEmpty: '没有匹配的软件包',
+    licensesLoading: '正在加载…',
+    licensesLoadFailed: '无法加载许可证列表',
+    licensesNoFile: '未在该软件包中找到许可证文本，请查看其项目主页了解条款。',
+    licensesOpenProject: '打开项目主页'
   },
   agreement: {
     languageSwitch: '协议语言',

@@ -299,7 +299,22 @@ export const en: LocaleShape = {
     unordered: 'In no particular order',
     avatarAlt: '{{name}}’s avatar',
     you: 'And you, using this app',
-    youDescription: 'Thank you for bringing every story to life.'
+    youDescription: 'Thank you for bringing every story to life.',
+    acknowledgements: 'Acknowledgements',
+    acknowledgementsBuiltWith: 'Built with',
+    acknowledgementsSekaiBest: 'Built-in model downloads use its Live2D model assets',
+    acknowledgementsEveryone:
+      'Everyone who tests, contributes, and creates stories with MySekaiStoryteller',
+    openSourceLicenses: 'Open-source licenses',
+    licensesDescription: 'Licenses of the third-party software bundled with this app.',
+    licensesSearch: 'Search packages or licenses',
+    licensesCount: '{{count}} packages',
+    licensesEmpty: 'No matching packages',
+    licensesLoading: 'Loading…',
+    licensesLoadFailed: 'Could not load the license list',
+    licensesNoFile:
+      'No license text was found in this package. See its project page for the terms.',
+    licensesOpenProject: 'Open project page'
   },
   agreement: {
     languageSwitch: 'Language of the agreement',

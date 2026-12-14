@@ -101,9 +101,11 @@ pnpm tauri android build --apk --target aarch64
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
 - [sekai.best](https://sekai.best)：内置模型下载使用其 Live2D 模型资源
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
+- 构建于 [Tauri](https://tauri.app)、[React](https://react.dev)、[PixiJS](https://pixijs.com)、[untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine) 和 [Live2D Cubism SDK](https://www.live2d.com/en/sdk/)
 - 每一位参与测试、贡献代码，以及用它讲出自己故事的人
 
 ## 许可
 
 - 源代码：[GNU GPL v3.0](LICENSE)
 - 项目自有材料与项目输出内容：[POMOLA](POMOLA-CN.md)
+- 第三方软件：所包含的开源软件的许可证列在应用内的「关于」→「开源许可」中。修改依赖后，用 `pnpm licenses:generate` 重新生成该列表。
