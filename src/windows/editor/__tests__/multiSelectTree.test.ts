@@ -111,25 +111,88 @@ test('removing several snippets removes each root with everything inside it', ()
   assert.equal(removeSnippetSubtrees(story, ['missing']), story)
 })
 
-test('duplicating several snippets puts each copy after its original and returns the new ids', () => {
-  const story: EditorStory = storyOf([leaf('a'), leaf('b'), parallel('p', [leaf('x')])])
-  const result = duplicateSnippetSubtrees(story, ['p', 'a'])
+test('duplicating several snippets copies them as one block after the last of them', () => {
+  const story: EditorStory = storyOf([leaf('a'), leaf('b'), leaf('c'), leaf('d')])
+  const result = duplicateSnippetSubtrees(story, ['c', 'b'])
   assert.ok(result)
+  const [copyB, copyC] = result.duplicatedIds
   assert.equal(result.duplicatedIds.length, 2)
-  const originals: string[] = ['a', 'b', 'p', 'x']
-  for (const id of result.duplicatedIds) assert.ok(!originals.includes(id))
-
-  const top: string[] = result.story.snippets.map((node: EditorNode): string => node.id)
-  assert.equal(top.length, 5)
-  assert.equal(top[0], 'a')
-  assert.equal(top[1], result.duplicatedIds[0])
-  assert.equal(top[2], 'b')
-  assert.equal(top[3], 'p')
-  assert.equal(top[4], result.duplicatedIds[1])
-  const copiedParallel: EditorNode = result.story.snippets[4]
-  assert.equal(copiedParallel.type, 'Parallel')
-  if (copiedParallel.type === 'Parallel') assert.notEqual(copiedParallel.snippets[0].id, 'x')
+  assert.deepEqual(
+    result.story.snippets.map((node: EditorNode): string => node.id),
+    ['a', 'b', 'c', copyB, copyC, 'd']
+  )
+  for (const id of result.duplicatedIds) assert.ok(!['a', 'b', 'c', 'd'].includes(id))
   assert.equal(duplicateSnippetSubtrees(story, ['missing']), null)
+})
+
+test('snippets that are not next to each other are still copied as one run', () => {
+  const story: EditorStory = storyOf([leaf('a'), leaf('b'), leaf('c'), leaf('d')])
+  const result = duplicateSnippetSubtrees(story, ['a', 'c'])
+  assert.ok(result)
+  const [copyA, copyC] = result.duplicatedIds
+  assert.deepEqual(
+    result.story.snippets.map((node: EditorNode): string => node.id),
+    ['a', 'b', 'c', copyA, copyC, 'd']
+  )
+})
+
+test('each list gets its own block, and the returned ids follow document order', () => {
+  const story: EditorStory = storyOf([
+    leaf('a'),
+    parallel('p', [leaf('x'), leaf('y'), leaf('z')]),
+    leaf('c')
+  ])
+  const result = duplicateSnippetSubtrees(story, ['z', 'a', 'y'])
+  assert.ok(result)
+  const [copyA, copyY, copyZ] = result.duplicatedIds
+  const top: string[] = result.story.snippets.map((node: EditorNode): string => node.id)
+  assert.deepEqual(top, ['a', copyA, 'p', 'c'])
+  const inside: EditorNode = result.story.snippets[2]
+  assert.equal(inside.type, 'Parallel')
+  if (inside.type === 'Parallel') {
+    assert.deepEqual(
+      inside.snippets.map((node: EditorNode): string => node.id),
+      ['x', 'y', 'z', copyY, copyZ]
+    )
+  }
+})
+
+test('a selected Parallel snippet is copied once, with its children', () => {
+  const story: EditorStory = storyOf([parallel('p', [leaf('x'), leaf('y')]), leaf('c')])
+  const result = duplicateSnippetSubtrees(story, ['x', 'p'])
+  assert.ok(result)
+  assert.equal(result.duplicatedIds.length, 1)
+  assert.equal(result.story.snippets.length, 3)
+  const copy: EditorNode = result.story.snippets[1]
+  assert.equal(copy.id, result.duplicatedIds[0])
+  assert.equal(copy.type, 'Parallel')
+  if (copy.type === 'Parallel') {
+    assert.equal(copy.snippets.length, 2)
+    assert.ok(!['x', 'y'].includes(copy.snippets[0].id))
+  }
+})
+
+test('a copied RemoveEffect removes the copied effect, not the original', () => {
+  const apply: EditorNode = {
+    id: 'apply',
+    type: 'ApplyEffect',
+    data: { effectId: 'fx' }
+  } as unknown as EditorNode
+  const remove: EditorNode = {
+    id: 'remove',
+    type: 'RemoveEffect',
+    data: { effectId: 'fx' }
+  } as unknown as EditorNode
+  const story: EditorStory = storyOf([apply, leaf('a'), remove])
+  const result = duplicateSnippetSubtrees(story, ['apply', 'remove'])
+  assert.ok(result)
+  const [copyApply, copyRemove] = result.story.snippets.slice(3)
+  assert.equal(copyApply.type, 'ApplyEffect')
+  assert.equal(copyRemove.type, 'RemoveEffect')
+  const appliedId: string = (copyApply as unknown as { data: { effectId: string } }).data.effectId
+  const removedId: string = (copyRemove as unknown as { data: { effectId: string } }).data.effectId
+  assert.notEqual(appliedId, 'fx')
+  assert.equal(removedId, appliedId)
 })
 
 test('menu moves of a selected snippet step over the rest of the selection', () => {

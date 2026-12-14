@@ -245,6 +245,12 @@ export type DuplicateSnippetsResult = {
   duplicatedIds: readonly string[]
 }
 
+/**
+ * Copies the selection as blocks. In every list the copies of its selected snippets form one run
+ * right after the last of them, in the same order, so duplicating b and c of a b c d gives
+ * a b c b' c' d. The copies share one effect id mapping, so a copied RemoveEffect removes the copied
+ * ApplyEffect and not the original.
+ */
 export function duplicateSnippetSubtrees(
   story: EditorStory,
   selectedIds: readonly string[]
@@ -252,17 +258,31 @@ export function duplicateSnippetSubtrees(
   const roots: readonly EditorNode[] = normalizeSnippetRoots(story, selectedIds)
   if (roots.length === 0) return null
 
-  let nextStory: EditorStory = story
-  const duplicatedIds: string[] = []
-  for (const root of [...roots].reverse()) {
-    const duplication: DuplicateSnippetResult | null = duplicateSnippetSubtree(nextStory, root.id)
-    if (!duplication) continue
-    nextStory = duplication.story
-    duplicatedIds.unshift(duplication.duplicatedId)
+  // Cloned in document order, so an ApplyEffect is copied before the RemoveEffect that refers to it.
+  const effectIds: Map<string, string> = new Map()
+  const copies: Map<string, EditorNode> = new Map()
+  for (const root of roots) copies.set(root.id, cloneNodeWithNewIds(root, effectIds))
+
+  const groups: Map<string | null, EditorNode[]> = new Map()
+  for (const root of roots) {
+    const parentId: string | null = findParentId(story.snippets, root.id)
+    groups.set(parentId, [...(groups.get(parentId) ?? []), root])
   }
 
-  if (duplicatedIds.length === 0) return null
-  return { story: nextStory, duplicatedIds }
+  let snippets: EditorNode[] = story.snippets
+  for (const [parentId, group] of groups) {
+    let afterId: string = group[group.length - 1].id
+    for (const root of group) {
+      const copy: EditorNode = copies.get(root.id) as EditorNode
+      snippets = insertIntoList(snippets, parentId, afterId, copy)
+      afterId = copy.id
+    }
+  }
+
+  return {
+    story: { ...story, snippets },
+    duplicatedIds: roots.map((root: EditorNode): string => (copies.get(root.id) as EditorNode).id)
+  }
 }
 
 /**
