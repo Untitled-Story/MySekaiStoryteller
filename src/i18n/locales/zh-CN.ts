@@ -292,7 +292,7 @@ export const zhCN = {
     licensesEmpty: '没有匹配的软件包',
     licensesLoading: '正在加载…',
     licensesLoadFailed: '无法加载许可证列表',
-    licensesNoFile: '该软件包未附带许可证文件，请查看其项目主页了解条款。',
+    licensesNoFile: '未在该软件包中找到许可证文本，请查看其项目主页了解条款。',
     licensesOpenProject: '打开项目主页'
   },
   agreement: {

@@ -29,17 +29,40 @@ const BUNDLED_PACKAGES = [
     name: 'Live2D Cubism Core for Web',
     version: '5-r.4',
     license: 'Live2D Proprietary Software License',
-    url: 'https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html'
+    url: 'https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html',
+    // The notice in the header of live2dcubismcore.js.
+    text: [
+      'Copyright(c) Live2D Inc. All rights reserved.',
+      '',
+      'Use of this source code is governed by the Live2D Proprietary Software license that can be',
+      'found at https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html.',
+      '',
+      'This is proprietary software, not open source.'
+    ].join('\n')
   },
   {
     name: 'Live2D Cubism 2 Core',
     version: '',
     license: 'Live2D (proprietary)',
-    url: 'https://www.live2d.com/en/sdk/license/'
+    url: 'https://www.live2d.com/en/sdk/license/',
+    text: [
+      'live2d.min.js is the Cubism 2 runtime of Live2D Inc. It is downloaded by `pnpm setup:live2d`',
+      'from a third-party mirror (https://cdn.jsdelivr.net/gh/dylanNew/live2d/webgl/Live2D/lib/live2d.min.js)',
+      'and carries no license text of its own.',
+      '',
+      'It is distributed under Live2D license terms, not an open-source license. See',
+      'https://www.live2d.com/en/sdk/license/ for those terms.'
+    ].join('\n')
   }
 ]
 
 const texts = new Map()
+
+function addText(text) {
+  const id = createHash('sha1').update(text).digest('hex').slice(0, 12)
+  texts.set(id, text)
+  return id
+}
 
 function licenseTextId(directory) {
   if (!existsSync(directory)) return undefined
@@ -58,10 +81,7 @@ function licenseTextId(directory) {
     const body = readFileSync(join(directory, name), 'utf8').replace(/\r\n/g, '\n').trim()
     return files.length > 1 ? `=== ${name} ===\n\n${body}` : body
   })
-  const text = parts.join('\n\n')
-  const id = createHash('sha1').update(text).digest('hex').slice(0, 12)
-  texts.set(id, text)
-  return id
+  return addText(parts.join('\n\n'))
 }
 
 // Frontend libraries are bundled by Vite, so many of them sit in devDependencies. Build once with
@@ -81,7 +101,7 @@ function npmPackages() {
         buildDirectory,
         '--emptyOutDir'
       ],
-      { cwd: root, stdio: 'ignore' }
+      { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] }
     )
 
     const directories = new Set()
@@ -224,11 +244,38 @@ for (const pkg of npm) {
   pkg.text = cargo.find((crate) => crate.name === crateName)?.text
 }
 
-const packages = [
-  ...BUNDLED_PACKAGES.map((pkg) => ({ ...pkg, source: 'bundled' })),
-  ...npm,
-  ...cargo
-].sort(
+const bundled = BUNDLED_PACKAGES.map(({ text, ...pkg }) => ({
+  ...pkg,
+  source: 'bundled',
+  text: addText(text)
+}))
+
+// Monorepos (radix-ui/primitives, objc2, rust-phf, ...) keep one license file at the repository
+// root that is not part of every package. Reuse the text of a package from the same repository
+// that carries the same license.
+const textByRepository = new Map()
+for (const pkg of [...npm, ...cargo]) {
+  const key = `${pkg.url}\n${pkg.license}`
+  if (pkg.url && pkg.text && !textByRepository.has(key)) textByRepository.set(key, pkg.text)
+}
+for (const pkg of [...npm, ...cargo]) {
+  if (!pkg.text && pkg.url) pkg.text = textByRepository.get(`${pkg.url}\n${pkg.license}`)
+}
+
+// These licenses have a fixed text with no copyright holder in it, so any copy of the text will do.
+// (MIT, BSD and ISC name the holder and cannot be reused this way.)
+const FIXED_TEXT_LICENSES = new Set(['MPL-2.0', 'Apache-2.0'])
+const fixedTextByLicense = new Map()
+for (const pkg of [...npm, ...cargo]) {
+  if (FIXED_TEXT_LICENSES.has(pkg.license) && pkg.text && !fixedTextByLicense.has(pkg.license)) {
+    fixedTextByLicense.set(pkg.license, pkg.text)
+  }
+}
+for (const pkg of [...npm, ...cargo]) {
+  if (!pkg.text) pkg.text = fixedTextByLicense.get(pkg.license)
+}
+
+const packages = [...bundled, ...npm, ...cargo].sort(
   (a, b) =>
     a.name.localeCompare(b.name, 'en') ||
     a.version.localeCompare(b.version, 'en', { numeric: true }) ||
@@ -241,7 +288,7 @@ const output = {
 }
 writeFileSync(outputFile, JSON.stringify(output))
 
-const missing = packages.filter((pkg) => pkg.source !== 'bundled' && !pkg.text)
+const missing = packages.filter((pkg) => !pkg.text)
 console.log(
   `Wrote ${packages.length} packages and ${texts.size} license texts to ${outputFile}` +
     (missing.length > 0 ? `\nNo license file found for ${missing.length} package(s).` : '')

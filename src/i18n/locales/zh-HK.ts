@@ -296,7 +296,7 @@ export const zhHK: LocaleShape = {
     licensesEmpty: '沒有符合的軟件包',
     licensesLoading: '正在載入…',
     licensesLoadFailed: '無法載入授權列表',
-    licensesNoFile: '此軟件包未附帶授權檔案，請查看其專案主頁了解條款。',
+    licensesNoFile: '未在此軟件包中找到授權文本，請查看其專案主頁了解條款。',
     licensesOpenProject: '開啟專案主頁'
   },
   agreement: {

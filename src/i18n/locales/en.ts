@@ -313,7 +313,7 @@ export const en: LocaleShape = {
     licensesLoading: 'Loading…',
     licensesLoadFailed: 'Could not load the license list',
     licensesNoFile:
-      'This package does not ship a license file. See its project page for the terms.',
+      'No license text was found in this package. See its project page for the terms.',
     licensesOpenProject: 'Open project page'
   },
   agreement: {

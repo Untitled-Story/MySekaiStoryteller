@@ -307,7 +307,7 @@ export const ja: typeof en = {
     licensesLoading: '読み込み中…',
     licensesLoadFailed: 'ライセンス一覧を読み込めませんでした',
     licensesNoFile:
-      'このパッケージにはライセンスファイルが含まれていません。条件はプロジェクトページをご確認ください。',
+      'このパッケージ内にライセンス本文が見つかりませんでした。条件はプロジェクトページをご確認ください。',
     licensesOpenProject: 'プロジェクトページを開く'
   },
   agreement: {
