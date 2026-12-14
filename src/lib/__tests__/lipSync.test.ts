@@ -14,15 +14,15 @@ function peakOf(text: string, readHan?: HanReader): MouthPose {
 }
 
 test('kana vowels shape the mouth: あ opens wide, い spreads, う rounds', () => {
-  assert.ok(peakOf('あ').open > 0.6)
+  assert.ok(peakOf('あ').open > 0.33)
   assert.ok(peakOf('い').form > 0.35)
   assert.ok(peakOf('う').form < -0.3)
-  assert.ok(peakOf('か').open > 0.6)
-  assert.ok(peakOf('ア').open > 0.6)
+  assert.ok(peakOf('か').open > 0.33)
+  assert.ok(peakOf('ア').open > 0.33)
 })
 
 test('a small kana replaces the vowel of the kana before it', () => {
-  assert.ok(peakOf('きゃ').open > 0.6)
+  assert.ok(peakOf('きゃ').open > 0.33)
   assert.ok(peakOf('きゃ').form < 0.2)
 })
 
@@ -30,7 +30,7 @@ test('bilabials close the lips at the start of the syllable', () => {
   const track = buildMouthTrack('あま', 300)
   // ま starts at 150 ms, its lips are shut at 10 % and its vowel peaks at 55 %.
   assert.ok(sampleMouthTrack(track, 165).open < 0.05)
-  assert.ok(sampleMouthTrack(track, 235).open > 0.45)
+  assert.ok(sampleMouthTrack(track, 235).open > 0.3)
 })
 
 test('an exclamation is spoken more openly than a plain statement', () => {
@@ -62,7 +62,7 @@ test('Chinese is read as moras through the injected pinyin reader', () => {
   // ni opens to i, which spreads the mouth.
   assert.ok(track.keyframes[1].form > 0.35)
   // hao is one mora on its most open vowel, a.
-  assert.ok(Math.max(...track.keyframes.map((k): number => k.open)) > 0.5)
+  assert.ok(Math.max(...track.keyframes.map((k): number => k.open)) > 0.25)
 })
 
 const readMa: HanReader = (run: string): readonly string[] => [...run].map((): string => 'ma1')
@@ -87,6 +87,17 @@ test('the mora count of a line varies by up to the spread around its character c
   assert.ok(counts.some((c: number): boolean => c > 0))
 })
 
+test('a Latin word is counted in syllables, not letters, when the count of a line varies', () => {
+  // Nightcord has two vowel groups; the spread of a line this short is one
+  const counts: Set<number> = new Set<number>()
+  for (const text of ['Nightcord', 'Nightcord ', 'Nightcord  ', 'Nightcord   ', 'Nightcord    ']) {
+    const count: number = countPeaks(buildMouthTrack(text, Infinity, undefined, 5))
+    assert.ok(count >= 1 && count <= 3, `${count} moras for ${text}`)
+    counts.add(count)
+  }
+  assert.ok(counts.size > 1)
+})
+
 test('a short line varies by less than the spread', () => {
   for (const text of ['你好', '你好吗', '今天天气']) {
     const count: number = countPeaks(buildMouthTrack(text, Infinity, readMa, 5))
@@ -103,7 +114,7 @@ test('a mora split off a diphthong takes its other vowel', () => {
     const track = buildMouthTrack(text, Infinity, read, 5)
     if (countPeaks(track) === 3) {
       const forms: number[] = track.keyframes
-        .filter((k): boolean => k.open > 0.3)
+        .filter((k): boolean => k.open > 0.15)
         .map((k) => k.form)
       assert.ok(forms.some((form: number): boolean => form > 0.35))
       return
@@ -117,7 +128,7 @@ test('a neutral tone written as 0 is read, and digits are read as Chinese number
   // ma0 is a quiet neutral tone, so a stays well below its full opening. The lips close first, so the
   // peak is the second keyframe.
   const quiet: number = buildMouthTrack('吗', Infinity, read).keyframes[2].open
-  assert.ok(quiet > 0.4 && quiet < 0.55)
+  assert.ok(quiet > 0.2 && quiet < 0.35)
   // 4 is si, an i that spreads the mouth, where an unread digit would get a vowel from its code.
   assert.ok(buildMouthTrack('4').keyframes[1].form > 0.35)
 })
@@ -125,7 +136,7 @@ test('a neutral tone written as 0 is read, and digits are read as Chinese number
 test('a diphthong is one mora on its most open vowel: ya is an a, not an i', () => {
   const read: HanReader = (): readonly string[] => ['ya1']
   const peak = buildMouthTrack('呀', Infinity, read).keyframes[1]
-  assert.ok(peak.open > 0.6)
+  assert.ok(peak.open > 0.3)
   assert.ok(peak.form < 0.2)
 })
 
@@ -142,7 +153,7 @@ test('latin words get one syllable per vowel group', () => {
 
 test('the mouth is not stretched over a long dwell and closes afterwards', () => {
   const track = buildMouthTrack('あ', 10000)
-  assert.equal(track.durationMs, 180)
+  assert.equal(track.durationMs, 190)
   const after: MouthPose = sampleMouthTrack(track, 5000)
   assert.equal(after.open, 0)
 })
@@ -180,7 +191,7 @@ test('a nasal ending closes the mouth almost completely at the end of the mora',
 })
 
 test('without a duration the text is spoken at a natural pace', () => {
-  assert.equal(buildMouthTrack('あいう').durationMs, 540)
+  assert.equal(buildMouthTrack('あいう').durationMs, 570)
 })
 
 test('text without anything to say produces a closed mouth', () => {

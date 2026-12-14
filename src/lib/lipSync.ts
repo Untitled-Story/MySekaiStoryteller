@@ -38,12 +38,14 @@ type Unit = {
   pause?: string
 }
 
+// The openings are 0.55 times what they were, which makes the mouth about as open as the one a voice moves
+// (0.20 on average and 0.42 at most for the story it was measured on).
 const VOWEL_POSE: Readonly<Record<Vowel, MouthPose>> = {
-  a: { open: 0.7, form: 0 },
-  i: { open: 0.4, form: 0.5 },
-  u: { open: 0.35, form: -0.4 },
-  e: { open: 0.5, form: 0.3 },
-  o: { open: 0.55, form: -0.3 }
+  a: { open: 0.4, form: 0 },
+  i: { open: 0.22, form: 0.5 },
+  u: { open: 0.19, form: -0.4 },
+  e: { open: 0.28, form: 0.3 },
+  o: { open: 0.3, form: -0.3 }
 }
 const VOWEL_ORDER: readonly Vowel[] = ['a', 'i', 'u', 'e', 'o']
 // How open a vowel is, used to pick the nucleus of a pinyin triphthong.
@@ -56,7 +58,9 @@ const PHRASE_DECLINATION: number = 0.15
 const EXCLAMATION_BOOST: number = 1.2
 const JITTER: number = 0.05
 // A weight of 1 is one Japanese mora, spoken at a natural pace unless the caller gives less time than that.
-const UNIT_MS: number = 180
+// Fitted to the voices of a Chinese story, which were spoken at 230 ms per unit of weight on average, then
+// made faster.
+const UNIT_MS: number = 190
 // A mora split off another one that repeats its vowel is spoken more softly.
 const ECHO_ENERGY: number = 0.6
 
@@ -315,24 +319,21 @@ function hashText(text: string): number {
 }
 
 /**
- * Speakers do not give a line the same number of moras as it has characters. The line gets as many as it has
- * characters without punctuation, plus or minus a random amount of up to `spread` (less for short lines):
- * the missing ones are dropped from random places, the extra ones split off random moras as an echo.
+ * Speakers do not give a line the number of moras the text adds up to. The line gets plus or minus a random
+ * amount of up to `spread` (less for short lines): the missing ones are dropped from random places, the
+ * extra ones split off random moras as an echo. The count is of moras and not of characters, so that a
+ * Latin word of nine letters is not given nine.
  */
 function spreadMoraCount(units: Unit[], text: string, spread: number): Unit[] {
   const speech: number[] = []
   units.forEach((unit: Unit, index: number): void => {
     if (unit.pause === undefined) speech.push(index)
   })
-  const characters: number = [...text].filter((char: string): boolean =>
-    /[\p{L}\p{N}]/u.test(char)
-  ).length
-  const range: number = Math.min(spread, Math.floor(characters / 2))
+  const range: number = Math.min(spread, Math.floor(speech.length / 2))
   if (speech.length === 0 || range <= 0) return units
 
   const hash: number = hashText(text)
-  const delta: number =
-    characters + Math.floor(pseudoRandom(hash) * (2 * range + 1)) - range - speech.length
+  const delta: number = Math.floor(pseudoRandom(hash) * (2 * range + 1)) - range
   const order: number[] = [...speech]
   for (let i: number = order.length - 1; i > 0; i -= 1) {
     const j: number = Math.floor(pseudoRandom(hash + i) * (i + 1))
