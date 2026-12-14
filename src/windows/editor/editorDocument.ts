@@ -247,6 +247,31 @@ export function removeSnippetSubtree(story: EditorStory, selectedId: string): Ed
   }
 }
 
+/**
+ * Picks the snippet to select once `removedId` has been removed from `story`. A selection outside
+ * the removed subtree stays where it is. Otherwise it moves to whatever takes the removed
+ * snippet's place: the next sibling, else the previous sibling, else the parent.
+ */
+export function selectionAfterRemoval(
+  story: EditorStory,
+  removedId: string,
+  selectedId: string | null
+): string | null {
+  if (!selectedId) return null
+
+  const removed: EditorNode | null = findNodeInList(story.snippets, removedId)
+  if (!removed || !subtreeContains(removed, selectedId)) return selectedId
+
+  const siblings: readonly EditorNode[] | null = findSiblingList(story.snippets, removedId)
+  if (siblings) {
+    const index: number = siblings.findIndex((node: EditorNode): boolean => node.id === removedId)
+    const neighbor: EditorNode | undefined = siblings[index + 1] ?? siblings[index - 1]
+    if (neighbor) return neighbor.id
+  }
+
+  return findParentId(story.snippets, removedId)
+}
+
 export function updateSnippet(
   story: EditorStory,
   id: string,
@@ -369,6 +394,27 @@ function findNodeInList(nodes: readonly EditorNode[], id: string): EditorNode | 
       const nested: EditorNode | null = findNodeInList(node.snippets, id)
       if (nested) return nested
     }
+  }
+
+  return null
+}
+
+function subtreeContains(node: EditorNode, id: string): boolean {
+  if (node.id === id) return true
+  return (
+    node.type === 'Parallel' &&
+    node.snippets.some((child: EditorNode): boolean => subtreeContains(child, id))
+  )
+}
+
+/** The list that directly holds `id`: the top level or the children of a Parallel snippet. */
+function findSiblingList(nodes: readonly EditorNode[], id: string): readonly EditorNode[] | null {
+  if (nodes.some((node: EditorNode): boolean => node.id === id)) return nodes
+
+  for (const node of nodes) {
+    if (node.type !== 'Parallel') continue
+    const nested: readonly EditorNode[] | null = findSiblingList(node.snippets, id)
+    if (nested) return nested
   }
 
   return null
