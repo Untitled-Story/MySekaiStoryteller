@@ -20,6 +20,7 @@ import {
 import { installDequeueFallback } from '../encoderDequeueFallback'
 import type { StoryData } from '@/story/schema'
 import { createFakeMouthModel } from '@/story/__tests__/fakeMouthModel'
+import { driveMouth } from '@/story/mouthLayer'
 
 test('normalizeEvenDimension clamps and rounds to even pixel bounds', () => {
   assert.equal(normalizeEvenDimension(1365, 320, 7680), 1364)
@@ -347,6 +348,8 @@ test('OfflineSpeechCoordinator leaves the mouth still when lip sync is off for t
   } as unknown as AudioBuffer
 
   const mockModel = createFakeMouthModel()
+  // Something is moving the mouth when the line starts, as the line before it would.
+  driveMouth(mockModel, (): { open: number; form: number } => ({ open: 0.5, form: 0 }))
   const coordinator = new OfflineSpeechCoordinator(
     new Map([['v1', mockBuffer]]),
     (): number => elapsedMs

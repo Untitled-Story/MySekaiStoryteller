@@ -41,6 +41,16 @@ test('a mouth that is nearly shut follows the voice fast, one that is open and c
   closeTo(smoothVoiceLip(0.5, 0, FRAME_MS), 0.375)
 })
 
+test('the tiers switch at 0.1: a mouth at 0.1 is open, and 0.11 away is a big difference', () => {
+  // previous = 0.1 is not under 0.1, so the open-mouth tiers apply: 0.25 of the way to a target 0.5 away
+  closeTo(smoothVoiceLip(0.1, 0.6, FRAME_MS), 0.1 + 0.5 * 0.25)
+  // 0.11 away goes 0.25 of the way, 0.09 away goes 0.2 of the way
+  closeTo(smoothVoiceLip(0.5, 0.61, FRAME_MS), 0.5 + 0.11 * 0.25)
+  closeTo(smoothVoiceLip(0.5, 0.59, FRAME_MS), 0.5 + 0.09 * 0.2)
+  // a mouth just under 0.1 goes 0.6 of the way
+  closeTo(smoothVoiceLip(0.09, 1, FRAME_MS), 0.09 + 0.91 * 0.6)
+})
+
 test('the mouth stays put for no time and reaches the target after a long one', () => {
   assert.equal(smoothVoiceLip(0.5, 1, 0), 0.5)
   assert.equal(smoothVoiceLip(0.5, 1, -5), 0.5)

@@ -3,9 +3,9 @@
  * and 1.25 for a few). It is 1.5 here, a little above them, so ordinary speech opens the mouth further. The
  * level is the linear RMS of the last 512 samples.
  */
-export const VOICE_LIP_SYNC_SCALE: number = 1.5
+const VOICE_LIP_SYNC_SCALE: number = 1.5
 /** The exponent of the shaping curve (the game's `powK`). */
-export const VOICE_LIP_SYNC_POWER: number = 1.75
+const VOICE_LIP_SYNC_POWER: number = 1.75
 
 const DEAD_ZONE: number = 0.06
 const FLOOR: number = 0.2

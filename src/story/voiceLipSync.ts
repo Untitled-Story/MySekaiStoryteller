@@ -1,3 +1,4 @@
+import type { MouthPose } from '@/lib/lipSync'
 import { smoothVoiceLip, voiceLipTarget } from '@/lib/voiceLipSync'
 import { driveMouth, type MouthModelLike } from './mouthLayer'
 
@@ -48,7 +49,7 @@ export function startVoiceLipSync(
   let open: number = 0
   let lastMs: number | null = null
   let finished: boolean = false
-  driveMouth(internalModel, (): { open: number; form: number } | null => {
+  driveMouth(internalModel, (): MouthPose | null => {
     const nowMs: number = now()
     const deltaMs: number = lastMs === null ? FRAME_MS : nowMs - lastMs
     lastMs = nowMs

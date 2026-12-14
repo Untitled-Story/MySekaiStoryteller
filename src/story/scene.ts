@@ -462,10 +462,12 @@ export function createStoryScene({
         }
 
         if (!sameValue(previousState.dialogue, state.dialogue) && state.dialogue) {
+          // A restored line is shown as it was left, without being said again.
           await this.showDialogue({
             speaker: state.dialogue.speaker,
             content: state.dialogue.content,
-            modelKey: state.dialogue.modelKey ?? undefined
+            modelKey: state.dialogue.modelKey ?? undefined,
+            lipSync: false
           })
         } else if (previousState.dialogue && !state.dialogue && (dialogueUi || dialogueUiPromise)) {
           await this.hideDialogue()

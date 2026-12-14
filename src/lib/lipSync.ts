@@ -12,7 +12,7 @@ type MouthKeyframe = MouthPose & {
 }
 
 export type MouthTrack = {
-  /** How long the mouth moves; the text can be spoken faster than the time it stays on screen. */
+  /** How long the mouth moves, which is how long the line takes to say. */
   durationMs: number
   keyframes: readonly MouthKeyframe[]
 }
@@ -38,8 +38,8 @@ type Unit = {
   pause?: string
 }
 
-// The openings are 0.55 times what they were, which makes the mouth about as open as the one a voice moves
-// (0.20 on average and 0.42 at most for the story it was measured on).
+// The openings make the mouth about as open as the one a voice moves: 0.20 on average and 0.42 at most for
+// the recorded story they were measured against.
 const VOWEL_POSE: Readonly<Record<Vowel, MouthPose>> = {
   a: { open: 0.4, form: 0 },
   i: { open: 0.22, form: 0.5 },
@@ -58,8 +58,8 @@ const PHRASE_DECLINATION: number = 0.15
 const EXCLAMATION_BOOST: number = 1.2
 const JITTER: number = 0.05
 // A weight of 1 is one Japanese mora, spoken at a natural pace unless the caller gives less time than that.
-// Fitted to the voices of a Chinese story, which were spoken at 230 ms per unit of weight on average, then
-// made faster.
+// The recorded voices of a Chinese story were spoken at 230 ms per unit of weight on average. 190 is
+// deliberately quicker than that.
 const UNIT_MS: number = 190
 // A mora split off another one that repeats its vowel is spoken more softly.
 const ECHO_ENERGY: number = 0.6
@@ -217,7 +217,7 @@ function pinyinToUnit(syllable: string): Unit | null {
   // y and w stand for the glides i and u, which the written final may already contain.
   if (initial === 'y' && !/^[iuüv]/.test(final)) final = `i${final}`
   if (initial === 'w' && !/^u/.test(final)) final = `u${final}`
-  const { vowels, nasalTail } = pinyinVowels(final)
+  const { vowels, nasalTail }: { vowels: Vowel[]; nasalTail: boolean } = pinyinVowels(final)
   if (vowels.length === 0) return null
   // One mora has room for one vowel: the most open one, with the other left for a mora split off it.
   const nucleus: Vowel = vowels.reduce(
@@ -263,7 +263,7 @@ function textToUnits(text: string, readHan: HanReader | undefined): Unit[] {
       )
       index += 1
     } else if (KANA_VOWEL.has(kana)) {
-      const { vowel, lipsClosed } = KANA_VOWEL.get(kana)!
+      const { vowel, lipsClosed }: { vowel: Vowel; lipsClosed: boolean } = KANA_VOWEL.get(kana)!
       units.push(createUnit(vowel, { lipsClosed, devoiceable: DEVOICED_KANA.has(kana) }))
       index += 1
     } else if (kana in SMALL_KANA_VOWEL) {
@@ -454,7 +454,7 @@ export function buildMouthTrack(
 
 /** Reads the mouth pose at a time. Pure, so playback, seeking and video export all see the same mouth. */
 export function sampleMouthTrack(track: MouthTrack, timeMs: number): MouthPose {
-  const { keyframes } = track
+  const keyframes: readonly MouthKeyframe[] = track.keyframes
   if (timeMs <= keyframes[0].timeMs) return { open: keyframes[0].open, form: keyframes[0].form }
   const lastFrame: MouthKeyframe = keyframes[keyframes.length - 1]
   if (timeMs >= lastFrame.timeMs) return { open: lastFrame.open, form: lastFrame.form }
