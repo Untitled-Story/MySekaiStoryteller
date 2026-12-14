@@ -26,20 +26,27 @@ export function UpdateNotice(): JSX.Element | null {
     return (): void => window.clearTimeout(timer)
   }, [noticeVisible])
 
-  // Toasts share this corner, so tell them how far to move up while the notice is on screen.
+  // Toasts share this corner, so tell them where the notice starts. Its bottom edge depends on the
+  // layout (it clears the bottom nav below the md breakpoint), so publish the edge, not the height.
   useEffect((): (() => void) | void => {
     const element: HTMLDivElement | null = noticeRef.current
     if (!shown || !element) return
     const root: HTMLElement = document.documentElement
     const publish = (): void => {
-      root.style.setProperty('--update-notice-offset', `${element.offsetHeight + TOAST_GAP_PX}px`)
+      const bottom: number = Number.parseFloat(getComputedStyle(element).bottom) || 0
+      root.style.setProperty(
+        '--update-notice-top',
+        `${bottom + element.offsetHeight + TOAST_GAP_PX}px`
+      )
     }
     publish()
     const observer: ResizeObserver = new ResizeObserver(publish)
     observer.observe(element)
+    window.addEventListener('resize', publish)
     return (): void => {
       observer.disconnect()
-      root.style.removeProperty('--update-notice-offset')
+      window.removeEventListener('resize', publish)
+      root.style.removeProperty('--update-notice-top')
     }
   }, [shown, mounted])
 
