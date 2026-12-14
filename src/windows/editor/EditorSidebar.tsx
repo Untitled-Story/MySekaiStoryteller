@@ -5,7 +5,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent
 } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLongPressContextMenu } from '@/hooks/useLongPressContextMenu'
 import { ExtensionSlot, useExtensionSnapshot, type RegisteredSnippetTemplate } from '@/extensions'
 import type { LucideIcon } from 'lucide-react'
@@ -509,8 +509,15 @@ function StoryTree({
         clearLongPressTimer()
       }
       if (pointer.axis === 'x') {
-        const offset: number = Math.max(-SWIPE_MAX_PX, Math.min(SWIPE_MAX_PX, dx))
-        setSwipe({ nodeId: pointer.sourceId, offset })
+        const offset: number = Math.round(Math.max(-SWIPE_MAX_PX, Math.min(SWIPE_MAX_PX, dx)))
+        setSwipe(
+          (
+            current: { nodeId: string; offset: number } | null
+          ): { nodeId: string; offset: number } =>
+            current?.nodeId === pointer.sourceId && current.offset === offset
+              ? current
+              : { nodeId: pointer.sourceId, offset }
+        )
       } else if (pointer.axis === 'y') {
         const tree: HTMLDivElement | null = treeRef.current
         if (tree) tree.scrollTop -= event.clientY - pointer.lastY
@@ -785,6 +792,17 @@ function StoryTree({
 
   const selectionCount: number = selectedNodeIds.size
   const multiSelection: boolean = selectionCount > 1 || multiSelectActive
+  // Only changes with the tree or the selection, not while a finger moves.
+  const contextMovesById: ReadonlyMap<string, StoryContextMoves> = useMemo(
+    (): ReadonlyMap<string, StoryContextMoves> =>
+      new Map(
+        nodes.map((flatNode: FlatTreeNode): [string, StoryContextMoves] => [
+          flatNode.node.id,
+          resolveContextMoves(nodes, flatNode, selectedNodeIds)
+        ])
+      ),
+    [nodes, selectedNodeIds]
+  )
 
   return (
     <>
@@ -808,12 +826,10 @@ function StoryTree({
       >
         <div className="space-y-0.5">
           {nodes.map((flatNode: FlatTreeNode, index: number): JSX.Element => {
-            const contextMoves: StoryContextMoves = resolveContextMoves(
-              nodes,
-              flatNode,
-              selectedNodeIds
-            )
             const nodeId: string = flatNode.node.id
+            const contextMoves: StoryContextMoves = contextMovesById.get(
+              nodeId
+            ) as StoryContextMoves
             return (
               <StoryNodeRow
                 key={nodeId}
@@ -1011,7 +1027,8 @@ function StoryNodeRow({
 
   // How far into the swipe, from nothing to the distance that selects the snippet.
   const swipeProgress: number = Math.min(1, Math.abs(swipeOffset) / SWIPE_COMMIT_PX)
-  const SwipeIcon: LucideIcon = selected ? SquareMinus : SquareCheck
+  // A swipe only deselects while several are being picked; on a lone selection it keeps it.
+  const SwipeIcon: LucideIcon = selected && multiSelection ? SquareMinus : SquareCheck
 
   const row: JSX.Element = (
     <div

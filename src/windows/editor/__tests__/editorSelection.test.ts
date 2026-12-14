@@ -154,3 +154,21 @@ test('pruneSelection falls back to the given snippet when nothing selected survi
   assert.equal(pruneSelection(start, new Set(['d', 'e']), null), EMPTY_SELECTION)
   assert.equal(pruneSelection(start, new Set(['d', 'e']), 'missing'), EMPTY_SELECTION)
 })
+
+test('a range from an anchor that is no longer visible selects just the target', () => {
+  const start: SelectionState = {
+    ids: ['hidden'],
+    primary: 'hidden',
+    anchor: 'hidden',
+    multi: false
+  }
+  const state: SelectionState = applySelection(start, 'range', 'c', VISIBLE)
+  assert.deepEqual(ids(state), ['c'])
+  assert.equal(state.anchor, 'c')
+})
+
+test('a swipe over a lone selection starts a fresh multi-selection with only that snippet', () => {
+  const state: SelectionState = applySelection(selectOnly('a'), 'swipe', 'c', VISIBLE)
+  assert.deepEqual(ids(state), ['c'])
+  assert.equal(state.multi, true)
+})

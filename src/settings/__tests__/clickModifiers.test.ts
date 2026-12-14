@@ -128,3 +128,14 @@ test('labels name the held keys', () => {
   assert.deepEqual(clickModifierLabels(binding({ control: true, shift: true })), ['Ctrl', 'Shift'])
   assert.deepEqual(clickModifierLabels(TOGGLE_SELECT_MODIFIER), ['Ctrl / ⌘'])
 })
+
+test('a range key with two modifiers still extends together with the toggle key', () => {
+  const altShift: ClickModifierBinding = binding({ alt: true, shift: true })
+  assert.equal(selectModeForClick(held({ altKey: true, shiftKey: true }), altShift), 'range')
+  assert.equal(
+    selectModeForClick(held({ ctrlKey: true, altKey: true, shiftKey: true }), altShift),
+    'extend'
+  )
+  assert.equal(selectModeForClick(held({ altKey: true }), altShift), 'replace')
+  assert.equal(selectModeForClick(held({ ctrlKey: true }), altShift), 'toggle')
+})

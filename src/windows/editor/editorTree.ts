@@ -198,6 +198,10 @@ export function resolveContextMoves(
   }
 
   const moving: ReadonlySet<string> = selectedIds.has(source.node.id) ? selectedIds : NO_SELECTION
+  // Inside a selected Parallel snippet the row travels with it; moving it alone is not offered.
+  if (moving !== NO_SELECTION && hasSelectedAncestor(nodes, source, selectedIds)) {
+    return { up: null, down: null, indent: null, outdent: null }
+  }
   const previousSibling: FlatTreeNode | undefined = findSiblingOutside(
     nodes,
     parentPath,
@@ -225,6 +229,21 @@ export function resolveContextMoves(
     outdent:
       parent?.node.type === 'Parallel' ? { nodeId: parent.node.id, placement: 'after' } : null
   }
+}
+
+function hasSelectedAncestor(
+  nodes: readonly FlatTreeNode[],
+  source: FlatTreeNode,
+  selectedIds: ReadonlySet<string>
+): boolean {
+  for (let depth: number = 1; depth < source.path.length; depth += 1) {
+    const ancestor: FlatTreeNode | undefined = findTreeNodeAtPath(
+      nodes,
+      source.path.slice(0, depth)
+    )
+    if (ancestor && selectedIds.has(ancestor.node.id)) return true
+  }
+  return false
 }
 
 function findSiblingOutside(

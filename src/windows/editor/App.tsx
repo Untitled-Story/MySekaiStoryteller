@@ -326,17 +326,15 @@ export default function App({
   const selectedNodePath = findEditorNodePath(story, selectedNodeId)
   const displayedNodePath: string = formatNodePath(selectedNodePath ?? [])
   const deleteSnippetNode = findEditorNode(story, deleteSnippetId)
-  const deleteIds: readonly string[] = deleteSnippetNode
-    ? snippetsToDelete(deleteSnippetNode.id)
+  // What the dialog is about: the outermost snippets of the selection, since a selected Parallel
+  // snippet and its selected child are removed as one.
+  const deleteRoots: readonly EditorNode[] = deleteSnippetNode
+    ? normalizeSnippetRoots(story, snippetsToDelete(deleteSnippetNode.id))
     : []
-  // Snippets inside a removed Parallel snippet go with it, which the dialog says.
-  const deleteNestedCount: number =
-    deleteIds.length > 1
-      ? normalizeSnippetRoots(story, deleteIds).reduce(
-          (count: number, root: EditorNode): number => count + countSnippetSubtree(root) - 1,
-          0
-        )
-      : 0
+  const deleteNestedCount: number = deleteRoots.reduce(
+    (count: number, root: EditorNode): number => count + countSnippetSubtree(root) - 1,
+    0
+  )
   const treeNodes: readonly FlatTreeNode[] = useMemo(
     (): readonly FlatTreeNode[] =>
       filterTreeNodes(flattenTreeNodes(story, expandedParallelIds), searchQuery),
@@ -1416,7 +1414,7 @@ export default function App({
           : undefined
       }
       onPreviewSnippet={(nodeId: string): void => {
-        setSelectedNodeId(nodeId)
+        if (!selectedIdSet.has(nodeId)) setSelectedNodeId(nodeId)
         setActivePanel('story')
         requestPreview(nodeId, false)
       }}
@@ -1934,21 +1932,19 @@ export default function App({
         <AlertDialogContent className="select-none">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {deleteIds.length > 1
-                ? t('editor.deleteSnippetsTitle', { count: deleteIds.length })
+              {deleteRoots.length > 1
+                ? t('editor.deleteSnippetsTitle', { count: deleteRoots.length })
                 : t('editor.deleteSnippetTitle', {
-                    type: deleteSnippetNode?.type ?? t('editor.unknownSnippet')
+                    type: deleteRoots[0]?.type ?? t('editor.unknownSnippet')
                   })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteIds.length > 1
+              {deleteRoots.length > 1
                 ? deleteNestedCount > 0
                   ? t('editor.deleteSnippetsNestedBody', { nested: deleteNestedCount })
                   : t('editor.deleteSnippetsBody')
-                : deleteSnippetNode && countDescendants(deleteSnippetNode) > 1
-                  ? t('editor.deleteSnippetNested', {
-                      count: countDescendants(deleteSnippetNode)
-                    })
+                : deleteNestedCount > 0
+                  ? t('editor.deleteSnippetNested', { count: deleteNestedCount })
                   : t('editor.deleteSnippetSingle')}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -2477,13 +2473,6 @@ function firstAssetSelection(assets: ProjectAssets): EditorAssetSelection | null
     if (key) return { kind, key }
   }
   return null
-}
-
-function countDescendants(node: NonNullable<ReturnType<typeof findEditorNode>>): number {
-  if (node.type !== 'Parallel') return 1
-  return (
-    1 + node.snippets.reduce((count: number, child): number => count + countDescendants(child), 0)
-  )
 }
 
 function describeError(error: unknown, fallback: string): string {

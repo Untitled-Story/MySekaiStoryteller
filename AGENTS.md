@@ -64,7 +64,7 @@
 
 ## Touch Input
 
-- Touch gestures map one-to-one onto desktop mouse actions: tap = left click (select and preview), long press and release without moving = right click (action menu), long press and move = drag, double tap = open for editing, horizontal swipe on a row in either direction = Ctrl/⌘ + click (starts multi-select, then adds a range from the anchor or removes a selected row); while multi-selecting a tap toggles.
+- Touch gestures map one-to-one onto desktop mouse actions: tap = left click (select and preview), long press and release without moving = right click (action menu), long press and move = drag, double tap = open for editing, horizontal swipe on a row in either direction = start or extend a multi-selection (the first swipe selects only that row, later swipes add a range from the anchor or remove a selected row); while multi-selecting a tap toggles.
 - Actions that touch reaches only through a gesture must be discoverable: the action menu must expose every action the desktop context menu has, and the gestures must be introduced in onboarding or backed by a visible control.
 - A long press must give visible feedback when it is recognized, before the finger is lifted.
 - Do not navigate away from the current list on a plain tap; a tap previews and keeps the user in place.

@@ -172,3 +172,35 @@ test('a drop onto a moving snippet or into its subtree is invalid', () => {
   assert.equal(isInvalidBatchDropTarget(byId('b'), nodes, sources), false)
   assert.equal(isInvalidBatchDropTarget(byId('p'), nodes, new Set(['a'])), false)
 })
+
+test('a row inside a selected Parallel snippet has no menu moves of its own', () => {
+  const story: EditorStory = storyOf([leaf('a'), parallel('p', [leaf('x'), leaf('y')]), leaf('c')])
+  const nodes: FlatTreeNode[] = flatten(story)
+  const child: FlatTreeNode = nodes.find(
+    (candidate: FlatTreeNode): boolean => candidate.node.id === 'y'
+  ) as FlatTreeNode
+  const moves = resolveContextMoves(nodes, child, new Set(['p', 'y']))
+  assert.deepEqual(moves, { up: null, down: null, indent: null, outdent: null })
+
+  const free = resolveContextMoves(nodes, child, new Set(['y']))
+  assert.deepEqual(free.up, { nodeId: 'x', placement: 'before' })
+})
+
+test('snippets move between nested Parallel snippets', () => {
+  const story: EditorStory = storyOf([
+    leaf('a'),
+    parallel('outer', [parallel('inner', [leaf('x')]), leaf('y')]),
+    leaf('c')
+  ])
+  const into: EditorStory | null = moveSnippetSubtrees(story, ['a', 'c'], 'inner', 'inside')
+  assert.equal(shape(into?.snippets ?? []), 'outer[inner[x a c] y]')
+
+  const out: EditorStory | null = moveSnippetSubtrees(story, ['x', 'y'], 'c', 'before')
+  assert.equal(shape(out?.snippets ?? []), 'a outer[inner[]] x y c')
+})
+
+test('moving after a target inside a Parallel skips a moving sibling that follows it', () => {
+  const story: EditorStory = storyOf([parallel('p', [leaf('x'), leaf('y'), leaf('z')]), leaf('c')])
+  const moved: EditorStory | null = moveSnippetSubtrees(story, ['y', 'c'], 'x', 'after')
+  assert.equal(shape(moved?.snippets ?? []), 'p[x y c z]')
+})
