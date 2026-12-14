@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { ArrowUpCircle, X } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { useTranslation } from 'react-i18next'
@@ -15,7 +15,8 @@ export function UpdateNotice(): JSX.Element | null {
   const { update, noticeVisible, dismissNotice, skipUpdate } = useUpdates()
   const [mounted, setMounted] = useState<boolean>(noticeVisible)
   const noticeRef = useRef<HTMLDivElement>(null)
-  const shown: boolean = noticeVisible && update !== null
+  // Rendered, including during the exit animation, so toasts stay clear of it until it is gone.
+  const present: boolean = mounted && update !== null
 
   useEffect((): (() => void) | void => {
     if (noticeVisible) {
@@ -28,9 +29,9 @@ export function UpdateNotice(): JSX.Element | null {
 
   // Toasts share this corner, so tell them where the notice starts. Its bottom edge depends on the
   // layout (it clears the bottom nav below the md breakpoint), so publish the edge, not the height.
-  useEffect((): (() => void) | void => {
+  useLayoutEffect((): (() => void) | void => {
     const element: HTMLDivElement | null = noticeRef.current
-    if (!shown || !element) return
+    if (!present || !element) return
     const root: HTMLElement = document.documentElement
     const publish = (): void => {
       const bottom: number = Number.parseFloat(getComputedStyle(element).bottom) || 0
@@ -48,7 +49,7 @@ export function UpdateNotice(): JSX.Element | null {
       window.removeEventListener('resize', publish)
       root.style.removeProperty('--update-notice-top')
     }
-  }, [shown, mounted])
+  }, [present])
 
   if (!mounted || !update) return null
 
