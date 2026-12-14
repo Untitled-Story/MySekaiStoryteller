@@ -118,9 +118,9 @@ import {
   findEditorNodePath,
   insertNewSnippet,
   removeSnippetSubtree,
-  selectionAfterRemoval,
   repairLegacyAssetDefaults,
   renameAssetReferences,
+  selectionAfterRemoval,
   storiesEqual,
   type AddableSnippetType,
   type EditorStory

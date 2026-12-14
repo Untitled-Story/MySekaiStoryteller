@@ -54,6 +54,17 @@ test('falls back to the parent when the removed snippet was the only child', () 
   assert.equal(selectionAfterRemoval(story, 'x', 'x'), 'p')
 })
 
+test('falls back to the inner Parallel when the only child of a nested Parallel is removed', () => {
+  const story: EditorStory = storyOf([parallel('q', [parallel('p', [leaf('x')])])])
+  assert.equal(selectionAfterRemoval(story, 'x', 'x'), 'p')
+  assert.equal(selectionAfterRemoval(story, 'p', 'x'), 'q')
+})
+
+test('keeps a selection that does not exist in the story', () => {
+  const story: EditorStory = storyOf([leaf('a'), leaf('b')])
+  assert.equal(selectionAfterRemoval(story, 'a', 'missing'), 'missing')
+})
+
 test('selects nothing when the only snippet is removed', () => {
   const story: EditorStory = storyOf([leaf('a')])
   assert.equal(selectionAfterRemoval(story, 'a', 'a'), null)
