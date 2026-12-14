@@ -53,7 +53,14 @@ import type { StoryModelSceneState, StorySceneState } from './state'
 import { composeLive2DEyeMotion } from './composeLive2DEyeMotion'
 import { RichDialogueText } from './RichDialogueText'
 import { richTextPlainText } from './richTextMarkup'
-import { startTextLipSync } from './textLipSync'
+import { driveMouth } from './mouthLayer'
+import { startTextLipSync, type TextLipSync } from './textLipSync'
+import {
+  createAnalyserLevelReader,
+  startVoiceLipSync,
+  type VoiceLipSync,
+  type VoiceModelLike
+} from './voiceLipSync'
 
 export type CreateStorySceneOptions = {
   app: Application
@@ -203,6 +210,9 @@ type Live2DInternalModelLike = {
   readonly coreModel?: Live2DCoreModelLike
   readonly settings?: Live2DSettingsLike
   readonly eyeBlink?: Live2DEyeBlinkLike
+  /** The engine's own lip sync, which this story turns off. */
+  lipSync?: boolean
+  readonly motionManager?: VoiceModelLike['motionManager']
   extendParallelMotionManager?(managerCount: number): void
   on?(
     event: 'beforeMotionUpdate' | 'afterMotionUpdate' | 'beforeModelUpdate',
@@ -630,27 +640,46 @@ export function createStoryScene({
       const modelInstance: StoryModelInstance | null = options.modelKey
         ? getModel(options.modelKey)
         : null
+      const lipSync: boolean = options.lipSync ?? true
+      const internalModel: Live2DInternalModelLike | null =
+        modelInstance && isLive2DModel(modelInstance.model)
+          ? getInternalModel(modelInstance.model)
+          : null
       if (modelInstance && options.voiceKey) {
         const resolvedVoice: ResolvedAsset<VoiceAsset> = resolveVoiceUrl(options.voiceKey)
-        waits.push(
-          speakModel
-            ? speakModel({
-                model: modelInstance.model,
-                modelKey: modelInstance.key,
-                voiceKey: options.voiceKey,
-                voiceUrl: resolvedVoice.url
-              })
-            : speakLive2DModel(modelInstance.model, resolvedVoice.url)
-        )
-      }
-
-      // Without a voice the model "says" the text, at its own pace.
-      if (textLipSync && modelInstance && !options.voiceKey && isLive2DModel(modelInstance.model)) {
-        stopTextLipSync = startTextLipSync(
-          getInternalModel(modelInstance.model),
+        // The mouth follows the voice. The export plays its voices itself, so it moves the mouth itself too.
+        let voiceLipSync: VoiceLipSync | undefined
+        if (internalModel && !speakModel) {
+          if (lipSync) {
+            voiceLipSync = startVoiceLipSync(
+              internalModel,
+              createAnalyserLevelReader(internalModel),
+              (): number => clock.elapsedTimeMs
+            )
+          } else {
+            driveMouth(internalModel, null)
+          }
+        }
+        const speaking: Promise<void> = speakModel
+          ? speakModel({
+              model: modelInstance.model,
+              modelKey: modelInstance.key,
+              voiceKey: options.voiceKey,
+              voiceUrl: resolvedVoice.url,
+              lipSync
+            })
+          : speakLive2DModel(modelInstance.model, resolvedVoice.url)
+        waits.push(speaking.finally((): void => voiceLipSync?.finish()))
+      } else if (textLipSync && lipSync && internalModel) {
+        // Without a voice the model "says" the text, at its own pace, and the line lasts until it has been
+        // said, which is longer than it takes to type.
+        const textMouth: TextLipSync = startTextLipSync(
+          internalModel,
           richTextPlainText(options.content),
           (): number => clock.elapsedTimeMs
         )
+        stopTextLipSync = textMouth.stop
+        waits.push(delayMs(textMouth.durationMs))
       }
       waits.push(startDisplayDialogueContent(ui, animateLinear))
 

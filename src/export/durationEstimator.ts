@@ -13,6 +13,8 @@ const DEFAULT_MOTION_ESTIMATE_MS: number = 600
 
 export type EstimateContext = {
   voiceDurationsMs: ReadonlyMap<string, number>
+  /** How long a model takes to say a line that has no voice, when it lip-syncs the text. */
+  textLipSyncMs?: (content: string) => number
 }
 
 export type EstimateState = {
@@ -68,7 +70,11 @@ function estimateSnippetDurationMs(
       const voiceMs: number = snippet.data.voice
         ? (context.voiceDurationsMs.get(snippet.data.voice) ?? 0)
         : 0
-      return delayMs + openMs + Math.max(textMs, voiceMs)
+      const lipSyncMs: number =
+        snippet.data.model && !snippet.data.voice && snippet.data.lipSync && context.textLipSyncMs
+          ? context.textLipSyncMs(richTextPlainText(snippet.data.content))
+          : 0
+      return delayMs + openMs + Math.max(textMs, voiceMs, lipSyncMs)
     }
     case 'HideTalk': {
       state.talkShown = false
@@ -100,10 +106,11 @@ function estimateSnippetDurationMs(
 
 export function estimateStoryDurationMs(
   story: StoryData,
-  voiceDurationsMs: ReadonlyMap<string, number> = new Map<string, number>()
+  voiceDurationsMs: ReadonlyMap<string, number> = new Map<string, number>(),
+  textLipSyncMs?: (content: string) => number
 ): number {
   const state: EstimateState = { talkShown: false }
-  const context: EstimateContext = { voiceDurationsMs }
+  const context: EstimateContext = { voiceDurationsMs, textLipSyncMs }
   let totalMs: number = 0
   for (const snippet of story.snippets) {
     totalMs += estimateSnippetDurationMs(snippet, context, state)

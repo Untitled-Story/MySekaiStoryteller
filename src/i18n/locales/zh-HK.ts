@@ -686,6 +686,7 @@ export const zhHK: LocaleShape = {
     text: '文字',
     linkedModel: '關聯模型',
     voice: '語音',
+    lipSync: '口型同步',
     motion: '動作',
     facial: '表情',
     parameterAnimation: '參數動畫',

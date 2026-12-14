@@ -182,7 +182,9 @@ export const TalkSnippetSchema = SnippetBaseSchema.extend({
     speaker: z.string(),
     content: z.string(),
     model: OptionalAssetKeySchema,
-    voice: OptionalAssetKeySchema
+    voice: OptionalAssetKeySchema,
+    // Moves the model's mouth with the voice, or with the text when there is no voice.
+    lipSync: z.boolean().default(true)
   })
 })
 

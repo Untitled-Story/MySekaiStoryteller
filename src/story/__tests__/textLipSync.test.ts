@@ -1,41 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { startTextLipSync } from '../textLipSync'
-
-type FakeModel = {
-  coreModel: { addParameterValueById: (id: unknown, value: number) => void }
-  getIdSafe: (id: string) => unknown
-  on: (event: 'beforeModelUpdate', listener: () => void) => unknown
-  frame: () => void
-  added: Map<string, number>
-  listenerCount: () => number
-}
-
-// Stands in for the engine: `frame` is one update, which emits `beforeModelUpdate` and then reads what was added.
-function createModel(): FakeModel {
-  const listeners: Array<() => void> = []
-  const added: Map<string, number> = new Map<string, number>()
-  return {
-    coreModel: {
-      addParameterValueById: (id: unknown, value: number): void => {
-        added.set(String(id), (added.get(String(id)) ?? 0) + value)
-      }
-    },
-    getIdSafe: (id: string): unknown => `id:${id}`,
-    on: (_event: 'beforeModelUpdate', listener: () => void): number => listeners.push(listener),
-    frame: (): void => {
-      added.clear()
-      listeners.forEach((listener: () => void): void => listener())
-    },
-    added,
-    listenerCount: (): number => listeners.length
-  }
-}
+import { buildTextMouthTrack, startTextLipSync } from '../textLipSync'
+import { createFakeMouthModel, type FakeMouthModel } from './fakeMouthModel'
 
 const TEXT: string = 'あいうえおあいうえお'
 
 test('the mouth is added to the model while the line plays', () => {
-  const model: FakeModel = createModel()
+  const model: FakeMouthModel = createFakeMouthModel()
   let nowMs: number = 1000
   startTextLipSync(model, TEXT, (): number => nowMs)
 
@@ -50,7 +21,7 @@ test('the mouth is added to the model while the line plays', () => {
 })
 
 test('the mouth lets go by itself when the line is over, and pausing the clock holds it', () => {
-  const model: FakeModel = createModel()
+  const model: FakeMouthModel = createFakeMouthModel()
   let nowMs: number = 0
   startTextLipSync(model, TEXT, (): number => nowMs)
 
@@ -68,10 +39,10 @@ test('the mouth lets go by itself when the line is over, and pausing the clock h
 })
 
 test('stopping silences the mouth, and the stop of an earlier line does not stop a later one', () => {
-  const model: FakeModel = createModel()
+  const model: FakeMouthModel = createFakeMouthModel()
   let nowMs: number = 0
-  const stopFirst: () => void = startTextLipSync(model, TEXT, (): number => nowMs)
-  const stopSecond: () => void = startTextLipSync(model, TEXT, (): number => nowMs)
+  const stopFirst: () => void = startTextLipSync(model, TEXT, (): number => nowMs).stop
+  const stopSecond: () => void = startTextLipSync(model, TEXT, (): number => nowMs).stop
 
   // The second line took over, so the stop of the first one must leave it playing.
   nowMs = 72
@@ -84,14 +55,21 @@ test('stopping silences the mouth, and the stop of an earlier line does not stop
   assert.equal(model.added.size, 0)
 })
 
+test('the line lasts as long as the mouth moves', () => {
+  const lipSync = startTextLipSync(createFakeMouthModel(), TEXT, (): number => 0)
+  assert.ok(lipSync.durationMs > 1000)
+  assert.equal(lipSync.durationMs, buildTextMouthTrack(TEXT).durationMs)
+})
+
 test('the engine listener is installed once per model', () => {
-  const model: FakeModel = createModel()
+  const model: FakeMouthModel = createFakeMouthModel()
   startTextLipSync(model, TEXT, (): number => 0)
   startTextLipSync(model, TEXT, (): number => 0)
   assert.equal(model.listenerCount(), 1)
 })
 
 test('a model without the parameter API is left alone', () => {
-  const stop: () => void = startTextLipSync({}, TEXT, (): number => 0)
-  assert.doesNotThrow(stop)
+  const lipSync = startTextLipSync({}, TEXT, (): number => 0)
+  assert.equal(lipSync.durationMs, 0)
+  assert.doesNotThrow(lipSync.stop)
 })

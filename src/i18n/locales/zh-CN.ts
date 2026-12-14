@@ -684,6 +684,7 @@ export const zhCN = {
     text: '文本',
     linkedModel: '关联模型',
     voice: '语音',
+    lipSync: '口型同步',
     motion: '动作',
     facial: '表情',
     parameterAnimation: '参数动画',

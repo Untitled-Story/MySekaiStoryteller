@@ -717,6 +717,7 @@ export const en: LocaleShape = {
     text: 'Text',
     linkedModel: 'Linked model',
     voice: 'Voice',
+    lipSync: 'Lip sync',
     motion: 'Motion',
     facial: 'Expression',
     parameterAnimation: 'Parameter animation',

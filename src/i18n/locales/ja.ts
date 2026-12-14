@@ -713,6 +713,7 @@ export const ja: typeof en = {
     text: 'テキスト',
     linkedModel: '関連モデル',
     voice: '音声',
+    lipSync: '口パク',
     motion: 'モーション',
     facial: '表情',
     parameterAnimation: 'パラメーターアニメーション',

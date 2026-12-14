@@ -98,6 +98,8 @@ export type StoryDialogueOptions = {
   content: string
   modelKey?: string
   voiceKey?: string
+  /** Whether the model's mouth moves with the voice, or with the text when there is none. Defaults to true. */
+  lipSync?: boolean
 }
 
 export type StoryTelopOptions = {
@@ -132,6 +134,8 @@ export type StorySpeakContext = {
   modelKey: string
   voiceKey: string
   voiceUrl: string
+  /** Whether the model's mouth moves with the voice. */
+  lipSync: boolean
 }
 
 export type StorySpeakHandler = (context: StorySpeakContext) => Promise<void>

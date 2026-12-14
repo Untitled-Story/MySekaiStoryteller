@@ -23,10 +23,10 @@ import { suspendInteractivePixiTickers } from '@/lib/pixiTickerControl'
 import type { SnippetData, StoryData } from '@/story/schema'
 import {
   OfflineSpeechCoordinator,
-  clearExportLipSync,
   decodeProjectVoices,
   mixAudioEventsToBuffer
 } from './audioTimeline'
+import { buildTextMouthTrack } from '@/story/textLipSync'
 import { estimateStoryDurationMs } from './durationEstimator'
 import { probeFfmpegCapabilities } from './exportApi'
 import { createFfmpegPipeline, type FfmpegPipeline } from './ffmpegBackend'
@@ -238,7 +238,13 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     for (const [voiceKey, buffer] of decodedVoices.entries()) {
       voiceDurationsMs.set(voiceKey, buffer.duration * 1000)
     }
-    const estimatedDurationMs: number = estimateStoryDurationMs(story, voiceDurationsMs)
+    const estimatedDurationMs: number = estimateStoryDurationMs(
+      story,
+      voiceDurationsMs,
+      (settings?.playback?.textLipSync ?? true)
+        ? (content: string): number => buildTextMouthTrack(content).durationMs
+        : undefined
+    )
     const estimatedTotalFrames: number = Math.max(
       1,
       Math.ceil((estimatedDurationMs / 1000) * config.fps)
@@ -465,9 +471,6 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
     )
     const audioEvents: readonly ExportAudioEvent[] =
       speechCoordinator.finalizeAll(totalVideoDurationMs)
-    for (const { model } of runtime.models.values()) {
-      clearExportLipSync(model)
-    }
 
     onProgress?.({
       phase: 'encodingAudio',

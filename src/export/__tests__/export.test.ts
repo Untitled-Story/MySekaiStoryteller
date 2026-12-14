@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  OfflineSpeechCoordinator,
-  computeMouthOpenFromSamples,
-  encodeAudioBufferToWav
-} from '../audioTimeline'
+import { OfflineSpeechCoordinator, encodeAudioBufferToWav } from '../audioTimeline'
 import { estimateStoryDurationMs } from '../durationEstimator'
 import {
   computeOptimalPboGroupFrames,
@@ -23,6 +19,7 @@ import {
 } from '../presets'
 import { installDequeueFallback } from '../encoderDequeueFallback'
 import type { StoryData } from '@/story/schema'
+import { createFakeMouthModel } from '@/story/__tests__/fakeMouthModel'
 
 test('normalizeEvenDimension clamps and rounds to even pixel bounds', () => {
   assert.equal(normalizeEvenDimension(1365, 320, 7680), 1364)
@@ -153,20 +150,6 @@ test('computeOptimalPboGroupFrames batches frames per PBO up to IPC budget', () 
   assert.equal(computeOptimalPboGroupFrames(uhdNv12Bytes, 0), 1)
 })
 
-test('computeMouthOpenFromSamples replicates SoundManager dB normalization', () => {
-  const silence = new Float32Array(1024)
-  assert.equal(computeMouthOpenFromSamples(silence, 48000, 0.02), 0)
-
-  const loud = new Float32Array(1024).fill(0.5)
-  // RMS = 0.5 -> dB = -6.02 dB -> above maxDecibels (-10) -> clamped to 1.0
-  assert.equal(computeMouthOpenFromSamples(loud, 48000, 0.02), 1)
-
-  const midAmplitude = Math.pow(10, -50 / 20)
-  const mid = new Float32Array(1024).fill(midAmplitude)
-  // dB = -50 -> (-50 - -90) / (-10 - -90) = 0.5
-  assert.equal(computeMouthOpenFromSamples(mid, 48000, 0.02), 0.5)
-})
-
 test('encodeAudioBufferToWav writes valid 44-byte RIFF PCM16 header and samples', () => {
   const left = new Float32Array([0, 0.5, -0.5, 1])
   const right = new Float32Array([0, -0.5, 0.5, -1])
@@ -202,7 +185,8 @@ test('estimateStoryDurationMs accounts for talk UI open, voice duration, paralle
         data: {
           speaker: 'Ichika',
           content: 'Hi',
-          voice: 'v1'
+          voice: 'v1',
+          lipSync: true
         }
       },
       {
@@ -234,13 +218,43 @@ test('estimateStoryDurationMs accounts for talk UI open, voice duration, paralle
         delay: 0,
         data: {
           speaker: 'Ichika',
-          content: '[color=#ff6699]Hi[/color]\n[size=1.5]![/size]'
+          content: '[color=#ff6699]Hi[/color]\n[size=1.5]![/size]',
+          lipSync: true
         }
       }
     ]
   }
   // 200 showBg + 3 visible chars ('H','i','!') * 70 = 410ms
   assert.equal(estimateStoryDurationMs(richStory), 410)
+
+  // A line a model says without a voice lasts as long as it is lip-synced, when that is longer than typing.
+  const spokenStory: StoryData = {
+    version: 1,
+    snippets: [
+      {
+        type: 'Talk',
+        delay: 0,
+        data: { speaker: 'Ichika', content: 'Hi', model: 'ichika', lipSync: true }
+      },
+      { type: 'Talk', delay: 0, data: { speaker: 'Ichika', content: 'Hi', lipSync: true } }
+    ]
+  }
+  const lipSyncMs = (): number => 1000
+  const unsyncedStory: StoryData = {
+    version: 1,
+    snippets: [
+      {
+        type: 'Talk',
+        delay: 0,
+        data: { speaker: 'Ichika', content: 'Hi', model: 'ichika', lipSync: false }
+      }
+    ]
+  }
+  // A line with lip sync turned off does not wait for the mouth
+  assert.equal(estimateStoryDurationMs(unsyncedStory, undefined, lipSyncMs), 200 + 140)
+  // 200 showBg + max(2*70, 1000) for the line with a model, then 2*70 for the line without one
+  assert.equal(estimateStoryDurationMs(spokenStory, undefined, lipSyncMs), 200 + 1000 + 140)
+  assert.equal(estimateStoryDurationMs(spokenStory), 200 + 140 + 140)
 
   // Pathological unmatched closing tags must stay linear-time and preserve literal text
   const unmatchedContent: string = `${'[color=#fff]'.repeat(10000)}${'[/size]'.repeat(10000)}`
@@ -252,7 +266,8 @@ test('estimateStoryDurationMs accounts for talk UI open, voice duration, paralle
         delay: 0,
         data: {
           speaker: 'Ichika',
-          content: unmatchedContent
+          content: unmatchedContent,
+          lipSync: true
         }
       }
     ]
@@ -261,9 +276,9 @@ test('estimateStoryDurationMs accounts for talk UI open, voice duration, paralle
   assert.equal(estimateStoryDurationMs(unmatchedStory), 200 + 70000 * 70)
 })
 
-test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and re-asserts lip-sync', async () => {
+test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and moves the mouth from the samples', async () => {
   let elapsedMs: number = 0
-  const samples = new Float32Array(48000).fill(0.25)
+  const samples = new Float32Array(48000).fill(0.6)
   const mockBuffer = {
     numberOfChannels: 1,
     length: samples.length,
@@ -272,9 +287,7 @@ test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and re-a
     getChannelData: (): Float32Array => samples
   } as unknown as AudioBuffer
 
-  const motionManager: { currentAudio?: unknown; mouthSync?: () => number } = {}
-  const mockModel = { internalModel: { lipSync: false, motionManager } } as never
-
+  const mockModel = createFakeMouthModel()
   const coordinator = new OfflineSpeechCoordinator(
     new Map([['v1', mockBuffer]]),
     (): number => elapsedMs
@@ -283,21 +296,29 @@ test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and re-a
 
   let resolved: boolean = false
   const speakPromise = coordinator
-    .speak({ model: mockModel, modelKey: 'm1', voiceKey: 'v1', voiceUrl: 'mss://v1' })
+    .speak({
+      model: { internalModel: mockModel } as never,
+      modelKey: 'm1',
+      voiceKey: 'v1',
+      voiceUrl: 'mss://v1',
+      lipSync: true
+    })
     .then((): void => {
       resolved = true
     })
 
   assert.equal(coordinator.activeCount, 1)
-  assert.equal(typeof (motionManager.currentAudio as { pause?: unknown })?.pause, 'function')
+  // The export moves the mouth itself, so the engine's lip sync has to stay off.
+  assert.equal(mockModel.lipSync, false)
 
-  // Simulate a concurrent Motion clearing currentAudio
-  motionManager.currentAudio = undefined
-  elapsedMs = 500
-  assert.equal(coordinator.updateAt(elapsedMs), false)
+  // A loud voice (RMS 0.6) opens the mouth wide, and the mouth follows it over a few frames.
+  for (let i: number = 0; i < 20; i += 1) {
+    elapsedMs += 1000 / 60
+    assert.equal(coordinator.updateAt(elapsedMs), false)
+    mockModel.frame()
+  }
   assert.equal(coordinator.activeCount, 1)
-  assert.ok(motionManager.currentAudio !== undefined)
-  assert.ok((motionManager.mouthSync?.() ?? 0) > 0)
+  assert.ok((mockModel.added.get('id:ParamMouthOpenY') ?? 0) > 0.9)
 
   // Advance to speech end
   elapsedMs = 1000
@@ -305,6 +326,44 @@ test('OfflineSpeechCoordinator tracks activeCount, settles on duration, and re-a
   assert.equal(coordinator.activeCount, 0)
   await speakPromise
   assert.equal(resolved, true)
+
+  // The mouth closes after the voice and then lets go.
+  for (let i: number = 0; i < 40; i += 1) {
+    elapsedMs += 1000 / 60
+    mockModel.frame()
+  }
+  assert.equal(mockModel.added.size, 0)
+})
+
+test('OfflineSpeechCoordinator leaves the mouth still when lip sync is off for the line', async () => {
+  let elapsedMs: number = 0
+  const samples = new Float32Array(48000).fill(0.6)
+  const mockBuffer = {
+    numberOfChannels: 1,
+    length: samples.length,
+    sampleRate: 48000,
+    duration: 1.0,
+    getChannelData: (): Float32Array => samples
+  } as unknown as AudioBuffer
+
+  const mockModel = createFakeMouthModel()
+  const coordinator = new OfflineSpeechCoordinator(
+    new Map([['v1', mockBuffer]]),
+    (): number => elapsedMs
+  )
+  void coordinator.speak({
+    model: { internalModel: mockModel } as never,
+    modelKey: 'm1',
+    voiceKey: 'v1',
+    voiceUrl: 'mss://v1',
+    lipSync: false
+  })
+
+  elapsedMs = 500
+  coordinator.updateAt(elapsedMs)
+  mockModel.frame()
+  assert.equal(mockModel.lipSync, false)
+  assert.equal(mockModel.added.size, 0)
 })
 
 test('the dequeue fallback fires once the encoder queue shrinks', async () => {

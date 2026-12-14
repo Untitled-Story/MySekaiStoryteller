@@ -25,6 +25,7 @@ const FIELD_KEYS: Readonly<Record<string, string>> = {
   文本: 'text',
   关联模型: 'linkedModel',
   语音: 'voice',
+  口型同步: 'lipSync',
   动作: 'motion',
   表情: 'facial',
   参数动画: 'parameterAnimation',
