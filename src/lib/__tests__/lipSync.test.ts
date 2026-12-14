@@ -98,6 +98,13 @@ test('a Latin word is counted in syllables, not letters, when the count of a lin
   assert.ok(counts.size > 1)
 })
 
+test('a long run of consonants is read in linear time', () => {
+  const startMs: number = performance.now()
+  const track = buildMouthTrack(`${'b'.repeat(30000)}a`)
+  assert.ok(performance.now() - startMs < 100)
+  assert.ok(track.durationMs > 0)
+})
+
 test('a short line varies by less than the spread', () => {
   for (const text of ['你好', '你好吗', '今天天气']) {
     const count: number = countPeaks(buildMouthTrack(text, Infinity, readMa, 5))

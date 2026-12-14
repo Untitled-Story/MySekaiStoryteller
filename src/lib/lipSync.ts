@@ -235,7 +235,8 @@ function pinyinToUnit(syllable: string): Unit | null {
 
 function latinUnits(word: string): Unit[] {
   const units: Unit[] = []
-  for (const group of word.toLowerCase().match(/[aeiouy]+|[^aeiouy]+$/g) ?? []) {
+  // Only the vowel groups count; a trailing run of consonants would make the match quadratic.
+  for (const group of word.toLowerCase().match(/[aeiouy]+/g) ?? []) {
     const letter: string = group[0] === 'y' ? 'i' : group[0]
     const vowel: Vowel | undefined = VOWEL_ORDER.find((v: Vowel): boolean => v === letter)
     if (vowel) units.push(createUnit(vowel))

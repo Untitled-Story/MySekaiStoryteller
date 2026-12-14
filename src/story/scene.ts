@@ -274,6 +274,9 @@ export function createStoryScene({
   let destroyed = false
   let fastForwarding = false
   let stopTextLipSync: () => void = (): void => undefined
+  // Counts the lines that were shown, hidden or restored, so a line that waited for the dialogue box to open
+  // while another one took over does not start a mouth after that.
+  let dialogueEpoch: number = 0
   let layoutMode: LayoutModeData = LayoutModes.Normal
   let restoredState: StorySceneState | null = createInitialStorySceneState()
   const positionedModelKeys = new Set<string>()
@@ -351,6 +354,9 @@ export function createStoryScene({
     },
     invalidateState(): void {
       restoredState = null
+      // The run was cancelled: a mouth that is still moving belongs to a line that will not finish.
+      dialogueEpoch += 1
+      stopTextLipSync()
     },
     stepVisualEffects(deltaMs: number): void {
       visualEffectManager.stepMs(deltaMs)
@@ -360,6 +366,7 @@ export function createStoryScene({
       return visualEffectManager.waitUntilReady()
     },
     async restoreState(state: StorySceneState): Promise<void> {
+      dialogueEpoch += 1
       stopTextLipSync()
       const previousFastForwarding: boolean = fastForwarding
       fastForwarding = true
@@ -623,6 +630,7 @@ export function createStoryScene({
     },
     async showDialogue(options: StoryDialogueOptions): Promise<void> {
       const ui: DialogueUiState = await getDialogueUi()
+      const epoch: number = ++dialogueEpoch
       stopTextLipSync()
 
       resetDialogueUi(ui)
@@ -672,7 +680,7 @@ export function createStoryScene({
             })
           : speakLive2DModel(modelInstance.model, resolvedVoice.url)
         waits.push(speaking.finally((): void => voiceLipSync?.finish()))
-      } else if (textLipSync && lipSync && internalModel) {
+      } else if (textLipSync && lipSync && internalModel && epoch === dialogueEpoch) {
         // Without a voice the model "says" the text, at its own pace, and the line lasts until it has been
         // said, which is longer than it takes to type.
         const textMouth: TextLipSync = startTextLipSync(
@@ -689,6 +697,7 @@ export function createStoryScene({
     },
     async hideDialogue(): Promise<void> {
       const ui: DialogueUiState = await getDialogueUi()
+      dialogueEpoch += 1
       stopTextLipSync()
       await hideDialogueBackground(ui, animateLinear)
     },
