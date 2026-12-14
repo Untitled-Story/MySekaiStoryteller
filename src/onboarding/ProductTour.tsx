@@ -8,12 +8,20 @@ export function ProductTour({
   active,
   steps,
   onComplete,
-  startDelayMs = 350
+  startDelayMs = 350,
+  onlyVisibleSteps = false
 }: {
   active: boolean
   steps: readonly DriveStep[]
   onComplete: () => void
   startDelayMs?: number
+  /**
+   * Drops the steps whose element is not in the page when the tour starts, so the last step that
+   * remains offers "Done". Without this, a tour whose elements are all missing would end at once
+   * and count as completed; with it, that tour does not start and stays due. Leave it off for
+   * tours whose elements appear as the user follows them.
+   */
+  onlyVisibleSteps?: boolean
 }): JSX.Element | null {
   const { t } = useTranslation()
   const onCompleteRef = useRef<() => void>(onComplete)
@@ -39,7 +47,21 @@ export function ProductTour({
     const timeoutId: number = window.setTimeout((): void => {
       if (cleaningUp) return
 
-      const preparedSteps: DriveStep[] = steps.map((step: DriveStep): DriveStep => {
+      const presentSteps: readonly DriveStep[] = onlyVisibleSteps
+        ? steps.filter(
+            (step: DriveStep): boolean =>
+              typeof step.element !== 'string' || document.querySelector(step.element) !== null
+          )
+        : steps
+      const wantsElements: boolean = steps.some(
+        (step: DriveStep): boolean => step.element !== undefined
+      )
+      const hasElements: boolean = presentSteps.some(
+        (step: DriveStep): boolean => step.element !== undefined
+      )
+      if (onlyVisibleSteps && wantsElements && !hasElements) return
+
+      const preparedSteps: DriveStep[] = presentSteps.map((step: DriveStep): DriveStep => {
         const completesOnClick: boolean = step.data?.completeOnElementClick === true
         const advancesOnClick: boolean = step.data?.advanceOnElementClick === true
         const requiresInput: boolean = step.data?.requireNonEmptyInput === true
@@ -147,7 +169,7 @@ export function ProductTour({
       window.clearTimeout(timeoutId)
       tour?.destroy()
     }
-  }, [active, startDelayMs, steps, t])
+  }, [active, onlyVisibleSteps, startDelayMs, steps, t])
 
   return null
 }

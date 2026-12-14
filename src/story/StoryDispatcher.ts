@@ -16,6 +16,9 @@ import { reduceStoryBeforeSnippet, reduceStorySnippet } from './reduceStory'
 import type { StorySceneState } from './state'
 import { createInitialStorySceneState } from './state'
 
+// How long an applied effect keeps playing before the preview pauses after it.
+const PAUSE_SETTLE_SECONDS: number = 0.6
+
 export default class StoryDispatcher {
   private readonly runtime: StoryRuntime
   private readonly registry: StorySnippetRegistry
@@ -212,6 +215,10 @@ export default class StoryDispatcher {
       if (snippet.type === 'Parallel') {
         await delaySeconds(snippet.delay, this.signal, this.runtime.clock)
         await this.runParallel(snippet.snippets, path, pauseAfterSnippetId)
+      } else if (snippet.id === pauseAfterSnippetId && snippet.type === 'ApplyEffect') {
+        // The story pauses here, so the effect is shown as it is when it has settled.
+        await this.runLeafSnippet({ ...snippet, data: { ...snippet.data, blocking: true } }, path)
+        await delaySeconds(PAUSE_SETTLE_SECONDS, this.signal, this.runtime.clock)
       } else {
         await this.runLeafSnippet(snippet, path)
       }

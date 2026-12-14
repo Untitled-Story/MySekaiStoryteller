@@ -1,26 +1,60 @@
-export type OnboardingSettings = {
-  mainTourVersion: number
-  editorTourVersion: number
+/** The product tours. Each one has a version, kept in {@link TOUR_VERSIONS}. */
+export type TourId = 'main' | 'editor' | 'gesture'
+
+/**
+ * The current version of each tour. A tour is shown to someone who has not completed it, or who
+ * completed an older version. Raise a version when a tour changes enough that everyone should see
+ * it again, and leave it alone for small fixes.
+ */
+export const TOUR_VERSIONS: Readonly<Record<TourId, number>> = {
+  main: 2,
+  editor: 1,
+  gesture: 2
 }
 
-export const MAIN_TOUR_VERSION: number = 1
-export const EDITOR_TOUR_VERSION: number = 1
+export type OnboardingSettings = {
+  /** The version of each tour that was completed, by tour id. Absent means never completed. */
+  completedTours: Readonly<Record<string, number>>
+}
 
 export const DEFAULT_ONBOARDING: OnboardingSettings = {
-  mainTourVersion: 0,
-  editorTourVersion: 0
+  completedTours: {}
 }
 
+/** Keeps every valid entry, including tours that only a newer version of the app knows. */
 export function normalizeOnboardingSettings(
-  value: OnboardingSettings | undefined
+  value: Partial<OnboardingSettings> | undefined
 ): OnboardingSettings {
+  const completedTours: Record<string, number> = {}
+  for (const [tour, version] of Object.entries(value?.completedTours ?? {})) {
+    if (Number.isInteger(version) && version > 0) completedTours[tour] = version
+  }
+  return { completedTours }
+}
+
+export function isTourDue(onboarding: OnboardingSettings, tour: TourId): boolean {
+  return (onboarding.completedTours[tour] ?? 0) < TOUR_VERSIONS[tour]
+}
+
+export function markTourCompleted(
+  onboarding: OnboardingSettings,
+  tour: TourId
+): OnboardingSettings {
+  const stored: number = onboarding.completedTours[tour] ?? 0
   return {
-    mainTourVersion: normalizeVersion(value?.mainTourVersion),
-    editorTourVersion: normalizeVersion(value?.editorTourVersion)
+    completedTours: { ...onboarding.completedTours, [tour]: Math.max(stored, TOUR_VERSIONS[tour]) }
   }
 }
 
-function normalizeVersion(value: number | undefined): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return 0
-  return value
+export function onboardingSettingsEqual(
+  left: OnboardingSettings,
+  right: OnboardingSettings
+): boolean {
+  const leftTours: [string, number][] = Object.entries(left.completedTours)
+  return (
+    leftTours.length === Object.keys(right.completedTours).length &&
+    leftTours.every(
+      ([tour, version]: [string, number]): boolean => right.completedTours[tour] === version
+    )
+  )
 }

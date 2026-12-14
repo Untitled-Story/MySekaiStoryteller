@@ -1,11 +1,13 @@
-import type { ChangeEvent, JSX, MouseEvent as ReactMouseEvent } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import type { ChangeEvent, JSX, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/ui/Input'
 import { Switch } from '@/components/ui/Switch'
 import { Button } from '@/components/ui/Button'
 import { useSettings } from '@/settings/useSettings'
+import type { SettingsHook } from '@/settings/useSettingsState'
 import type {
   AppLanguage,
+  ClickModifierBinding,
   PlaybackFontSettings,
   ShortcutBinding,
   ShortcutSettings
@@ -16,55 +18,78 @@ import {
   type DataFontInfo
 } from '@/settings/fonts'
 import {
+  clickModifierBindingsConflict,
+  clickModifierBindingsEqual,
+  clickModifierLabels,
+  clickModifiersFromEvent,
   DEFAULT_SHORTCUTS,
+  hasClickModifier,
   shortcutBindingFromEvent,
   shortcutBindingLabels,
   shortcutBindingsConflict,
-  shortcutBindingsEqual
+  shortcutBindingsEqual,
+  TOGGLE_SELECT_MODIFIER
 } from '@/settings/shortcuts'
+import { useUpdates } from '@/windows/main/hooks/useUpdates'
 import { SettingRow } from '@/windows/main/components/SettingRow'
 import { getDataFonts, getLogPath } from '@/workspace/api'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open } from '@/lib/dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
-import { FileArchive, FolderOpen, RotateCcw } from 'lucide-react'
+import { FileArchive, FolderOpen, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { describeError, logger } from '@/lib/logger'
 import { exportPreparedDiagnosticBundle, type DiagnosticExportResult } from '@/lib/diagnostics'
 import { getRuntimePlatform, isMobileRuntime } from '@/lib/platform'
-import { EDITOR_TOUR_VERSION, MAIN_TOUR_VERSION } from '@/onboarding/types'
-import { useNavigate } from 'react-router'
+import { clearSekaiModelCache, getSekaiModelCacheSize } from '@/modelDownload/api'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/style'
+import { invalidateFfmpegCapabilityCache, probeFfmpegCapabilities } from '@/export/exportApi'
+import type { FfmpegCapabilities } from '@/export/types'
 
 export default function SettingsPage(): JSX.Element {
   const { t } = useTranslation()
   const mobileRuntime: boolean = isMobileRuntime()
   const androidRuntime: boolean = getRuntimePlatform() === 'android'
+  const settings: SettingsHook = useSettings()
   const {
     language,
     appearance,
     playback,
     shortcuts,
-    onboarding,
     interaction,
+    exportSettings,
+    updates,
+    developerMode,
     workspaceDir,
     setLanguage,
     setFollowSystem,
     setManualTheme,
     setMemorySizeMb,
     setRenderPrecision,
+    setIdleFloat,
     setPlaybackFont,
     setShortcuts,
-    setOnboarding,
-    setTouchMode,
+    setFullscreenMode,
+    setFfmpegPath,
+    setUpdates,
+    setDeveloperMode,
     setWorkspaceDir
-  } = useSettings()
-  const navigate = useNavigate()
+  } = settings
+  const { status: updateStatus, update, checkNow } = useUpdates()
   const [renderPrecisionText, setRenderPrecisionText] = useState<string>(() =>
     renderPrecisionToText(playback.renderPrecision)
   )
+  const [ffmpegPathInput, setFfmpegPathInput] = useState<string>(
+    (): string => exportSettings.ffmpegPath ?? ''
+  )
+  const [ffmpegCaps, setFfmpegCaps] = useState<FfmpegCapabilities | null>(null)
+  const [checkingFfmpeg, setCheckingFfmpeg] = useState<boolean>(false)
+  const ffmpegProbeSeqRef = useRef<number>(0)
   const [dataFonts, setDataFonts] = useState<DataFontInfo[]>([])
   const [logPath, setLogPath] = useState<string>(() => t('settings.logDefault'))
   const [shortcutConflict, setShortcutConflict] = useState<ShortcutConflict | null>(null)
+  const [recordingRangeSelect, setRecordingRangeSelect] = useState<boolean>(false)
+  const [heldModifiers, setHeldModifiers] = useState<ClickModifierBinding | null>(null)
+  const [rangeSelectError, setRangeSelectError] = useState<string | null>(null)
   const [recordingShortcutId, setRecordingShortcutId] = useState<ShortcutCommandId | null>(null)
   const [diagnosticExportStatus, setDiagnosticExportStatus] =
     useState<DiagnosticExportStatus>('idle')
@@ -72,6 +97,50 @@ export default function SettingsPage(): JSX.Element {
   useEffect(() => {
     setRenderPrecisionText(renderPrecisionToText(playback.renderPrecision))
   }, [playback.renderPrecision])
+
+  useEffect((): void => {
+    setFfmpegPathInput(exportSettings.ffmpegPath ?? '')
+  }, [exportSettings.ffmpegPath])
+
+  const checkFfmpegStatus: (customPath?: string, forceRefresh?: boolean) => Promise<void> =
+    useCallback(
+      async (customPath?: string, forceRefresh: boolean = false): Promise<void> => {
+        if (mobileRuntime) return
+        const probeSeq: number = ++ffmpegProbeSeqRef.current
+        if (forceRefresh) {
+          invalidateFfmpegCapabilityCache()
+        }
+        setCheckingFfmpeg(true)
+        try {
+          const caps: FfmpegCapabilities = await probeFfmpegCapabilities(customPath)
+          if (ffmpegProbeSeqRef.current !== probeSeq) return
+          setFfmpegCaps(caps)
+        } catch {
+          if (ffmpegProbeSeqRef.current !== probeSeq) return
+          setFfmpegCaps({
+            available: false,
+            executablePath: null,
+            version: null,
+            customPathInvalid: Boolean(customPath),
+            hardwareEncoders: [],
+            softwareEncoders: []
+          })
+        } finally {
+          if (ffmpegProbeSeqRef.current === probeSeq) {
+            setCheckingFfmpeg(false)
+          }
+        }
+      },
+      [mobileRuntime]
+    )
+
+  useEffect((): (() => void) | undefined => {
+    if (mobileRuntime) return undefined
+    void checkFfmpegStatus(exportSettings.ffmpegPath)
+    return (): void => {
+      ffmpegProbeSeqRef.current += 1
+    }
+  }, [mobileRuntime, exportSettings.ffmpegPath, checkFfmpegStatus])
 
   useEffect(() => {
     let cancelled: boolean = false
@@ -155,15 +224,6 @@ export default function SettingsPage(): JSX.Element {
     }
   }
 
-  const handleRestartMainTour = (): void => {
-    setOnboarding({ ...onboarding, mainTourVersion: 0 })
-    navigate('/')
-  }
-
-  const handleRestartEditorTour = (): void => {
-    setOnboarding({ ...onboarding, editorTourVersion: 0 })
-  }
-
   const fontValue: string = playbackFontToSelectValue(playback.font)
   const missingDataFont: Extract<PlaybackFontSettings, { source: 'data' }> | null =
     getMissingDataFont(playback.font, dataFonts)
@@ -199,7 +259,35 @@ export default function SettingsPage(): JSX.Element {
 
   function handleRecordingShortcutIdChange(id: ShortcutCommandId | null): void {
     setShortcutConflict(null)
+    setRecordingRangeSelect(false)
     setRecordingShortcutId(id)
+  }
+
+  const handleRangeSelectChange = useCallback(
+    (binding: ClickModifierBinding): boolean => {
+      if (clickModifierBindingsConflict(binding, TOGGLE_SELECT_MODIFIER)) {
+        setRangeSelectError(t('settings.conflict', { title: t('settings.toggleSelect') }))
+        return false
+      }
+
+      setRangeSelectError(null)
+      setShortcuts({ ...shortcuts, editor: { ...shortcuts.editor, rangeSelect: binding } })
+      return true
+    },
+    [setShortcuts, shortcuts, t]
+  )
+
+  function handleRangeSelectRecordingChange(recording: boolean): void {
+    setRangeSelectError(null)
+    setHeldModifiers(null)
+    setShortcutConflict(null)
+    setRecordingShortcutId(null)
+    setRecordingRangeSelect(recording)
+  }
+
+  function handleRangeSelectReset(): void {
+    handleRangeSelectRecordingChange(false)
+    handleRangeSelectChange(DEFAULT_SHORTCUTS.editor.rangeSelect)
   }
 
   useEffect((): (() => void) | undefined => {
@@ -222,6 +310,55 @@ export default function SettingsPage(): JSX.Element {
     return (): void => window.removeEventListener('keydown', captureShortcut, true)
   }, [handleShortcutChange, recordingShortcutId])
 
+  // The range key is only modifier keys, so it is recorded by holding them and letting go: the
+  // most keys held together are what is kept.
+  useEffect((): (() => void) | undefined => {
+    if (!recordingRangeSelect) return undefined
+
+    let held: ClickModifierBinding | null = null
+    const count = (binding: ClickModifierBinding): number => clickModifierLabels(binding).length
+
+    function stop(): void {
+      setHeldModifiers(null)
+      setRecordingRangeSelect(false)
+    }
+
+    function captureKeyDown(event: KeyboardEvent): void {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (event.key === 'Escape') {
+        stop()
+        return
+      }
+
+      const current: ClickModifierBinding = clickModifiersFromEvent(event)
+      if (hasClickModifier(current) && (held === null || count(current) >= count(held))) {
+        held = current
+        setHeldModifiers(current)
+      }
+    }
+
+    function captureKeyUp(event: KeyboardEvent): void {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (hasClickModifier(clickModifiersFromEvent(event)) || held === null) return
+
+      const chosen: ClickModifierBinding = held
+      held = null
+      setHeldModifiers(null)
+      if (handleRangeSelectChange(chosen)) setRecordingRangeSelect(false)
+    }
+
+    window.addEventListener('keydown', captureKeyDown, true)
+    window.addEventListener('keyup', captureKeyUp, true)
+    window.addEventListener('blur', stop)
+    return (): void => {
+      window.removeEventListener('keydown', captureKeyDown, true)
+      window.removeEventListener('keyup', captureKeyUp, true)
+      window.removeEventListener('blur', stop)
+    }
+  }, [handleRangeSelectChange, recordingRangeSelect])
+
   return (
     <div
       className={cn(
@@ -229,14 +366,14 @@ export default function SettingsPage(): JSX.Element {
         mobileRuntime && 'mobile-page-scrollbar'
       )}
     >
-      {!androidRuntime ? (
-        <>
-          <div className="mb-2 w-full max-w-2xl space-y-1">
-            <h2 className="text-2xl font-semibold leading-tight">{t('settings.storage')}</h2>
-            <p className="text-sm text-muted-foreground">{t('settings.storageDescription')}</p>
-          </div>
+      <div className="mb-2 w-full max-w-2xl space-y-1">
+        <h2 className="text-2xl font-semibold leading-tight">{t('settings.storage')}</h2>
+        <p className="text-sm text-muted-foreground">{t('settings.storageDescription')}</p>
+      </div>
 
-          <div className="w-full max-w-2xl divide-y divide-border">
+      <div className="w-full max-w-2xl divide-y divide-border">
+        {!androidRuntime ? (
+          <>
             <SettingRow
               title={t('settings.workspace')}
               description={workspaceDir ?? t('common.missing')}
@@ -252,9 +389,10 @@ export default function SettingsPage(): JSX.Element {
                 {t('common.open')}
               </Button>
             </SettingRow>
-          </div>
-        </>
-      ) : null}
+          </>
+        ) : null}
+        <ModelCacheRow />
+      </div>
 
       <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
         <h2 className="text-2xl font-semibold leading-tight">{t('settings.diagnostics')}</h2>
@@ -296,20 +434,54 @@ export default function SettingsPage(): JSX.Element {
       </div>
 
       <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
-        <h2 className="text-2xl leading-tight font-semibold">{t('settings.interaction')}</h2>
-        <p className="text-sm text-muted-foreground">{t('settings.interactionDescription')}</p>
+        <h2 className="text-2xl font-semibold leading-tight">{t('updates.title')}</h2>
+        <p className="text-sm text-muted-foreground">{t('updates.description')}</p>
       </div>
 
       <div className="w-full max-w-2xl divide-y divide-border">
-        <SettingRow
-          title={t('settings.touchMode')}
-          description={t('settings.touchModeDescription')}
-        >
+        <SettingRow title={t('updates.auto')} description={t('updates.autoDescription')}>
           <Switch
-            checked={interaction.touchMode}
-            aria-label={t('settings.touchModeAria')}
-            onCheckedChange={setTouchMode}
+            checked={updates.autoCheck}
+            aria-label={t('updates.autoAria')}
+            onCheckedChange={(checked: boolean): void =>
+              setUpdates({ ...updates, autoCheck: checked })
+            }
           />
+        </SettingRow>
+        <SettingRow
+          title={t('updates.check')}
+          description={t('updates.checkDescription', { version: __APP_VERSION__ })}
+        >
+          <div className="flex flex-col items-end gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={updateStatus === 'checking'}
+              onClick={(): void => void checkNow()}
+            >
+              <RefreshCw
+                className={cn('mr-1.5 h-3.5 w-3.5', updateStatus === 'checking' && 'animate-spin')}
+              />
+              {updateStatus === 'checking' ? t('updates.checking') : t('updates.checkButton')}
+            </Button>
+            {updateStatus === 'upToDate' ||
+            updateStatus === 'error' ||
+            (updateStatus === 'available' && update) ? (
+              <p
+                className={cn(
+                  'max-w-72 text-right text-xs',
+                  updateStatus === 'error' ? 'text-destructive' : 'text-muted-foreground'
+                )}
+                aria-live="polite"
+              >
+                {updateStatus === 'upToDate'
+                  ? t('updates.upToDate')
+                  : updateStatus === 'error'
+                    ? t('updates.failed')
+                    : t('updates.availableStatus', { version: update?.version })}
+              </p>
+            ) : null}
+          </div>
         </SettingRow>
       </div>
 
@@ -384,7 +556,7 @@ export default function SettingsPage(): JSX.Element {
           <Input
             type="text"
             inputMode="decimal"
-            placeholder="Auto"
+            placeholder={t('settings.precisionAuto')}
             value={renderPrecisionText}
             onChange={(event) => {
               const nextText = event.target.value.trim()
@@ -401,6 +573,17 @@ export default function SettingsPage(): JSX.Element {
               }
             }}
             className="w-36"
+          />
+        </SettingRow>
+
+        <SettingRow
+          title={t('settings.idleFloat')}
+          description={t('settings.idleFloatDescription')}
+        >
+          <Switch
+            checked={playback.idleFloat}
+            aria-label={t('settings.idleFloat')}
+            onCheckedChange={setIdleFloat}
           />
         </SettingRow>
 
@@ -436,6 +619,153 @@ export default function SettingsPage(): JSX.Element {
       {!mobileRuntime ? (
         <>
           <div className="w-full max-w-2xl space-y-1 mt-8 mb-2">
+            <h2 className="text-2xl font-semibold leading-tight">
+              {t('videoExport.settingsTitle')}
+            </h2>
+            <p className="text-sm text-muted-foreground">{t('videoExport.settingsDescription')}</p>
+          </div>
+
+          <div className="w-full max-w-2xl space-y-4">
+            <SettingRow
+              title={t('videoExport.ffmpegPath')}
+              description={t('videoExport.ffmpegPathDescription')}
+            >
+              <div className="flex flex-wrap items-center gap-2 justify-end">
+                <Input
+                  type="text"
+                  aria-label={t('videoExport.ffmpegPath')}
+                  className="h-9 w-56 text-sm"
+                  placeholder={t('videoExport.ffmpegPathPlaceholder')}
+                  value={ffmpegPathInput}
+                  onChange={(e: ChangeEvent<HTMLInputElement>): void =>
+                    setFfmpegPathInput(e.target.value)
+                  }
+                  onBlur={(): void => {
+                    const trimmed: string = ffmpegPathInput.trim()
+                    const normalized: string | undefined = trimmed.length > 0 ? trimmed : undefined
+                    if (normalized !== exportSettings.ffmpegPath) {
+                      setFfmpegPath(normalized)
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={(): void => {
+                    void open({
+                      directory: false,
+                      multiple: false,
+                      title: t('videoExport.ffmpegPath')
+                    })
+                      .then((selected: string | string[] | null): void => {
+                        if (typeof selected === 'string' && selected.trim().length > 0) {
+                          const nextPath: string = selected.trim()
+                          setFfmpegPathInput(nextPath)
+                          setFfmpegPath(nextPath)
+                        }
+                      })
+                      .catch((): void => undefined)
+                  }}
+                >
+                  {t('videoExport.browseFfmpeg')}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!ffmpegPathInput && !exportSettings.ffmpegPath}
+                  onClick={(): void => {
+                    setFfmpegPathInput('')
+                    if (exportSettings.ffmpegPath !== undefined) {
+                      setFfmpegPath(undefined)
+                    }
+                  }}
+                >
+                  {t('videoExport.clearFfmpeg')}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={checkingFfmpeg}
+                  onClick={(): void => {
+                    const trimmed: string = ffmpegPathInput.trim()
+                    const targetPath: string | undefined = trimmed.length > 0 ? trimmed : undefined
+                    if (targetPath !== exportSettings.ffmpegPath) {
+                      invalidateFfmpegCapabilityCache()
+                      setFfmpegPath(targetPath)
+                    } else {
+                      void checkFfmpegStatus(targetPath, true)
+                    }
+                  }}
+                >
+                  {checkingFfmpeg
+                    ? t('videoExport.checkingFfmpeg')
+                    : t('videoExport.recheckFfmpeg')}
+                </Button>
+              </div>
+            </SettingRow>
+
+            <div className="rounded-md border bg-muted/30 px-4 py-3 text-xs space-y-1">
+              {checkingFfmpeg ? (
+                <div className="text-muted-foreground">{t('videoExport.checkingFfmpeg')}</div>
+              ) : ffmpegCaps?.customPathInvalid ? (
+                <div className="text-destructive">{t('videoExport.ffmpegCustomInvalid')}</div>
+              ) : ffmpegCaps?.available ? (
+                <>
+                  <div className="font-medium text-foreground">
+                    {t('videoExport.ffmpegDetected', { version: ffmpegCaps.version ?? '' })}
+                  </div>
+                  {ffmpegCaps.executablePath && (
+                    <div
+                      className="truncate text-muted-foreground"
+                      title={ffmpegCaps.executablePath}
+                    >
+                      {ffmpegCaps.executablePath}
+                    </div>
+                  )}
+                  {ffmpegCaps.hardwareEncoders.length > 0 && (
+                    <div className="text-muted-foreground">
+                      {t('videoExport.ffmpegHwEncoders', {
+                        encoders: ffmpegCaps.hardwareEncoders.join(', ')
+                      })}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-muted-foreground">{t('videoExport.ffmpegMissing')}</div>
+              )}
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {androidRuntime ? (
+        <>
+          <div className="w-full max-w-2xl space-y-1 mt-8 mb-2">
+            <h2 className="text-2xl font-semibold leading-tight">{t('settings.interaction')}</h2>
+            <p className="text-sm text-muted-foreground">{t('settings.interactionDescription')}</p>
+          </div>
+
+          <div className="w-full max-w-2xl space-y-6">
+            <SettingRow
+              title={t('settings.fullscreenMode')}
+              description={t('settings.fullscreenModeDescription')}
+            >
+              <Switch
+                checked={interaction.fullscreenMode}
+                aria-label={t('settings.fullscreenModeAria')}
+                onCheckedChange={setFullscreenMode}
+              />
+            </SettingRow>
+          </div>
+        </>
+      ) : null}
+
+      {!mobileRuntime ? (
+        <>
+          <div className="w-full max-w-2xl space-y-1 mt-8 mb-2">
             <h2 className="text-2xl font-semibold leading-tight">{t('settings.shortcuts')}</h2>
             <p className="text-sm text-muted-foreground">{t('settings.shortcutsDescription')}</p>
           </div>
@@ -448,7 +778,44 @@ export default function SettingsPage(): JSX.Element {
             recordingShortcutId={recordingShortcutId}
             onRecordingShortcutIdChange={handleRecordingShortcutIdChange}
             onReset={handleShortcutReset}
-          />
+          >
+            <SettingRow
+              title={t('settings.rangeSelect')}
+              description={t('settings.rangeSelectDescription')}
+            >
+              <ShortcutBindingEditor
+                labels={[
+                  ...clickModifierLabels(shortcuts.editor.rangeSelect),
+                  t('settings.clickKey')
+                ]}
+                isDefault={clickModifierBindingsEqual(
+                  shortcuts.editor.rangeSelect,
+                  DEFAULT_SHORTCUTS.editor.rangeSelect
+                )}
+                error={rangeSelectError}
+                recording={recordingRangeSelect}
+                recordingLabels={
+                  heldModifiers
+                    ? [...clickModifierLabels(heldModifiers), t('settings.clickKey')]
+                    : null
+                }
+                recordingHint={t('settings.recordingModifiers')}
+                onRecordingChange={handleRangeSelectRecordingChange}
+                onReset={handleRangeSelectReset}
+              />
+            </SettingRow>
+            <SettingRow
+              title={t('settings.toggleSelect')}
+              description={t('settings.toggleSelectDescription')}
+            >
+              {/* Right padding of a reset button and its gap, so the keys line up with the rows above. */}
+              <div className="flex h-8 items-center md:pr-9.5">
+                <ShortcutKeys
+                  labels={[...clickModifierLabels(TOGGLE_SELECT_MODIFIER), t('settings.clickKey')]}
+                />
+              </div>
+            </SettingRow>
+          </ShortcutGroup>
           <ShortcutGroup
             title={t('settings.player')}
             commands={PLAYER_SHORTCUT_COMMANDS}
@@ -461,37 +828,21 @@ export default function SettingsPage(): JSX.Element {
         </>
       ) : null}
 
-      <div className="w-full max-w-2xl space-y-1 mt-8 mb-2">
-        <h2 className="text-2xl font-semibold leading-tight">{t('settings.onboarding')}</h2>
-        <p className="text-sm text-muted-foreground">{t('settings.onboardingDescription')}</p>
+      <div className="mt-8 mb-2 w-full max-w-2xl space-y-1">
+        <h2 className="text-2xl leading-tight font-semibold">{t('settings.developer')}</h2>
+        <p className="text-sm text-muted-foreground">{t('settings.developerDescription')}</p>
       </div>
 
-      <div className="w-full max-w-2xl divide-y divide-border pb-4">
+      <div className="w-full max-w-2xl space-y-6">
         <SettingRow
-          title={t('settings.mainTour')}
-          description={
-            onboarding.mainTourVersion >= MAIN_TOUR_VERSION
-              ? t('settings.completed')
-              : t('settings.mainTourPending')
-          }
+          title={t('settings.developerMode')}
+          description={t('settings.developerModeDescription')}
         >
-          <Button variant="outline" size="sm" onClick={handleRestartMainTour}>
-            <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-            {t('settings.restart')}
-          </Button>
-        </SettingRow>
-        <SettingRow
-          title={t('settings.editorTour')}
-          description={
-            onboarding.editorTourVersion >= EDITOR_TOUR_VERSION
-              ? t('settings.editorTourComplete')
-              : t('settings.editorTourPending')
-          }
-        >
-          <Button variant="outline" size="sm" onClick={handleRestartEditorTour}>
-            <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-            {t('settings.restart')}
-          </Button>
+          <Switch
+            checked={developerMode}
+            aria-label={t('settings.developerMode')}
+            onCheckedChange={setDeveloperMode}
+          />
         </SettingRow>
       </div>
     </div>
@@ -500,6 +851,8 @@ export default function SettingsPage(): JSX.Element {
 
 type ShortcutCommandId =
   | 'editor.save'
+  | 'editor.undo'
+  | 'editor.redo'
   | 'player.reload'
   | 'player.enterFullscreen'
   | 'player.exitFullscreen'
@@ -525,6 +878,18 @@ const EDITOR_SHORTCUT_COMMANDS: readonly ShortcutCommandDefinition[] = [
     scope: 'editor',
     titleKey: 'settings.saveProject',
     descriptionKey: 'settings.saveProjectDescription'
+  },
+  {
+    id: 'editor.undo',
+    scope: 'editor',
+    titleKey: 'settings.undoEdit',
+    descriptionKey: 'settings.undoEditDescription'
+  },
+  {
+    id: 'editor.redo',
+    scope: 'editor',
+    titleKey: 'settings.redoEdit',
+    descriptionKey: 'settings.redoEditDescription'
   }
 ]
 
@@ -560,6 +925,79 @@ const SHORTCUT_COMMANDS: readonly ShortcutCommandDefinition[] = [
   ...PLAYER_SHORTCUT_COMMANDS
 ]
 
+type ModelCacheStatus = 'idle' | 'clearing' | 'cleared' | 'error'
+
+/** Size of the sekai.best model cache with a button to clear it. */
+function ModelCacheRow(): JSX.Element {
+  const { t } = useTranslation()
+  const [bytes, setBytes] = useState<number | null>(null)
+  const [status, setStatus] = useState<ModelCacheStatus>('idle')
+
+  const refreshSize = useCallback((): void => {
+    getSekaiModelCacheSize().then(setBytes, (error: unknown): void =>
+      logger.error('settings.model_cache_size_failed', { error: describeError(error) })
+    )
+  }, [])
+
+  useEffect((): void => {
+    refreshSize()
+  }, [refreshSize])
+
+  async function clear(): Promise<void> {
+    setStatus('clearing')
+    try {
+      await clearSekaiModelCache()
+      setStatus('cleared')
+    } catch (error: unknown) {
+      logger.error('settings.model_cache_clear_failed', { error: describeError(error) })
+      setStatus('error')
+    } finally {
+      refreshSize()
+    }
+  }
+
+  return (
+    <SettingRow
+      title={t('settings.modelCache')}
+      description={t('settings.modelCacheDescription', {
+        size: bytes === null ? '…' : formatBytes(bytes)
+      })}
+    >
+      <div className="flex flex-col items-end gap-1.5">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={status === 'clearing' || bytes === 0}
+          onClick={(): void => void clear()}
+        >
+          <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+          {t('settings.clearModelCache')}
+        </Button>
+        <p
+          className={cn(
+            'min-h-4 max-w-72 text-right text-xs transition-opacity duration-150 motion-reduce:transition-none',
+            status === 'error' ? 'text-destructive' : 'text-muted-foreground',
+            status === 'cleared' || status === 'error' ? 'opacity-100' : 'opacity-0'
+          )}
+          aria-live="polite"
+        >
+          {status === 'cleared'
+            ? t('settings.modelCacheCleared')
+            : status === 'error'
+              ? t('settings.modelCacheClearFailed')
+              : null}
+        </p>
+      </div>
+    </SettingRow>
+  )
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(0, Math.round(bytes / 1024))} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
 function ShortcutGroup({
   title,
   commands,
@@ -567,7 +1005,8 @@ function ShortcutGroup({
   conflict,
   recordingShortcutId,
   onRecordingShortcutIdChange,
-  onReset
+  onReset,
+  children
 }: {
   title: string
   commands: readonly ShortcutCommandDefinition[]
@@ -576,6 +1015,8 @@ function ShortcutGroup({
   recordingShortcutId: ShortcutCommandId | null
   onRecordingShortcutIdChange: (id: ShortcutCommandId | null) => void
   onReset: (id: ShortcutCommandId) => void
+  /** Rows that follow the commands. */
+  children?: ReactNode
 }): JSX.Element {
   const { t } = useTranslation()
   return (
@@ -594,7 +1035,7 @@ function ShortcutGroup({
               description={t(command.descriptionKey)}
             >
               <ShortcutBindingEditor
-                binding={binding}
+                labels={shortcutBindingLabels(binding)}
                 isDefault={shortcutBindingsEqual(binding, defaultBinding)}
                 error={conflict?.id === command.id ? conflict.message : null}
                 recording={recordingShortcutId === command.id}
@@ -606,23 +1047,31 @@ function ShortcutGroup({
             </SettingRow>
           )
         })}
+        {children}
       </div>
     </div>
   )
 }
 
 function ShortcutBindingEditor({
-  binding,
+  labels,
   isDefault,
   error,
   recording,
+  recordingLabels = null,
+  recordingHint,
   onRecordingChange,
   onReset
 }: {
-  binding: ShortcutBinding
+  /** The keys shown while the binding is not being recorded. */
+  labels: readonly string[]
   isDefault: boolean
   error: string | null
   recording: boolean
+  /** The keys held so far while recording, when there are any. */
+  recordingLabels?: readonly string[] | null
+  /** What to show while recording and nothing is held. Defaults to the shared recording text. */
+  recordingHint?: string
   onRecordingChange: (recording: boolean) => void
   onReset: () => void
 }): JSX.Element {
@@ -639,9 +1088,15 @@ function ShortcutBindingEditor({
           onClick={(): void => onRecordingChange(!recording)}
         >
           {recording ? (
-            <span className="text-xs text-muted-foreground">{t('settings.recording')}</span>
+            recordingLabels ? (
+              <ShortcutKeys labels={recordingLabels} />
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                {recordingHint ?? t('settings.recording')}
+              </span>
+            )
           ) : (
-            <ShortcutKeys binding={binding} />
+            <ShortcutKeys labels={labels} />
           )}
         </Button>
         <Button
@@ -663,18 +1118,15 @@ function ShortcutBindingEditor({
   )
 }
 
-function ShortcutKeys({ binding }: { binding: ShortcutBinding }): JSX.Element {
+function ShortcutKeys({ labels }: { labels: readonly string[] }): JSX.Element {
   return (
-    <span
-      className="flex items-center gap-1"
-      aria-label={shortcutBindingLabels(binding).join(' + ')}
-    >
-      {shortcutBindingLabels(binding).map(
+    <span className="flex items-center gap-1" aria-label={labels.join(' + ')}>
+      {labels.map(
         (key: string): JSX.Element => (
           <kbd
             key={key}
             aria-hidden="true"
-            className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted/55 px-1 font-mono text-[10px] font-medium text-foreground shadow-[0_1px_0_0_var(--border)]"
+            className="inline-flex h-5 min-w-5 items-center justify-center rounded border whitespace-nowrap border-border bg-muted/55 px-1 font-mono text-[10px] font-medium text-foreground shadow-[0_1px_0_0_var(--border)]"
           >
             {key}
           </kbd>
@@ -692,6 +1144,10 @@ function getShortcutBinding(settings: ShortcutSettings, id: ShortcutCommandId): 
   switch (id) {
     case 'editor.save':
       return settings.editor.save
+    case 'editor.undo':
+      return settings.editor.undo
+    case 'editor.redo':
+      return settings.editor.redo
     case 'player.reload':
       return settings.player.reload
     case 'player.enterFullscreen':
@@ -711,6 +1167,10 @@ function updateShortcutBinding(
   switch (id) {
     case 'editor.save':
       return { ...settings, editor: { ...settings.editor, save: binding } }
+    case 'editor.undo':
+      return { ...settings, editor: { ...settings.editor, undo: binding } }
+    case 'editor.redo':
+      return { ...settings, editor: { ...settings.editor, redo: binding } }
     case 'player.reload':
       return { ...settings, player: { ...settings.player, reload: binding } }
     case 'player.enterFullscreen':

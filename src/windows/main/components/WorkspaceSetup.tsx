@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open } from '@/lib/dialog'
 import { Button } from '@/components/ui/Button'
 import { getDefaultWorkspaceDir } from '@/workspace/api'
 import { FolderOpen } from 'lucide-react'

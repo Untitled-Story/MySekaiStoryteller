@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Toast, type ToastVariant } from '@/components/ui/Toast'
@@ -16,10 +16,12 @@ import {
   Trash2,
   Clock,
   Download,
-  Upload
+  Film,
+  Upload,
+  Pin,
+  PinOff
 } from 'lucide-react'
-import { open, save } from '@tauri-apps/plugin-dialog'
-import { useSettings } from '@/settings/useSettings'
+import { open, save } from '@/lib/dialog'
 import { useViewportMode, type ViewportMode } from '@/hooks/useViewportMode'
 import { isMobileRuntime } from '@/lib/platform'
 
@@ -28,10 +30,20 @@ import { CreateProjectDialog } from '@/windows/main/components/CreateProjectDial
 import { useProjectsMetadata } from '@/windows/main/hooks/useProjectsMetadata'
 import { useSpinOnce } from '@/windows/main/hooks/useSpinOnce'
 import type { ProjectMetadata } from '@/project/metadata'
-import { deleteProject, renameProject } from '@/project/api'
+import { deleteProject, renameProject, setProjectPinned } from '@/project/api'
 import { timeAgo } from '@/windows/main/utils/time'
 import { openEditorWindow, openPlayerWindow } from '@/windows/api'
 import { exportProjectArchive, requestProjectImport } from '@/project/archive'
+import { getProjectAssets, getProjectPath } from '@/project/api'
+import type { ProjectAssets } from '@/project/assets'
+import { getProjectStory } from '@/story/api'
+import type { StoryData } from '@/story/schema'
+import { getModelRegistry } from '@/modelRegistry/api'
+import type { ModelRegistry } from '@/modelRegistry/schema'
+import { getSettings } from '@/settings/api'
+import type { AppSettings } from '@/settings/types'
+import { getDataPath } from '@/workspace/api'
+import type { VideoExportProjectData } from '@/components/VideoExportDialog'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -64,15 +76,26 @@ type ExportNotice = {
   variant: ToastVariant
 }
 
+// The export dialog pulls in the whole renderer, so it is only loaded when a project is exported.
+const VideoExportDialog = lazy(
+  async (): Promise<{
+    default: typeof import('@/components/VideoExportDialog').VideoExportDialog
+  }> => {
+    const module: typeof import('@/components/VideoExportDialog') = await import(
+      '@/components/VideoExportDialog'
+    )
+    return { default: module.VideoExportDialog }
+  }
+)
+
 export default function ProjectsPage(): JSX.Element {
   const { t } = useTranslation()
   const { projects, fetchProjects, loading } = useProjectsMetadata()
   const { spinning, spin } = useSpinOnce()
-  const { interaction } = useSettings()
   const viewportMode: ViewportMode = useViewportMode()
   const phoneLayout: boolean = viewportMode === 'phone'
   const mobileRuntime: boolean = isMobileRuntime()
-  const alwaysShowRowActions: boolean = phoneLayout || interaction.touchMode
+  const alwaysShowRowActions: boolean = mobileRuntime
 
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -85,6 +108,13 @@ export default function ProjectsPage(): JSX.Element {
   const [isRenaming, setIsRenaming] = useState(false)
   const [exportingProject, setExportingProject] = useState<string | null>(null)
   const [exportNotice, setExportNotice] = useState<ExportNotice | null>(null)
+  const [videoExportTarget, setVideoExportTarget] = useState<string | null>(null)
+  const [videoExportOpen, setVideoExportOpen] = useState<boolean>(false)
+
+  function openVideoExportDialog(projectTitle: string): void {
+    setVideoExportTarget(projectTitle)
+    setVideoExportOpen(true)
+  }
 
   const filtered = useMemo(() => {
     let result: ProjectMetadata[] = [...projects]
@@ -94,11 +124,12 @@ export default function ProjectsPage(): JSX.Element {
       result = result.filter((p) => p.title.toLowerCase().includes(query))
     }
 
-    if (sortMode === 'recent') {
-      result.sort((a, b) => b.lastModified - a.lastModified)
-    } else {
-      result.sort((a, b) => a.title.localeCompare(b.title))
-    }
+    result.sort((a, b) => {
+      const pinnedDiff: number = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+      if (pinnedDiff !== 0) return pinnedDiff
+      if (sortMode === 'recent') return b.lastModified - a.lastModified
+      return a.title.localeCompare(b.title)
+    })
 
     return result
   }, [projects, search, sortMode])
@@ -172,6 +203,19 @@ export default function ProjectsPage(): JSX.Element {
     } finally {
       setIsRenaming(false)
       setRenameTarget(null)
+    }
+  }
+
+  const handleTogglePin = async (projectName: string, pinned: boolean): Promise<void> => {
+    try {
+      await setProjectPinned(projectName, pinned)
+      spin(fetchProjects)
+    } catch (error) {
+      alert(
+        t(pinned ? 'project.pinFailed' : 'project.unpinFailed', {
+          error: error instanceof Error ? error.message : t('common.unknownError')
+        })
+      )
     }
   }
 
@@ -323,7 +367,12 @@ export default function ProjectsPage(): JSX.Element {
                     )}
                   >
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{metadata.title}</p>
+                      <div className="flex items-center gap-1 min-w-0">
+                        {metadata.pinned && (
+                          <Pin className="w-3 h-3 flex-shrink-0 text-muted-foreground" />
+                        )}
+                        <p className="text-sm font-medium truncate">{metadata.title}</p>
+                      </div>
                       <div className="flex items-center text-xs text-muted-foreground mt-0.5">
                         <Clock className="w-3 h-3 mr-1 flex-shrink-0" />
                         <span>{timeAgo(metadata.lastModified)}</span>
@@ -353,6 +402,16 @@ export default function ProjectsPage(): JSX.Element {
                       >
                         <Play className="w-3.5 h-3.5" />
                       </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className={phoneLayout ? 'size-10' : 'size-9'}
+                        aria-label={t('videoExport.exportVideo')}
+                        title={t('videoExport.exportVideo')}
+                        onClick={(): void => openVideoExportDialog(metadata.title)}
+                      >
+                        <Film className="w-3.5 h-3.5" />
+                      </Button>
                     </div>
                   </div>
                 </ContextMenuTrigger>
@@ -360,6 +419,16 @@ export default function ProjectsPage(): JSX.Element {
                   <ContextMenuItem onClick={() => handleOpenEditor(metadata.title)}>
                     <Edit3 className="w-4 h-4 mr-2" />
                     {t('common.edit')}
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    onClick={(): void => void handleTogglePin(metadata.title, !metadata.pinned)}
+                  >
+                    {metadata.pinned ? (
+                      <PinOff className="w-4 h-4 mr-2" />
+                    ) : (
+                      <Pin className="w-4 h-4 mr-2" />
+                    )}
+                    {metadata.pinned ? t('project.unpin') : t('project.pin')}
                   </ContextMenuItem>
                   <ContextMenuItem
                     onClick={() => {
@@ -378,6 +447,10 @@ export default function ProjectsPage(): JSX.Element {
                     {exportingProject === metadata.title
                       ? t('projectArchive.exporting')
                       : t('projectArchive.export')}
+                  </ContextMenuItem>
+                  <ContextMenuItem onClick={(): void => openVideoExportDialog(metadata.title)}>
+                    <Film className="w-4 h-4 mr-2" />
+                    {t('videoExport.exportVideo')}
                   </ContextMenuItem>
                   <ContextMenuItem
                     variant="destructive"
@@ -466,6 +539,43 @@ export default function ProjectsPage(): JSX.Element {
           closeLabel={t('common.close')}
           onDismiss={(): void => setExportNotice(null)}
         />
+      )}
+
+      {videoExportTarget && (
+        <Suspense fallback={null}>
+          <VideoExportDialog
+            open={videoExportOpen}
+            onOpenChange={setVideoExportOpen}
+            projectName={videoExportTarget}
+            loadProjectData={async (): Promise<VideoExportProjectData> => {
+              const targetName: string = videoExportTarget
+              const [projectPath, dataPath, settings, assets, modelRegistry, story]: [
+                string,
+                string,
+                AppSettings | null,
+                ProjectAssets,
+                ModelRegistry,
+                StoryData
+              ] = await Promise.all([
+                getProjectPath(targetName),
+                getDataPath(),
+                getSettings(),
+                getProjectAssets(targetName),
+                getModelRegistry(),
+                getProjectStory(targetName)
+              ])
+              return {
+                projectName: targetName,
+                story,
+                assets,
+                modelRegistry,
+                dataPath,
+                projectPath,
+                settings
+              }
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )

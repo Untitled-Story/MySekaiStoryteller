@@ -14,16 +14,19 @@ import type {
 } from './schema'
 import type { ModelRegistry } from '@/modelRegistry/schema'
 import type { SekaiLive2DModel } from '@/lib/live2d'
+import type { StaticModelSprite } from '@/lib/staticModel'
 import type { StoryVisualEffectRegistry } from './vfx'
 import type { StoryPlaybackClock } from './playbackClock'
 import type { StorySceneState } from './state'
 
 export type { LeafSnippetData, SnippetData, StoryData } from './schema'
 
+export type StoryModelDisplay = SekaiLive2DModel | StaticModelSprite
+
 export type StoryModelInstance = {
   key: string
   asset: ModelAsset
-  model: SekaiLive2DModel
+  model: StoryModelDisplay
 }
 
 export type ResolvedAsset<TAsset> = {
@@ -115,12 +118,23 @@ export type StoryApplyEffectOptions = {
   target: EffectTargetData
   effect: VisualEffectData
   duration: number
+  blocking: boolean
+  signal?: AbortSignal
 }
 
 export type StoryRemoveEffectOptions = {
   effectId: string
   duration: number
 }
+
+export type StorySpeakContext = {
+  model: StoryModelInstance['model']
+  modelKey: string
+  voiceKey: string
+  voiceUrl: string
+}
+
+export type StorySpeakHandler = (context: StorySpeakContext) => Promise<void>
 
 export type StorySceneApi = {
   readonly layers: StoryLayers
@@ -131,6 +145,8 @@ export type StorySceneApi = {
   invalidateState(): void
   restoreState(state: StorySceneState): Promise<void>
   waitForPendingActions(): Promise<void>
+  stepVisualEffects(deltaMs: number): void
+  waitForVisualEffectsReady(): Promise<void> | void
   setLayoutMode(mode: LayoutModeData): Promise<void>
   setBackground(backgroundKey: string): Promise<void>
   showModel(options: StoryModelAppearOptions): Promise<void>

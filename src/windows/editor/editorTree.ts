@@ -1,4 +1,10 @@
-import type { EditorNode, EditorStory } from './editorDocument'
+import type { FlatTreeNode } from './editorCatalog'
+import {
+  normalizeSnippetRoots,
+  removeSnippetSubtrees,
+  type EditorNode,
+  type EditorStory
+} from './editorDocument'
 
 export type SnippetDropPlacement = 'before' | 'inside' | 'after'
 
@@ -42,30 +48,11 @@ export function moveSnippetSubtrees(
     beforeId = findNextSiblingOutsideSet(story.snippets, target.id, sourceIdSet)
   }
 
-  const withoutSources: EditorNode[] = removeNodes(story.snippets, sourceIdSet)
+  const withoutSources: EditorStory = removeSnippetSubtrees(story, [...sourceIdSet])
   return {
     ...story,
-    snippets: insertBeforeManyInList(withoutSources, targetParentId, beforeId, sources)
+    snippets: insertBeforeManyInList(withoutSources.snippets, targetParentId, beforeId, sources)
   }
-}
-
-export function normalizeSnippetRoots(
-  story: EditorStory,
-  sourceIds: readonly string[]
-): EditorNode[] {
-  const selectedIds: Set<string> = new Set(sourceIds)
-  const roots: EditorNode[] = []
-
-  function visit(nodes: readonly EditorNode[], ancestorSelected: boolean): void {
-    for (const node of nodes) {
-      const selected: boolean = selectedIds.has(node.id)
-      if (selected && !ancestorSelected) roots.push(node)
-      if (node.type === 'Parallel') visit(node.snippets, ancestorSelected || selected)
-    }
-  }
-
-  visit(story.snippets, false)
-  return roots
 }
 
 export function collectSnippetIdsInDocumentOrder(story: EditorStory): string[] {
@@ -100,18 +87,6 @@ function findParentId(nodes: readonly EditorNode[], childId: string): string | n
     if (nestedParentId) return nestedParentId
   }
   return null
-}
-
-function removeNodes(nodes: readonly EditorNode[], selectedIds: ReadonlySet<string>): EditorNode[] {
-  return nodes.reduce((next: EditorNode[], node: EditorNode): EditorNode[] => {
-    if (selectedIds.has(node.id)) return next
-    if (node.type === 'Parallel') {
-      next.push({ ...node, snippets: removeNodes(node.snippets, selectedIds) })
-      return next
-    }
-    next.push(node)
-    return next
-  }, [])
 }
 
 function insertBeforeManyInList(
@@ -191,4 +166,128 @@ function containsNode(node: EditorNode, id: string | null): boolean {
   return node.snippets.some(
     (child: EditorNode): boolean => child.id === id || containsNode(child, id)
   )
+}
+
+export type StoryMoveTarget = {
+  nodeId: string
+  placement: SnippetDropPlacement
+}
+
+export type StoryContextMoves = {
+  up: StoryMoveTarget | null
+  down: StoryMoveTarget | null
+  indent: StoryMoveTarget | null
+  outdent: StoryMoveTarget | null
+}
+
+const NO_SELECTION: ReadonlySet<string> = new Set<string>()
+
+/**
+ * The moves a snippet's menu offers. When the snippet belongs to the selection, the whole selection
+ * moves together, so the neighbours are the nearest snippets outside it.
+ */
+export function resolveContextMoves(
+  nodes: readonly FlatTreeNode[],
+  source: FlatTreeNode,
+  selectedIds: ReadonlySet<string> = NO_SELECTION
+): StoryContextMoves {
+  const siblingIndex: number | undefined = source.path.at(-1)
+  const parentPath: readonly number[] = source.path.slice(0, -1)
+  if (siblingIndex === undefined) {
+    return { up: null, down: null, indent: null, outdent: null }
+  }
+
+  const moving: ReadonlySet<string> = selectedIds.has(source.node.id) ? selectedIds : NO_SELECTION
+  const previousSibling: FlatTreeNode | undefined = findSiblingOutside(
+    nodes,
+    parentPath,
+    siblingIndex,
+    -1,
+    moving
+  )
+  const nextSibling: FlatTreeNode | undefined = findSiblingOutside(
+    nodes,
+    parentPath,
+    siblingIndex,
+    1,
+    moving
+  )
+  const parent: FlatTreeNode | undefined =
+    parentPath.length > 0 ? findTreeNodeAtPath(nodes, parentPath) : undefined
+
+  return {
+    up: previousSibling ? { nodeId: previousSibling.node.id, placement: 'before' } : null,
+    down: nextSibling ? { nodeId: nextSibling.node.id, placement: 'after' } : null,
+    indent:
+      previousSibling?.node.type === 'Parallel'
+        ? { nodeId: previousSibling.node.id, placement: 'inside' }
+        : null,
+    outdent:
+      parent?.node.type === 'Parallel' ? { nodeId: parent.node.id, placement: 'after' } : null
+  }
+}
+
+function findSiblingOutside(
+  nodes: readonly FlatTreeNode[],
+  parentPath: readonly number[],
+  startIndex: number,
+  direction: -1 | 1,
+  excludedIds: ReadonlySet<string>
+): FlatTreeNode | undefined {
+  for (let index: number = startIndex + direction; index >= 0; index += direction) {
+    const candidate: FlatTreeNode | undefined = findTreeNodeAtPath(nodes, [...parentPath, index])
+    if (!candidate) return undefined
+    if (!excludedIds.has(candidate.node.id)) return candidate
+  }
+  return undefined
+}
+
+/** The snippets a drag moves: the whole selection when the dragged one is part of it, else just it. */
+export function dragSourceIds(
+  selectedIds: ReadonlySet<string>,
+  draggedId: string
+): ReadonlySet<string> {
+  return selectedIds.has(draggedId) ? selectedIds : new Set<string>([draggedId])
+}
+
+/** Whether dropping the sources on `target` would put a snippet into itself or one of its own. */
+export function isInvalidBatchDropTarget(
+  target: FlatTreeNode,
+  nodes: readonly FlatTreeNode[],
+  sourceIds: ReadonlySet<string>
+): boolean {
+  if (sourceIds.has(target.node.id)) return true
+  return nodes.some(
+    (candidate: FlatTreeNode): boolean =>
+      sourceIds.has(candidate.node.id) && isPathDescendant(target.path, candidate.path)
+  )
+}
+
+export function isPathDescendant(
+  path: readonly number[],
+  ancestorPath: readonly number[]
+): boolean {
+  return (
+    path.length > ancestorPath.length &&
+    ancestorPath.every((index: number, depth: number): boolean => path[depth] === index)
+  )
+}
+
+const nodesByPathCache = new WeakMap<readonly FlatTreeNode[], Map<string, FlatTreeNode>>()
+
+/** Looks a node up by its path. The index is built once per `nodes` array, so a render that resolves every row stays linear. */
+function findTreeNodeAtPath(
+  nodes: readonly FlatTreeNode[],
+  path: readonly number[]
+): FlatTreeNode | undefined {
+  let index: Map<string, FlatTreeNode> | undefined = nodesByPathCache.get(nodes)
+  if (!index) {
+    index = new Map<string, FlatTreeNode>()
+    for (const candidate of nodes) {
+      const key: string = candidate.path.join('.')
+      if (!index.has(key)) index.set(key, candidate)
+    }
+    nodesByPathCache.set(nodes, index)
+  }
+  return index.get(path.join('.'))
 }

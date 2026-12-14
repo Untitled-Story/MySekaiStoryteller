@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "MySekaiStoryteller",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "identifier": "org.untitled-story.storyteller",
   "build": {
     "frontendDist": "../dist",
@@ -18,7 +18,9 @@
         "width": 1000,
         "height": 600,
         "resizable": true,
-        "visible": true
+        "visible": true,
+        "backgroundThrottling": "disabled",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {

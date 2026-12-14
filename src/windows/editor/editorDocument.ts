@@ -123,8 +123,26 @@ export function editorHistoryReducer(
   }
 }
 
+const storyComparisonCache = new WeakMap<EditorStory, WeakMap<EditorStory, boolean>>()
+
+/**
+ * Compares two stories by content. Stories are replaced rather than edited in place, so the answer for a pair
+ * of story objects never changes and is remembered: the editor asks about the same pair on every render.
+ */
 export function storiesEqual(left: EditorStory, right: EditorStory): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
+  if (left === right) return true
+
+  let cachedForLeft: WeakMap<EditorStory, boolean> | undefined = storyComparisonCache.get(left)
+  if (!cachedForLeft) {
+    cachedForLeft = new WeakMap<EditorStory, boolean>()
+    storyComparisonCache.set(left, cachedForLeft)
+  }
+  const cached: boolean | undefined = cachedForLeft.get(right)
+  if (cached !== undefined) return cached
+
+  const equal: boolean = JSON.stringify(left) === JSON.stringify(right)
+  cachedForLeft.set(right, equal)
+  return equal
 }
 
 export function findEditorNode(story: EditorStory, id: string | null): EditorNode | null {
@@ -231,7 +249,7 @@ export function duplicateSnippetSubtrees(
   story: EditorStory,
   selectedIds: readonly string[]
 ): DuplicateSnippetsResult | null {
-  const roots: readonly EditorNode[] = collectSelectedRoots(story, selectedIds)
+  const roots: readonly EditorNode[] = normalizeSnippetRoots(story, selectedIds)
   if (roots.length === 0) return null
 
   let nextStory: EditorStory = story
@@ -247,39 +265,14 @@ export function duplicateSnippetSubtrees(
   return { story: nextStory, duplicatedIds }
 }
 
-export function removeSnippetSubtree(story: EditorStory, selectedId: string): EditorStory {
-  return {
-    ...story,
-    snippets: removeFromList(story.snippets, selectedId)
-  }
-}
-
-export type RemoveSnippetsResult = {
-  story: EditorStory
-  nextSelectedId: string | null
-}
-
-export function removeSnippetSubtrees(
+/**
+ * The roots of a selection: the selected snippets that do not sit inside another selected snippet,
+ * in document order. Moving, copying or removing a root already covers everything inside it.
+ */
+export function normalizeSnippetRoots(
   story: EditorStory,
   selectedIds: readonly string[]
-): RemoveSnippetsResult {
-  const roots: readonly EditorNode[] = collectSelectedRoots(story, selectedIds)
-  if (roots.length === 0) {
-    return { story, nextSelectedId: selectedIds[0] ?? null }
-  }
-
-  const rootIds: Set<string> = new Set(roots.map((root: EditorNode): string => root.id))
-  const nextSelectedId: string | null = findSelectionAfterRemoval(story, roots)
-  return {
-    story: {
-      ...story,
-      snippets: removeManyFromList(story.snippets, rootIds)
-    },
-    nextSelectedId
-  }
-}
-
-function collectSelectedRoots(story: EditorStory, selectedIds: readonly string[]): EditorNode[] {
+): EditorNode[] {
   const selected: Set<string> = new Set(selectedIds)
   const roots: EditorNode[] = []
 
@@ -295,51 +288,47 @@ function collectSelectedRoots(story: EditorStory, selectedIds: readonly string[]
   return roots
 }
 
-function findSelectionAfterRemoval(
+export function removeSnippetSubtrees(
   story: EditorStory,
-  roots: readonly EditorNode[]
-): string | null {
-  const firstRoot: EditorNode | undefined = roots[0]
-  if (!firstRoot) return story.snippets[0]?.id ?? null
-
-  const firstParentId: string | null = findParentId(story.snippets, firstRoot.id)
-  const parentNode: EditorNode | null = firstParentId ? findEditorNode(story, firstParentId) : null
-  const siblings: readonly EditorNode[] =
-    parentNode?.type === 'Parallel' ? parentNode.snippets : story.snippets
+  selectedIds: readonly string[]
+): EditorStory {
+  const roots: readonly EditorNode[] = normalizeSnippetRoots(story, selectedIds)
+  if (roots.length === 0) return story
 
   const rootIds: Set<string> = new Set(roots.map((root: EditorNode): string => root.id))
-  const firstIndex: number = siblings.findIndex(
-    (node: EditorNode): boolean => node.id === firstRoot.id
-  )
-  if (firstIndex >= 0) {
-    for (let index: number = firstIndex - 1; index >= 0; index -= 1) {
-      if (!rootIds.has(siblings[index].id)) return siblings[index].id
-    }
-    for (let index: number = firstIndex + 1; index < siblings.length; index += 1) {
-      if (!rootIds.has(siblings[index].id)) return siblings[index].id
-    }
-  }
-
-  if (firstParentId) return firstParentId
-  return null
+  return { ...story, snippets: removeFromList(story.snippets, rootIds) }
 }
 
-function removeManyFromList(
-  nodes: readonly EditorNode[],
-  selectedIds: ReadonlySet<string>
-): EditorNode[] {
-  return nodes.reduce((next: EditorNode[], node: EditorNode): EditorNode[] => {
-    if (selectedIds.has(node.id)) return next
-    if (node.type === 'Parallel') {
-      next.push({
-        ...node,
-        snippets: removeManyFromList(node.snippets, selectedIds)
-      })
-      return next
-    }
-    next.push(node)
-    return next
-  }, [])
+/**
+ * Picks the snippet to select once `removedIds` have been removed from `story`. A selection outside
+ * the removed snippets stays where it is. Otherwise it moves to whatever takes the place of the
+ * removed snippet that held it: the next sibling that survives, else the previous one, else the
+ * parent.
+ */
+export function selectionAfterRemoval(
+  story: EditorStory,
+  removedIds: readonly string[],
+  selectedId: string | null
+): string | null {
+  if (!selectedId) return null
+
+  const roots: readonly EditorNode[] = normalizeSnippetRoots(story, removedIds)
+  const holder: EditorNode | undefined = roots.find((root: EditorNode): boolean =>
+    subtreeContains(root, selectedId)
+  )
+  if (!holder) return selectedId
+
+  const removed: Set<string> = new Set(roots.map((root: EditorNode): string => root.id))
+  const siblings: readonly EditorNode[] | null = findSiblingList(story.snippets, holder.id)
+  if (siblings) {
+    const index: number = siblings.findIndex((node: EditorNode): boolean => node.id === holder.id)
+    const survives = (node: EditorNode): boolean => !removed.has(node.id)
+    const neighbor: EditorNode | undefined =
+      siblings.slice(index + 1).find(survives) ?? siblings.slice(0, index).reverse().find(survives)
+    if (neighbor) return neighbor.id
+  }
+
+  return findParentId(story.snippets, holder.id)
 }
 
 export function updateSnippet(
@@ -434,12 +423,12 @@ function repairLegacyAssetDefaultsInList(
     const definition = getBuiltinSnippetDefinition(node.type)
     for (const field of definition.fields) {
       if (field.kind !== 'asset' || field.optional) continue
-      const placeholder: string =
-        field.assetKind === 'models'
-          ? 'model'
-          : field.assetKind === 'backgrounds'
-            ? 'background'
-            : 'voice'
+      const placeholder: string = {
+        models: 'model',
+        backgrounds: 'background',
+        voices: 'voice',
+        effects: 'effect'
+      }[field.assetKind]
       const currentValue: unknown = getValueAtPath(repaired, field.path)
       const firstKey: string | undefined = Object.keys(assets[field.assetKind])[0]
       if (currentValue === placeholder && !assets[field.assetKind][placeholder] && firstKey) {
@@ -464,6 +453,27 @@ function findNodeInList(nodes: readonly EditorNode[], id: string): EditorNode | 
       const nested: EditorNode | null = findNodeInList(node.snippets, id)
       if (nested) return nested
     }
+  }
+
+  return null
+}
+
+function subtreeContains(node: EditorNode, id: string): boolean {
+  if (node.id === id) return true
+  return (
+    node.type === 'Parallel' &&
+    node.snippets.some((child: EditorNode): boolean => subtreeContains(child, id))
+  )
+}
+
+/** The list that directly holds `id`: the top level or the children of a Parallel snippet. */
+function findSiblingList(nodes: readonly EditorNode[], id: string): readonly EditorNode[] | null {
+  if (nodes.some((node: EditorNode): boolean => node.id === id)) return nodes
+
+  for (const node of nodes) {
+    if (node.type !== 'Parallel') continue
+    const nested: readonly EditorNode[] | null = findSiblingList(node.snippets, id)
+    if (nested) return nested
   }
 
   return null
@@ -532,14 +542,14 @@ function insertAfter(
   return [...nodes.slice(0, index + 1), inserted, ...nodes.slice(index + 1)]
 }
 
-function removeFromList(nodes: readonly EditorNode[], selectedId: string): EditorNode[] {
+function removeFromList(
+  nodes: readonly EditorNode[],
+  removedIds: ReadonlySet<string>
+): EditorNode[] {
   return nodes.reduce((next: EditorNode[], node: EditorNode): EditorNode[] => {
-    if (node.id === selectedId) return next
+    if (removedIds.has(node.id)) return next
     if (node.type === 'Parallel') {
-      next.push({
-        ...node,
-        snippets: removeFromList(node.snippets, selectedId)
-      })
+      next.push({ ...node, snippets: removeFromList(node.snippets, removedIds) })
       return next
     }
 
@@ -625,6 +635,14 @@ function nodeReferencesAsset(node: EditorNode, assetKind: StoryAssetKind, key: s
     return node.type === 'Talk' && node.data.voice === key
   }
 
+  if (assetKind === 'effects') {
+    return (
+      node.type === 'ApplyEffect' &&
+      node.data.effect.type === 'Natsume' &&
+      node.data.effect.asset === key
+    )
+  }
+
   if (assetKind !== 'models') return false
 
   switch (node.type) {
@@ -672,6 +690,16 @@ function renameNodeAssetReference(
   }
   if (assetKind === 'voices' && node.type === 'Talk') {
     return node.data.voice === oldKey ? { ...node, data: { ...node.data, voice: newKey } } : node
+  }
+  if (assetKind === 'effects') {
+    return node.type === 'ApplyEffect' &&
+      node.data.effect.type === 'Natsume' &&
+      node.data.effect.asset === oldKey
+      ? {
+          ...node,
+          data: { ...node.data, effect: { ...node.data.effect, asset: newKey } }
+        }
+      : node
   }
   if (assetKind !== 'models') return node
 

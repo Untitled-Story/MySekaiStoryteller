@@ -291,3 +291,6 @@ fabric.properties
 .pnpm-store/
 data/
 tests/
+
+# Internal design notes
+docs/internal/

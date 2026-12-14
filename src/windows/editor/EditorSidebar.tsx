@@ -7,6 +7,7 @@ import type {
 } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useLongPressContextMenu } from '@/hooks/useLongPressContextMenu'
+import { ExtensionSlot, useExtensionSnapshot, type RegisteredSnippetTemplate } from '@/extensions'
 import type { LucideIcon } from 'lucide-react'
 import {
   ArrowDown,
@@ -14,6 +15,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Pencil,
   FolderPlus,
   GripVertical,
   ImagePlus,
@@ -22,10 +24,14 @@ import {
   LibraryBig,
   Play,
   Plus,
+  Puzzle,
   Search,
+  SquareCheck,
+  SquareMinus,
   Trash2,
   UserPlus,
-  Volume2
+  Volume2,
+  WandSparkles
 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import {
@@ -49,8 +55,11 @@ import {
   type StoryAssetKind
 } from '@/story'
 import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
+import { projectAssetUrl } from '@/lib/projectAssetUrl'
 import { isDesktopRuntime } from '@/lib/platform'
 import { cn } from '@/lib/style'
+import type { ClickModifierBinding } from '@/settings/types'
+import { ActionSheet, type ActionSheetItem } from './ActionSheet'
 import {
   getAssetItems,
   NODE_PRESENTATIONS,
@@ -61,7 +70,16 @@ import {
 } from './editorCatalog'
 import { formatNodeSummary } from './editorCatalog'
 import type { AddableSnippetType, EditorNode } from './editorDocument'
-import type { SnippetDropPlacement } from './editorTree'
+import { selectModeForClick, type SelectMode } from './editorSelection'
+import {
+  dragSourceIds,
+  isInvalidBatchDropTarget,
+  isPathDescendant,
+  resolveContextMoves,
+  type SnippetDropPlacement,
+  type StoryContextMoves,
+  type StoryMoveTarget
+} from './editorTree'
 import { useTranslation } from 'react-i18next'
 import {
   localizeAssetKind,
@@ -79,31 +97,22 @@ type StoryDropTarget = {
   indicatorDepth: number
 }
 
-type StoryMoveTarget = {
-  nodeId: string
-  placement: SnippetDropPlacement
-}
-
-type StoryContextMoves = {
-  up: StoryMoveTarget | null
-  down: StoryMoveTarget | null
-  indent: StoryMoveTarget | null
-  outdent: StoryMoveTarget | null
-}
-
 export function EditorSidebar({
   activePanel,
   searchQuery,
+  compactToolbar,
+  touchMode,
   treeNodes,
   selectedNodeId,
   selectedNodeIds,
   multiSelectActive,
-  touchModeEnabled,
+  rangeSelect,
   activeSnippetIds,
   expandedParallelIds,
   assets,
   selectedAsset,
   addDialogOpen,
+  projectPath,
   onActivePanelChange,
   onSearchQueryChange,
   onSelectNode,
@@ -111,40 +120,44 @@ export function EditorSidebar({
   onPreviewSnippet,
   onDuplicateSnippet,
   onDeleteSnippet,
-  onExitMultiSelect,
+  onClearSelection,
+  onEditSnippet,
   onToggleParallel,
   onMoveSnippet,
   onSelectAsset,
   onAddDialogOpenChange,
   onAddSnippet,
+  onAddExtensionSnippet,
   onImportAsset,
   onRegisterModel
 }: {
   activePanel: EditorSidebarTab
   searchQuery: string
+  compactToolbar: boolean
+  touchMode: boolean
   treeNodes: readonly FlatTreeNode[]
   selectedNodeId: string | null
   selectedNodeIds: ReadonlySet<string>
+  /** Touch multi-select: a tap toggles a snippet instead of selecting only it. */
   multiSelectActive: boolean
-  touchModeEnabled: boolean
+  /** The keys held while clicking to select a range. */
+  rangeSelect: ClickModifierBinding
   activeSnippetIds: ReadonlySet<string>
   expandedParallelIds: ReadonlySet<string>
   assets: ProjectAssets
   selectedAsset: EditorAssetSelection | null
   addDialogOpen: boolean
+  projectPath: string
   onActivePanelChange: (panel: EditorSidebarTab) => void
   onSearchQueryChange: (query: string) => void
-  onSelectNode: (
-    nodeId: string,
-    mode: 'replace' | 'toggle' | 'range' | 'add' | 'start',
-    activateMultiSelect: boolean
-  ) => void
+  onSelectNode: (nodeId: string, mode: SelectMode) => void
   onContextSelectSnippet: (nodeId: string) => void
   onPreviewSnippet: (nodeId: string) => void
   onDuplicateSnippet: (nodeId: string) => void
   onDeleteSnippet: (nodeId: string) => void
-  onExitMultiSelect: (preferredNodeId?: string) => void
+  onEditSnippet?: (nodeId: string) => void
   onToggleParallel: (nodeId: string) => void
+  onClearSelection: () => void
   onMoveSnippet: (
     sourceIds: readonly string[],
     targetId: string,
@@ -153,60 +166,68 @@ export function EditorSidebar({
   onSelectAsset: (selection: EditorAssetSelection) => void
   onAddDialogOpenChange: (open: boolean) => void
   onAddSnippet: (type: AddableSnippetType) => void
+  onAddExtensionSnippet?: (template: RegisteredSnippetTemplate) => void
   onImportAsset: (kind: Exclude<ProjectAssetKind, 'models'>) => void
   onRegisterModel: () => void
 }): JSX.Element {
   const { t } = useTranslation()
   const searchLabel: string =
     activePanel === 'story' ? t('editor.searchSnippets') : t('editor.searchAssets')
+  const searching: boolean = searchQuery.trim().length > 0
+  const dragEnabled: boolean = !searching
+  const dragDisabledHint: string = t('editor.dragDisabledHint')
 
   return (
     <aside className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-r bg-muted/20">
-      <div className="flex h-12 shrink-0 items-center border-b px-3">
-        <div className="flex h-8 items-center rounded-md bg-muted p-0.5">
-          <TabButton
-            active={activePanel === 'story'}
-            label={t('editor.story')}
-            onClick={(): void => onActivePanelChange('story')}
-          />
-          <TabButton
-            active={activePanel === 'assets'}
-            label={t('editor.assets')}
-            onClick={(): void => onActivePanelChange('assets')}
-          />
-        </div>
-        {activePanel === 'story' ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-tour="editor-add-snippet"
-            className="ml-auto size-8"
-            aria-label={t('editor.addSnippet')}
-            title={t('editor.addSnippet')}
-            onClick={(): void => onAddDialogOpenChange(true)}
-          >
-            <Plus className="size-4" />
-          </Button>
-        ) : (
-          <LibraryBig className="ml-auto size-4 text-muted-foreground" />
-        )}
-      </div>
+      {compactToolbar ? null : (
+        <>
+          <div className="flex h-12 shrink-0 items-center border-b px-3">
+            <div className="flex h-8 items-center rounded-md bg-muted p-0.5">
+              <TabButton
+                active={activePanel === 'story'}
+                label={t('editor.story')}
+                onClick={(): void => onActivePanelChange('story')}
+              />
+              <TabButton
+                active={activePanel === 'assets'}
+                label={t('editor.assets')}
+                onClick={(): void => onActivePanelChange('assets')}
+              />
+            </div>
+            {activePanel === 'story' ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-tour="editor-add-snippet"
+                className="ml-auto size-8 shrink-0"
+                aria-label={t('editor.addSnippet')}
+                title={t('editor.addSnippet')}
+                onClick={(): void => onAddDialogOpenChange(true)}
+              >
+                <Plus className="size-4" />
+              </Button>
+            ) : (
+              <LibraryBig className="ml-auto size-4 shrink-0 text-muted-foreground" />
+            )}
+          </div>
 
-      <div className="border-b p-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            aria-label={searchLabel}
-            placeholder={searchLabel}
-            value={searchQuery}
-            className="h-8 border-none bg-background pl-8 text-xs shadow-xs"
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              onSearchQueryChange(event.currentTarget.value)
-            }
-          />
-        </div>
-      </div>
+          <div className="border-b p-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                aria-label={searchLabel}
+                placeholder={searchLabel}
+                value={searchQuery}
+                className="h-8 border-none bg-background pl-8 text-xs shadow-xs"
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  onSearchQueryChange(event.currentTarget.value)
+                }
+              />
+            </div>
+          </div>
+        </>
+      )}
 
       {activePanel === 'story' ? (
         <StoryTree
@@ -214,7 +235,7 @@ export function EditorSidebar({
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
           multiSelectActive={multiSelectActive}
-          touchModeEnabled={touchModeEnabled}
+          rangeSelect={rangeSelect}
           activeSnippetIds={activeSnippetIds}
           expandedParallelIds={expandedParallelIds}
           onSelect={onSelectNode}
@@ -222,10 +243,14 @@ export function EditorSidebar({
           onPreview={onPreviewSnippet}
           onDuplicate={onDuplicateSnippet}
           onDelete={onDeleteSnippet}
-          onExitMultiSelect={onExitMultiSelect}
+          onClearSelection={onClearSelection}
           onToggleParallel={onToggleParallel}
           onMove={onMoveSnippet}
-          dragEnabled={!searchQuery.trim()}
+          dragEnabled={dragEnabled}
+          touchMode={touchMode}
+          dragDisabledHint={dragDisabledHint}
+          bottomInset={compactToolbar}
+          onEdit={onEditSnippet}
           onAdd={(): void => onAddDialogOpenChange(true)}
         />
       ) : (
@@ -233,17 +258,37 @@ export function EditorSidebar({
           assets={assets}
           query={searchQuery}
           selectedAsset={selectedAsset}
+          projectPath={projectPath}
           onSelect={onSelectAsset}
           onImport={onImportAsset}
           onRegisterModel={onRegisterModel}
         />
       )}
 
+      {compactToolbar && activePanel === 'story' ? (
+        <Button
+          type="button"
+          size="icon"
+          data-tour="editor-add-snippet"
+          className="absolute right-4 bottom-4 z-10 size-12 rounded-full shadow-lg"
+          aria-label={t('editor.addSnippet')}
+          title={t('editor.addSnippet')}
+          onClick={(): void => onAddDialogOpenChange(true)}
+        >
+          <Plus className="size-5" />
+        </Button>
+      ) : null}
+
       <AddSnippetDialog
         open={addDialogOpen}
         assets={assets}
         onOpenChange={onAddDialogOpenChange}
         onAdd={onAddSnippet}
+        onAddExtensionSnippet={onAddExtensionSnippet}
+      />
+      <ExtensionSlot
+        name="editor.sidebar.footer"
+        className="shrink-0 flex-col items-stretch border-t px-3 py-2"
       />
     </aside>
   )
@@ -274,12 +319,24 @@ function TabButton({
   )
 }
 
+const TOUCH_ROW_DRAG_LONG_PRESS_MS: number = 380
+// Movement that decides whether a touch is a scroll or a horizontal swipe. It also cancels the
+// long press that would arm a drag.
+const TOUCH_AXIS_LOCK_PX: number = 10
+// How far a swipe must travel, and how much more horizontal than vertical, to select a snippet.
+const SWIPE_COMMIT_PX: number = 48
+const SWIPE_MAX_PX: number = 72
+const DOUBLE_TAP_MS: number = 300
+const DRAG_ACTIVATE_PX: number = 6
+const DRAG_AUTO_SCROLL_EDGE_PX: number = 56
+const DRAG_AUTO_SCROLL_MAX_PX_PER_FRAME: number = 18
+
 function StoryTree({
   nodes,
   selectedNodeId,
   selectedNodeIds,
   multiSelectActive,
-  touchModeEnabled,
+  rangeSelect,
   activeSnippetIds,
   expandedParallelIds,
   onSelect,
@@ -287,36 +344,44 @@ function StoryTree({
   onPreview,
   onDuplicate,
   onDelete,
-  onExitMultiSelect,
+  onClearSelection,
   onToggleParallel,
   onMove,
   dragEnabled,
+  touchMode,
+  dragDisabledHint,
+  bottomInset,
+  onEdit,
   onAdd
 }: {
   nodes: readonly FlatTreeNode[]
   selectedNodeId: string | null
   selectedNodeIds: ReadonlySet<string>
   multiSelectActive: boolean
-  touchModeEnabled: boolean
+  rangeSelect: ClickModifierBinding
   activeSnippetIds: ReadonlySet<string>
   expandedParallelIds: ReadonlySet<string>
-  onSelect: (
-    nodeId: string,
-    mode: 'replace' | 'toggle' | 'range' | 'add' | 'start',
-    activateMultiSelect: boolean
-  ) => void
+  onSelect: (nodeId: string, mode: SelectMode) => void
   onContextSelect: (nodeId: string) => void
   onPreview: (nodeId: string) => void
   onDuplicate: (nodeId: string) => void
   onDelete: (nodeId: string) => void
-  onExitMultiSelect: (preferredNodeId?: string) => void
+  onClearSelection: () => void
   onToggleParallel: (nodeId: string) => void
   onMove: (sourceIds: readonly string[], targetId: string, placement: SnippetDropPlacement) => void
   dragEnabled: boolean
+  touchMode: boolean
+  dragDisabledHint: string
+  bottomInset: boolean
+  onEdit?: (nodeId: string) => void
   onAdd: () => void
 }): JSX.Element {
   const { t } = useTranslation()
   const treeRef = useRef<HTMLDivElement | null>(null)
+  const longPressTimerRef = useRef<number | null>(null)
+  const autoScrollFrameRef = useRef<number | null>(null)
+  const dragPointerRef = useRef<{ x: number; y: number } | null>(null)
+  const suppressClickRef = useRef<boolean>(false)
   const pointerRef = useRef<{
     pointerId: number
     sourceId: string
@@ -324,28 +389,41 @@ function StoryTree({
     startY: number
     lastY: number
     active: boolean
-    longPressReady: boolean
-    scrollMode: boolean
+    armed: boolean
+    requiresLongPress: boolean
+    moved: boolean
+    /** Decided by the first movement of a touch: scrolling the list or swiping a row. */
+    axis: 'x' | 'y' | null
   } | null>(null)
-  const longPressDragTimerRef = useRef<number | null>(null)
   const dropTargetRef = useRef<StoryDropTarget | null>(null)
-  const lastLeftSwipeRef = useRef<{ nodeId: string; at: number } | null>(null)
-  const suppressClickRef = useRef<{ nodeId: string; until: number } | null>(null)
   const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<StoryDropTarget | null>(null)
+  const [pressedNodeId, setPressedNodeId] = useState<string | null>(null)
+  const [actionNodeId, setActionNodeId] = useState<string | null>(null)
+  const [actionSheetOpen, setActionSheetOpen] = useState<boolean>(false)
+  const [swipe, setSwipe] = useState<{ nodeId: string; offset: number } | null>(null)
+  const lastTapRef = useRef<{ nodeId: string; at: number } | null>(null)
 
-  function clearLongPressDragTimer(): void {
-    if (longPressDragTimerRef.current !== null) {
-      window.clearTimeout(longPressDragTimerRef.current)
-      longPressDragTimerRef.current = null
+  useEffect((): (() => void) => {
+    return (): void => {
+      clearLongPressTimer()
+      clearAutoScroll()
+    }
+  }, [])
+
+  function clearLongPressTimer(): void {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
     }
   }
 
-  function resetPointerDragState(): void {
-    clearLongPressDragTimer()
-    pointerRef.current = null
-    setDraggedNodeId(null)
-    updateDropTarget(null)
+  function clearAutoScroll(): void {
+    if (autoScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(autoScrollFrameRef.current)
+      autoScrollFrameRef.current = null
+    }
+    dragPointerRef.current = null
   }
 
   function updateDropTarget(nextTarget: StoryDropTarget | null): void {
@@ -353,55 +431,44 @@ function StoryTree({
     setDropTarget(nextTarget)
   }
 
-  // While a long-press drag is armed, block native touch scrolling (WebView).
-  useEffect((): (() => void) | void => {
-    const tree: HTMLDivElement | null = treeRef.current
-    if (!tree || draggedNodeId === null) return
-    function blockTouchScroll(event: TouchEvent): void {
-      const pointer = pointerRef.current
-      if (pointer?.longPressReady) {
-        event.preventDefault()
-      }
+  function resetPointerState(event?: ReactPointerEvent<HTMLDivElement>): void {
+    clearLongPressTimer()
+    clearAutoScroll()
+    if (event && treeRef.current?.hasPointerCapture(event.pointerId)) {
+      treeRef.current.releasePointerCapture(event.pointerId)
     }
-    tree.addEventListener('touchmove', blockTouchScroll, { passive: false })
-    return (): void => {
-      tree.removeEventListener('touchmove', blockTouchScroll)
-    }
-  }, [draggedNodeId])
+    pointerRef.current = null
+    setDraggedNodeId(null)
+    setPressedNodeId(null)
+    setSwipe(null)
+    updateDropTarget(null)
+  }
+
+  function armPointerDrag(pointerId: number): void {
+    const pointer: typeof pointerRef.current = pointerRef.current
+    if (!pointer || pointer.pointerId !== pointerId || pointer.armed) return
+    pointer.armed = true
+    setPressedNodeId(pointer.sourceId)
+    treeRef.current?.setPointerCapture(pointerId)
+  }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
-    if (!dragEnabled || event.button !== 0) return
+    if (event.button !== 0) return
     if (!(event.target instanceof Element)) return
     if (event.target.closest('[data-no-drag]')) return
-
-    const isHandle: boolean = Boolean(event.target.closest('[data-drag-handle]'))
-    // Multi-select touch: long-press anywhere on the row to drag (not only the grip).
-    const wholeRowLongPress: boolean =
-      !isHandle && touchModeEnabled && multiSelectActive && event.pointerType !== 'mouse'
-    if (!isHandle && !wholeRowLongPress) return
 
     const row: HTMLElement | null = event.target.closest<HTMLElement>('[data-snippet-id]')
     const sourceId: string | undefined = row?.dataset.snippetId
     if (!sourceId) return
 
-    clearLongPressDragTimer()
+    const fromHandle: boolean = Boolean(event.target.closest('[data-drag-handle]'))
+    // Desktop: grip-handle drag only. Touch: the whole row, where a long press arms a drag and
+    // releasing without moving opens the actions.
+    if (!touchMode && (!dragEnabled || !fromHandle)) return
 
-    if (isHandle) {
-      event.currentTarget.setPointerCapture(event.pointerId)
-      pointerRef.current = {
-        pointerId: event.pointerId,
-        sourceId,
-        startX: event.clientX,
-        startY: event.clientY,
-        lastY: event.clientY,
-        active: false,
-        longPressReady: true,
-        scrollMode: false
-      }
-      return
-    }
-
-    // Wait for a hold before arming drag so left-swipe selection still works.
+    const requiresLongPress: boolean = touchMode
+    clearLongPressTimer()
+    suppressClickRef.current = false
     pointerRef.current = {
       pointerId: event.pointerId,
       sourceId,
@@ -409,70 +476,68 @@ function StoryTree({
       startY: event.clientY,
       lastY: event.clientY,
       active: false,
-      longPressReady: false,
-      scrollMode: false
+      armed: !requiresLongPress,
+      requiresLongPress,
+      moved: false,
+      axis: null
     }
-    const pointerId: number = event.pointerId
-    longPressDragTimerRef.current = window.setTimeout((): void => {
-      longPressDragTimerRef.current = null
-      const pointer = pointerRef.current
-      if (pointer === null) return
-      if (pointer.pointerId !== pointerId || pointer.longPressReady || pointer.scrollMode) return
-      pointer.longPressReady = true
-      // Prevent the pending release from toggling selection after a hold-to-drag.
-      suppressClickRef.current = { nodeId: pointer.sourceId, until: Date.now() + 800 }
-      setDraggedNodeId(pointer.sourceId)
-      treeRef.current?.setPointerCapture(pointerId)
-    }, 320)
+
+    event.currentTarget.setPointerCapture(event.pointerId)
+    if (!requiresLongPress) return
+
+    longPressTimerRef.current = window.setTimeout((): void => {
+      longPressTimerRef.current = null
+      armPointerDrag(event.pointerId)
+    }, TOUCH_ROW_DRAG_LONG_PRESS_MS)
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
     const pointer: typeof pointerRef.current = pointerRef.current
     if (!pointer || pointer.pointerId !== event.pointerId) return
 
-    const dx: number = event.clientX - pointer.startX
-    const dy: number = event.clientY - pointer.startY
-    const distance: number = Math.hypot(dx, dy)
+    const distance: number = Math.hypot(
+      event.clientX - pointer.startX,
+      event.clientY - pointer.startY
+    )
 
-    if (!pointer.longPressReady) {
-      if (pointer.scrollMode) {
+    if (!pointer.armed) {
+      const dx: number = event.clientX - pointer.startX
+      const dy: number = event.clientY - pointer.startY
+      if (pointer.axis === null && distance > TOUCH_AXIS_LOCK_PX) {
+        pointer.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+        pointer.moved = true
+        clearLongPressTimer()
+      }
+      if (pointer.axis === 'x') {
+        const offset: number = Math.max(-SWIPE_MAX_PX, Math.min(SWIPE_MAX_PX, dx))
+        setSwipe({ nodeId: pointer.sourceId, offset })
+      } else if (pointer.axis === 'y') {
         const tree: HTMLDivElement | null = treeRef.current
-        if (tree) {
-          tree.scrollTop -= event.clientY - pointer.lastY
-          pointer.lastY = event.clientY
-          event.preventDefault()
-        }
-        return
+        if (tree) tree.scrollTop -= event.clientY - pointer.lastY
       }
-      // Finger moved before long-press: vertical → scroll list; horizontal → leave to swipe.
-      if (distance > 10) {
-        clearLongPressDragTimer()
-        if (Math.abs(dy) >= Math.abs(dx)) {
-          pointer.scrollMode = true
-          pointer.lastY = event.clientY
-          const tree: HTMLDivElement | null = treeRef.current
-          if (tree) {
-            tree.scrollTop -= dy
-            event.preventDefault()
-          }
-        } else {
-          pointerRef.current = null
-        }
-      }
+      pointer.lastY = event.clientY
+      event.preventDefault()
       return
     }
 
     if (!pointer.active) {
-      if (distance < 6) return
+      if (distance < DRAG_ACTIVATE_PX) return
+      if (!dragEnabled) return
       pointer.active = true
+      suppressClickRef.current = true
       setDraggedNodeId(pointer.sourceId)
-      if (!treeRef.current?.hasPointerCapture(event.pointerId)) {
-        treeRef.current?.setPointerCapture(event.pointerId)
-      }
     }
 
     event.preventDefault()
-    const element: Element | null = document.elementFromPoint(event.clientX, event.clientY)
+    updateDragTarget(event.clientX, event.clientY)
+    scheduleAutoScroll(event.clientX, event.clientY)
+  }
+
+  function updateDragTarget(clientX: number, clientY: number): void {
+    const pointer: typeof pointerRef.current = pointerRef.current
+    if (!pointer) return
+
+    const element: Element | null = document.elementFromPoint(clientX, clientY)
     const row: HTMLElement | null = element?.closest<HTMLElement>('[data-snippet-id]') ?? null
     const targetId: string | undefined = row?.dataset.snippetId
     const source: FlatTreeNode | undefined = nodes.find(
@@ -488,7 +553,7 @@ function StoryTree({
 
     const treeBounds: DOMRect | undefined = treeRef.current?.getBoundingClientRect()
     const outdentTarget: StoryDropTarget | null = resolveOutdentTarget(
-      event.clientX,
+      clientX,
       treeBounds,
       source,
       target,
@@ -501,23 +566,23 @@ function StoryTree({
 
     if (!target) {
       const rootEndTarget: StoryDropTarget | null = resolveRootEndTarget(
-        event.clientY,
+        clientY,
         treeRef.current,
         source,
         nodes,
-        selectedNodeIds
+        dragSourceIds(selectedNodeIds, pointer.sourceId)
       )
       updateDropTarget(rootEndTarget)
       return
     }
 
-    if (isInvalidBatchDropTarget(target, nodes, selectedNodeIds, pointer.sourceId)) {
+    if (isInvalidBatchDropTarget(target, nodes, dragSourceIds(selectedNodeIds, pointer.sourceId))) {
       updateDropTarget(null)
       return
     }
 
     const placement: SnippetDropPlacement = resolveDropPlacement(
-      event.clientY,
+      clientY,
       row?.getBoundingClientRect(),
       target
     )
@@ -530,27 +595,56 @@ function StoryTree({
     })
   }
 
-  function cancelPointerInteraction(event: ReactPointerEvent<HTMLDivElement>): void {
-    if (treeRef.current?.hasPointerCapture(event.pointerId)) {
-      treeRef.current.releasePointerCapture(event.pointerId)
+  function autoScrollDelta(clientY: number): number {
+    const tree: HTMLDivElement | null = treeRef.current
+    if (!tree) return 0
+
+    const bounds: DOMRect = tree.getBoundingClientRect()
+    const topDistance: number = clientY - bounds.top
+    if (topDistance < DRAG_AUTO_SCROLL_EDGE_PX) {
+      const intensity: number = 1 - Math.max(topDistance, 0) / DRAG_AUTO_SCROLL_EDGE_PX
+      return -Math.ceil(DRAG_AUTO_SCROLL_MAX_PX_PER_FRAME * intensity)
     }
-    resetPointerDragState()
+
+    const bottomDistance: number = bounds.bottom - clientY
+    if (bottomDistance < DRAG_AUTO_SCROLL_EDGE_PX) {
+      const intensity: number = 1 - Math.max(bottomDistance, 0) / DRAG_AUTO_SCROLL_EDGE_PX
+      return Math.ceil(DRAG_AUTO_SCROLL_MAX_PX_PER_FRAME * intensity)
+    }
+
+    return 0
   }
 
-  function handleLeftSwipeSelect(nodeId: string): void {
-    suppressClickRef.current = { nodeId, until: Date.now() + 500 }
-    // Enter multi-select: clear prior single selection, highlight only this row.
-    if (!multiSelectActive) {
-      onSelect(nodeId, 'start', true)
-      lastLeftSwipeRef.current = { nodeId, at: Date.now() }
-      return
+  function scheduleAutoScroll(clientX: number, clientY: number): void {
+    dragPointerRef.current = { x: clientX, y: clientY }
+    if (autoScrollFrameRef.current !== null) return
+
+    function scrollFrame(): void {
+      const pointer: typeof pointerRef.current = pointerRef.current
+      const dragPointer: { x: number; y: number } | null = dragPointerRef.current
+      const tree: HTMLDivElement | null = treeRef.current
+      if (!pointer?.active || !dragPointer || !tree) {
+        autoScrollFrameRef.current = null
+        return
+      }
+
+      const delta: number = autoScrollDelta(dragPointer.y)
+      if (delta === 0) {
+        autoScrollFrameRef.current = null
+        return
+      }
+
+      const previousScrollTop: number = tree.scrollTop
+      tree.scrollBy({ top: delta })
+      updateDragTarget(dragPointer.x, dragPointer.y)
+      if (tree.scrollTop === previousScrollTop) {
+        autoScrollFrameRef.current = null
+        return
+      }
+      autoScrollFrameRef.current = window.requestAnimationFrame(scrollFrame)
     }
 
-    // No time window: swipe an unselected row ranges from the multi-select anchor;
-    // swipe a selected row toggles it off.
-    const mode: 'toggle' | 'range' = selectedNodeIds.has(nodeId) ? 'toggle' : 'range'
-    onSelect(nodeId, mode, true)
-    lastLeftSwipeRef.current = { nodeId, at: Date.now() }
+    autoScrollFrameRef.current = window.requestAnimationFrame(scrollFrame)
   }
 
   function finishPointerDrag(event?: ReactPointerEvent<HTMLDivElement>): void {
@@ -558,135 +652,307 @@ function StoryTree({
     if (!pointer || (event && pointer.pointerId !== event.pointerId)) return
 
     if (pointer.active && dropTargetRef.current) {
-      const sourceIds: readonly string[] = selectedNodeIds.has(pointer.sourceId)
-        ? [...selectedNodeIds]
-        : [pointer.sourceId]
-      onMove(sourceIds, dropTargetRef.current.nodeId, dropTargetRef.current.placement)
+      onMove(
+        [...dragSourceIds(selectedNodeIds, pointer.sourceId)],
+        dropTargetRef.current.nodeId,
+        dropTargetRef.current.placement
+      )
       event?.preventDefault()
     }
-    if (event && treeRef.current?.hasPointerCapture(event.pointerId)) {
-      treeRef.current.releasePointerCapture(event.pointerId)
+    if (event?.type === 'pointerup' && pointer.requiresLongPress) {
+      if (pointer.axis === 'x' && !pointer.armed) {
+        const dx: number = event.clientX - pointer.startX
+        const dy: number = event.clientY - pointer.startY
+        if (Math.abs(dx) >= SWIPE_COMMIT_PX && Math.abs(dx) >= Math.abs(dy) * 2) {
+          onSelect(pointer.sourceId, 'swipe')
+        }
+      } else if (!pointer.armed && !pointer.moved) {
+        selectOrEdit(pointer.sourceId)
+      } else if (
+        pointer.armed &&
+        !pointer.active &&
+        Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) <
+          DRAG_ACTIVATE_PX
+      ) {
+        onContextSelect(pointer.sourceId)
+        setActionNodeId(pointer.sourceId)
+        setActionSheetOpen(true)
+      }
     }
-    resetPointerDragState()
+    resetPointerState(event)
   }
+
+  // A second tap on the same row within DOUBLE_TAP_MS edits it instead of previewing it again.
+  function selectOrEdit(nodeId: string): void {
+    // While picking several snippets a tap only toggles; there is no editing by double tap.
+    if (multiSelectActive) {
+      onSelect(nodeId, 'toggle')
+      return
+    }
+    const now: number = performance.now()
+    const last: { nodeId: string; at: number } | null = lastTapRef.current
+    if (onEdit && last && last.nodeId === nodeId && now - last.at < DOUBLE_TAP_MS) {
+      lastTapRef.current = null
+      onEdit(nodeId)
+      return
+    }
+    lastTapRef.current = { nodeId, at: now }
+    onSelect(nodeId, 'replace')
+  }
+
+  // The whole selection moves together when the snippet belongs to it.
+  function moveFrom(nodeId: string, target: StoryMoveTarget): void {
+    onMove([...dragSourceIds(selectedNodeIds, nodeId)], target.nodeId, target.placement)
+  }
+
+  function buildSnippetActions(
+    flatNode: FlatTreeNode,
+    moves: StoryContextMoves
+  ): ActionSheetItem[][] {
+    const nodeId: string = flatNode.node.id
+    const moveItem = (
+      key: string,
+      label: string,
+      icon: JSX.Element,
+      target: StoryMoveTarget | null
+    ): ActionSheetItem => ({
+      key,
+      icon,
+      label,
+      disabled: !dragEnabled || !target,
+      onSelect: (): void => {
+        if (target) moveFrom(nodeId, target)
+      }
+    })
+    const inSelection: boolean = selectedNodeIds.size > 1 && selectedNodeIds.has(nodeId)
+    return [
+      [
+        ...(onEdit && !inSelection
+          ? [
+              {
+                key: 'edit',
+                icon: <Pencil />,
+                label: t('editor.editSnippet'),
+                onSelect: (): void => onEdit(nodeId)
+              }
+            ]
+          : []),
+        {
+          key: 'preview',
+          icon: <Play />,
+          label: t('editor.previewFromHere'),
+          onSelect: (): void => onPreview(nodeId)
+        },
+        {
+          key: 'copy',
+          icon: <Copy />,
+          label: inSelection ? t('editor.copySnippets') : t('editor.copySnippet'),
+          onSelect: (): void => onDuplicate(nodeId)
+        }
+      ],
+      [
+        moveItem('up', t('editor.moveUp'), <ArrowUp />, moves.up),
+        moveItem('down', t('editor.moveDown'), <ArrowDown />, moves.down),
+        moveItem('indent', t('editor.moveIntoParallel'), <IndentIncrease />, moves.indent),
+        moveItem('outdent', t('editor.moveOutParallel'), <IndentDecrease />, moves.outdent)
+      ],
+      [
+        {
+          key: 'delete',
+          icon: <Trash2 />,
+          label: inSelection ? t('editor.deleteSnippets') : t('editor.deleteSnippet'),
+          destructive: true,
+          onSelect: (): void => onDelete(nodeId)
+        }
+      ]
+    ]
+  }
+
+  const actionNode: FlatTreeNode | undefined = nodes.find(
+    (candidate: FlatTreeNode): boolean => candidate.node.id === actionNodeId
+  )
+  const actionGroups: ActionSheetItem[][] = actionNode
+    ? buildSnippetActions(actionNode, resolveContextMoves(nodes, actionNode, selectedNodeIds))
+    : []
+
+  function handleSelect(nodeId: string, mode: SelectMode): void {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false
+      return
+    }
+    onSelect(nodeId, mode)
+  }
+
+  const selectionCount: number = selectedNodeIds.size
+  const multiSelection: boolean = selectionCount > 1 || multiSelectActive
+
+  return (
+    <>
+      <SelectionBar
+        visible={multiSelection}
+        count={selectionCount}
+        touchMode={touchMode}
+        onClear={onClearSelection}
+      />
+      <div
+        ref={treeRef}
+        data-tour="editor-story-tree"
+        className={cn(
+          'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 py-3 select-none scrollbar-thin scrollbar-thumb-muted-foreground/25 scrollbar-track-transparent',
+          bottomInset && 'pb-20'
+        )}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishPointerDrag}
+        onPointerCancel={finishPointerDrag}
+      >
+        <div className="space-y-0.5">
+          {nodes.map((flatNode: FlatTreeNode, index: number): JSX.Element => {
+            const contextMoves: StoryContextMoves = resolveContextMoves(
+              nodes,
+              flatNode,
+              selectedNodeIds
+            )
+            const nodeId: string = flatNode.node.id
+            return (
+              <StoryNodeRow
+                key={nodeId}
+                flatNode={flatNode}
+                tourTarget={index === 0}
+                selected={selectedNodeIds.has(nodeId)}
+                primary={nodeId === selectedNodeId}
+                multiSelection={multiSelection}
+                rangeSelect={rangeSelect}
+                active={activeSnippetIds.has(nodeId)}
+                hasActiveSnippets={activeSnippetIds.size > 0}
+                expanded={expandedParallelIds.has(nodeId)}
+                dragEnabled={dragEnabled}
+                touchMode={touchMode}
+                dragDisabledHint={dragDisabledHint}
+                dragging={
+                  draggedNodeId !== null &&
+                  dragSourceIds(selectedNodeIds, draggedNodeId).has(nodeId)
+                }
+                pressed={pressedNodeId === nodeId}
+                swipeOffset={swipe?.nodeId === nodeId ? swipe.offset : 0}
+                swiping={swipe !== null}
+                dropPlacement={
+                  dropTarget?.indicatorNodeId === nodeId ? dropTarget.indicatorPlacement : null
+                }
+                dropIndicatorDepth={
+                  dropTarget?.indicatorNodeId === nodeId ? dropTarget.indicatorDepth : null
+                }
+                onSelect={handleSelect}
+                onContextSelect={onContextSelect}
+                onPreview={onPreview}
+                onDuplicate={onDuplicate}
+                onDelete={onDelete}
+                onMove={moveFrom}
+                contextMoves={contextMoves}
+                onToggleParallel={onToggleParallel}
+              />
+            )
+          })}
+        </div>
+        {nodes.length === 0 && (
+          <div className="px-2 pt-8 text-center text-xs text-muted-foreground">
+            {t('editor.emptyStory')}
+          </div>
+        )}
+        <button
+          type="button"
+          className="mt-3 flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+          onClick={onAdd}
+        >
+          <Plus className="size-3.5" />
+          {t('editor.addSnippet')}
+        </button>
+      </div>
+      <ActionSheet
+        open={actionSheetOpen}
+        onOpenChange={setActionSheetOpen}
+        title={
+          actionNode && selectedNodeIds.size > 1 && selectedNodeIds.has(actionNode.node.id)
+            ? t('editor.snippetsSelected', { count: selectedNodeIds.size })
+            : (actionNode?.node.type ?? '')
+        }
+        groups={actionGroups}
+      />
+    </>
+  )
+}
+
+/**
+ * The count of selected snippets with a button that clears the selection. It grows in and out of
+ * the layout, so the list below does not jump when a selection starts or ends.
+ */
+function SelectionBar({
+  visible,
+  count,
+  touchMode,
+  onClear
+}: {
+  visible: boolean
+  count: number
+  touchMode: boolean
+  onClear: () => void
+}): JSX.Element {
+  const { t } = useTranslation()
+  // The bar keeps its last count while it shrinks away.
+  const [shownCount, setShownCount] = useState<number>(count)
+  useEffect((): void => {
+    if (visible) setShownCount(count)
+  }, [visible, count])
+  const displayedCount: number = visible ? count : shownCount
 
   return (
     <div
-      ref={treeRef}
-      data-tour="editor-story-tree"
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-3 scrollbar-thin scrollbar-thumb-muted-foreground/25 scrollbar-track-transparent"
-      style={{
-        // Lock browser pan while a multi-select long-press drag is active.
-        touchAction: draggedNodeId !== null ? 'none' : undefined
-      }}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={finishPointerDrag}
-      onPointerCancel={cancelPointerInteraction}
+      className={cn(
+        'grid shrink-0 transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none',
+        visible ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+      )}
+      inert={!visible}
     >
-      {touchModeEnabled && multiSelectActive && (
-        <div className="sticky top-0 z-20 mb-2 flex items-center rounded-md border bg-background/95 px-2 py-1.5 shadow-sm backdrop-blur">
-          <span className="text-xs font-medium">
-            {t('editor.snippetsSelected', { count: selectedNodeIds.size })}
+      <div className="min-h-0 overflow-hidden">
+        <div className="flex h-10 items-center gap-2 border-b bg-emerald-500/5 px-3">
+          <span role="status" className="text-xs font-medium">
+            {t('editor.snippetsSelected', { count: displayedCount })}
           </span>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             className="ml-auto h-7 px-2 text-xs"
-            onClick={(): void => onExitMultiSelect()}
+            onClick={onClear}
           >
-            {t('editor.exitMultiSelect')}
+            {touchMode ? t('editor.exitMultiSelect') : t('editor.clearSelection')}
           </Button>
         </div>
-      )}
-      <div className="space-y-0.5">
-        {nodes.map((flatNode: FlatTreeNode): JSX.Element => {
-          const contextMoves: StoryContextMoves = resolveContextMoves(
-            nodes,
-            flatNode,
-            selectedNodeIds
-          )
-          return (
-            <StoryNodeRow
-              key={flatNode.node.id}
-              flatNode={flatNode}
-              selected={selectedNodeIds.has(flatNode.node.id)}
-              primarySelected={flatNode.node.id === selectedNodeId}
-              active={activeSnippetIds.has(flatNode.node.id)}
-              hasActiveSnippets={activeSnippetIds.size > 0}
-              expanded={expandedParallelIds.has(flatNode.node.id)}
-              dragEnabled={dragEnabled}
-              dragging={
-                draggedNodeId !== null &&
-                (draggedNodeId === flatNode.node.id ||
-                  (selectedNodeIds.has(draggedNodeId) && selectedNodeIds.has(flatNode.node.id)))
-              }
-              dropPlacement={
-                dropTarget?.indicatorNodeId === flatNode.node.id
-                  ? dropTarget.indicatorPlacement
-                  : null
-              }
-              dropIndicatorDepth={
-                dropTarget?.indicatorNodeId === flatNode.node.id ? dropTarget.indicatorDepth : null
-              }
-              onSelect={(
-                nodeId: string,
-                mode: 'replace' | 'toggle' | 'range' | 'add' | 'start',
-                activate: boolean
-              ): void => {
-                const suppressed = suppressClickRef.current
-                if (suppressed?.nodeId === nodeId && suppressed.until >= Date.now()) return
-                onSelect(nodeId, mode, activate)
-              }}
-              multiSelectActive={multiSelectActive}
-              touchModeEnabled={touchModeEnabled}
-              selectedNodeIds={selectedNodeIds}
-              onLeftSwipeSelect={handleLeftSwipeSelect}
-              onContextSelect={onContextSelect}
-              onPreview={onPreview}
-              onDuplicate={onDuplicate}
-              onDelete={onDelete}
-              onMove={onMove}
-              contextMoves={contextMoves}
-              onToggleParallel={onToggleParallel}
-            />
-          )
-        })}
       </div>
-      {nodes.length === 0 && (
-        <div className="px-2 pt-8 text-center text-xs text-muted-foreground">
-          {t('editor.emptyStory')}
-        </div>
-      )}
-      <button
-        type="button"
-        className="mt-3 flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-        onClick={onAdd}
-      >
-        <Plus className="size-3.5" />
-        {t('editor.addSnippet')}
-      </button>
     </div>
   )
 }
 
 function StoryNodeRow({
   flatNode,
+  tourTarget,
   selected,
-  primarySelected,
-  multiSelectActive,
-  selectedNodeIds,
-  touchModeEnabled,
+  primary,
+  multiSelection,
+  rangeSelect,
   active,
   hasActiveSnippets,
   expanded,
   dragEnabled,
+  touchMode,
+  dragDisabledHint,
   dragging,
+  pressed,
+  swipeOffset,
+  swiping,
   dropPlacement,
   dropIndicatorDepth,
   onSelect,
-  onLeftSwipeSelect,
   onContextSelect,
   onPreview,
   onDuplicate,
@@ -696,29 +962,34 @@ function StoryNodeRow({
   onToggleParallel
 }: {
   flatNode: FlatTreeNode
+  /** Marks the row the gesture tour points at. */
+  tourTarget: boolean
   selected: boolean
-  primarySelected: boolean
-  multiSelectActive: boolean
-  selectedNodeIds: ReadonlySet<string>
-  touchModeEnabled: boolean
+  /** The snippet the inspector follows. Only told apart from the rest of a multi-selection. */
+  primary: boolean
+  /** Several snippets are selected, or a touch screen is picking them. */
+  multiSelection: boolean
+  rangeSelect: ClickModifierBinding
   active: boolean
   hasActiveSnippets: boolean
   expanded: boolean
   dragEnabled: boolean
+  touchMode: boolean
+  dragDisabledHint: string
   dragging: boolean
+  pressed: boolean
+  /** How far a swipe has pulled this row sideways, in pixels. */
+  swipeOffset: number
+  /** A swipe is in progress on some row, so no row eases back by itself. */
+  swiping: boolean
   dropPlacement: SnippetDropPlacement | null
   dropIndicatorDepth: number | null
-  onSelect: (
-    nodeId: string,
-    mode: 'replace' | 'toggle' | 'range' | 'add' | 'start',
-    activateMultiSelect: boolean
-  ) => void
-  onLeftSwipeSelect: (nodeId: string) => void
+  onSelect: (nodeId: string, mode: SelectMode) => void
   onContextSelect: (nodeId: string) => void
   onPreview: (nodeId: string) => void
   onDuplicate: (nodeId: string) => void
   onDelete: (nodeId: string) => void
-  onMove: (sourceIds: readonly string[], targetId: string, placement: SnippetDropPlacement) => void
+  onMove: (nodeId: string, target: StoryMoveTarget) => void
   contextMoves: StoryContextMoves
   onToggleParallel: (nodeId: string) => void
 }): JSX.Element {
@@ -727,262 +998,158 @@ function StoryNodeRow({
   const presentation: NodePresentation = NODE_PRESENTATIONS[node.type]
   const Icon: LucideIcon = presentation.icon
   const isParallel: boolean = node.type === 'Parallel'
-  const rowRef = useRef<HTMLDivElement | null>(null)
-  const swipeGestureRef = useRef<{
-    pointerId: number
-    startX: number
-    startY: number
-    active: boolean
-    cancelled: boolean
-  } | null>(null)
-  const [swipeOffsetX, setSwipeOffsetX] = useState<number>(0)
 
   function moveTo(target: StoryMoveTarget | null): void {
-    if (!target) return
-    const sourceIds: readonly string[] = selectedNodeIds.has(node.id)
-      ? [...selectedNodeIds]
-      : [node.id]
-    onMove(sourceIds, target.nodeId, target.placement)
+    if (target) onMove(node.id, target)
   }
 
-  // Multi-select on touch uses long-press for drag; suppress the context menu entirely.
-  const suppressContextMenu: boolean = touchModeEnabled && multiSelectActive
-
-  const { handlers: longPressHandlers, cancel: cancelLongPress } = useLongPressContextMenu({
-    delayMs: 480,
+  const longPressHandlers = useLongPressContextMenu({
     onOpen: (): void => {
-      if (suppressContextMenu) return
-      if (swipeGestureRef.current?.active) return
       onContextSelect(node.id)
     }
   })
 
-  function resetSwipeVisual(): void {
-    setSwipeOffsetX(0)
-  }
+  // How far into the swipe, from nothing to the distance that selects the snippet.
+  const swipeProgress: number = Math.min(1, Math.abs(swipeOffset) / SWIPE_COMMIT_PX)
+  const SwipeIcon: LucideIcon = selected ? SquareMinus : SquareCheck
 
-  // Whole-row long-press drag captures the pointer on the tree; clear local swipe state.
-  useEffect((): void => {
-    if (!dragging) return
-    cancelLongPress()
-    swipeGestureRef.current = null
-    resetSwipeVisual()
-    // Only react to drag state; cancelLongPress is a stable reset for this gesture.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
-  }, [dragging])
-
-  function handleRowPointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
-    const isDragHandle: boolean =
-      event.target instanceof Element && Boolean(event.target.closest('[data-drag-handle]'))
-    // Drag handle long-press should drag, not open the menu; multi-select also disables it.
-    if (!suppressContextMenu && !isDragHandle) {
-      longPressHandlers.onPointerDown(event)
-    }
-    if (!touchModeEnabled || event.pointerType === 'mouse' || event.button !== 0) return
-    if (!(event.target instanceof Element)) return
-    if (isDragHandle || event.target.closest('[data-no-drag]')) return
-
-    swipeGestureRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      active: false,
-      cancelled: false
-    }
-  }
-
-  function handleRowPointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
-    const gesture = swipeGestureRef.current
-    if (!gesture || gesture.pointerId !== event.pointerId) {
-      longPressHandlers.onPointerMove(event)
-      return
-    }
-
-    const dx: number = event.clientX - gesture.startX
-    const dy: number = event.clientY - gesture.startY
-    if (!gesture.active) {
-      if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
-        gesture.cancelled = true
-        longPressHandlers.onPointerMove(event)
-        return
+  const row: JSX.Element = (
+    <div
+      className={cn(
+        'relative transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none',
+        dragging && 'opacity-35',
+        pressed && 'scale-[0.98]',
+        touchMode && 'touch-none select-none'
+      )}
+      style={{ paddingLeft: `${flatNode.depth * 18}px` }}
+      data-snippet-id={node.id}
+      data-tour={tourTarget ? 'editor-story-first-row' : undefined}
+      onContextMenu={
+        touchMode
+          ? (event: ReactMouseEvent<HTMLDivElement>): void => {
+              event.preventDefault()
+            }
+          : undefined
       }
-      if (dx > -12) {
-        longPressHandlers.onPointerMove(event)
-        return
-      }
-      gesture.active = true
-      cancelLongPress()
-      rowRef.current?.setPointerCapture(event.pointerId)
-    }
+      {...(touchMode ? {} : longPressHandlers)}
+    >
+      {dropPlacement === 'before' && (
+        <span
+          className="pointer-events-none absolute top-0 right-2 z-10 h-0.5 -translate-y-0.5 rounded-full bg-primary"
+          style={{ left: `${(dropIndicatorDepth ?? flatNode.depth) * 18 + 8}px` }}
+        />
+      )}
+      {dropPlacement === 'after' && (
+        <span
+          className="pointer-events-none absolute right-2 bottom-0 z-10 h-0.5 translate-y-0.5 rounded-full bg-primary"
+          style={{ left: `${(dropIndicatorDepth ?? flatNode.depth) * 18 + 8}px` }}
+        />
+      )}
+      {flatNode.depth > 0 && (
+        <span className="pointer-events-none absolute top-0 bottom-1/2 left-[9px] border-l border-border" />
+      )}
+      {swipeOffset !== 0 && (
+        <SwipeIcon
+          aria-hidden
+          className={cn(
+            'pointer-events-none absolute top-1/2 size-4 -translate-y-1/2 text-emerald-600 dark:text-emerald-400',
+            swipeOffset > 0 ? 'left-2' : 'right-2'
+          )}
+          style={{ opacity: swipeProgress }}
+        />
+      )}
+      <div
+        className={cn(
+          'relative',
+          // The row follows the finger as it moves and eases back, or into place, when let go.
+          !swiping && 'transition-transform duration-150 ease-out motion-reduce:transition-none'
+        )}
+        style={{
+          transform: swipeOffset !== 0 ? `translateX(${swipeOffset}px)` : undefined
+        }}
+      >
+        <button
+          type="button"
+          title={dragEnabled ? t('editor.dragHint') : dragDisabledHint}
+          aria-pressed={multiSelection ? selected : undefined}
+          className={cn(
+            'group flex h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 pr-8 text-left transition-colors motion-reduce:transition-none',
+            selected ? 'bg-emerald-500/10 text-foreground' : 'hover:bg-accent',
+            selected && multiSelection && primary && 'ring-1 ring-emerald-500/40 ring-inset',
+            swipeProgress >= 1 && 'bg-emerald-500/15',
+            isParallel && !selected && 'bg-violet-500/[0.035]',
+            dropPlacement === 'inside' && 'bg-violet-500/15 ring-1 ring-violet-500/60',
+            touchMode && 'touch-none'
+          )}
+          onClick={(event: ReactMouseEvent<HTMLButtonElement>): void => {
+            if (!touchMode) onSelect(node.id, selectModeForClick(event, rangeSelect))
+          }}
+        >
+          <span
+            data-drag-handle
+            className={cn(
+              'flex shrink-0',
+              dragEnabled && 'touch-none cursor-grab active:cursor-grabbing'
+            )}
+            title={dragEnabled ? t('editor.dragHandle') : undefined}
+          >
+            <GripVertical
+              className={cn(
+                'size-3',
+                touchMode && dragEnabled ? 'text-muted-foreground' : 'text-muted-foreground/45'
+              )}
+            />
+          </span>
+          <span
+            className={cn(
+              'flex size-6 shrink-0 items-center justify-center rounded-sm',
+              TONE_CLASS_NAMES[presentation.tone]
+            )}
+          >
+            <Icon className="size-3.5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-xs font-medium">{node.type}</span>
+            <span className="block truncate text-[11px] text-muted-foreground">
+              {formatNodeSummary(node)}
+            </span>
+          </span>
+          {(active || (!hasActiveSnippets && selected)) && (
+            <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+          )}
+        </button>
+        {isParallel && (
+          <button
+            type="button"
+            className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+            aria-label={expanded ? t('editor.collapseParallel') : t('editor.expandParallel')}
+            title={expanded ? t('editor.collapseParallel') : t('editor.expandParallel')}
+            data-no-drag
+            onClick={(): void => onToggleParallel(node.id)}
+          >
+            {expanded ? (
+              <ChevronDown className="size-3.5" />
+            ) : (
+              <ChevronRight className="size-3.5" />
+            )}
+          </button>
+        )}
+        {isParallel && flatNode.childCount > 0 && (
+          <span className="absolute right-9 bottom-1 font-mono text-[9px] text-violet-700/80">
+            {flatNode.childCount}
+          </span>
+        )}
+      </div>
+    </div>
+  )
 
-    if (gesture.cancelled || !gesture.active) {
-      longPressHandlers.onPointerMove(event)
-      return
-    }
-
-    event.preventDefault()
-    const nextOffset: number = Math.max(-120, Math.min(0, dx))
-    setSwipeOffsetX(nextOffset)
-  }
-
-  function finishRowSwipe(event: ReactPointerEvent<HTMLDivElement>): void {
-    const gesture = swipeGestureRef.current
-    longPressHandlers.onPointerUp(event)
-    if (!gesture || gesture.pointerId !== event.pointerId) {
-      swipeGestureRef.current = null
-      resetSwipeVisual()
-      return
-    }
-
-    const dx: number = event.clientX - gesture.startX
-    const dy: number = event.clientY - gesture.startY
-    if (gesture.active && !gesture.cancelled && dx <= -48 && Math.abs(dy) <= 36) {
-      onLeftSwipeSelect(node.id)
-      event.preventDefault()
-    }
-
-    if (rowRef.current?.hasPointerCapture(event.pointerId)) {
-      rowRef.current.releasePointerCapture(event.pointerId)
-    }
-    swipeGestureRef.current = null
-    resetSwipeVisual()
-  }
-
-  function cancelRowSwipe(event: ReactPointerEvent<HTMLDivElement>): void {
-    longPressHandlers.onPointerCancel(event)
-    if (rowRef.current?.hasPointerCapture(event.pointerId)) {
-      rowRef.current.releasePointerCapture(event.pointerId)
-    }
-    swipeGestureRef.current = null
-    resetSwipeVisual()
-  }
+  // Touch rows have no context menu trigger: the tree's gesture handling opens the action sheet.
+  if (touchMode) return row
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger
-        asChild
-        disabled={suppressContextMenu}
-        onContextMenu={(event: ReactMouseEvent<HTMLDivElement>): void => {
-          if (suppressContextMenu) {
-            event.preventDefault()
-            event.stopPropagation()
-            return
-          }
-          onContextSelect(node.id)
-        }}
-      >
-        <div
-          ref={rowRef}
-          className={cn(
-            'relative transition-opacity',
-            dragging && 'opacity-35',
-            swipeOffsetX !== 0 && 'z-10'
-          )}
-          style={{
-            paddingLeft: `${flatNode.depth * 18}px`,
-            transform: swipeOffsetX !== 0 ? `translateX(${swipeOffsetX}px)` : undefined,
-            transition: swipeOffsetX === 0 ? 'transform 160ms ease-out' : undefined,
-            // Multi-select: touch-none like the grip so long-press drag is not stolen by scroll.
-            // Outside multi-select: pan-y keeps list scrolling; swipe still uses JS thresholds.
-            touchAction: touchModeEnabled
-              ? multiSelectActive || dragging
-                ? 'none'
-                : 'pan-y'
-              : undefined
-          }}
-          data-snippet-id={node.id}
-          onPointerDown={handleRowPointerDown}
-          onPointerMove={handleRowPointerMove}
-          onPointerUp={finishRowSwipe}
-          onPointerCancel={cancelRowSwipe}
-          onPointerLeave={suppressContextMenu ? undefined : longPressHandlers.onPointerLeave}
-        >
-          {dropPlacement === 'before' && (
-            <span
-              className="pointer-events-none absolute top-0 right-2 z-10 h-0.5 -translate-y-0.5 rounded-full bg-primary"
-              style={{ left: `${(dropIndicatorDepth ?? flatNode.depth) * 18 + 8}px` }}
-            />
-          )}
-          {dropPlacement === 'after' && (
-            <span
-              className="pointer-events-none absolute right-2 bottom-0 z-10 h-0.5 translate-y-0.5 rounded-full bg-primary"
-              style={{ left: `${(dropIndicatorDepth ?? flatNode.depth) * 18 + 8}px` }}
-            />
-          )}
-          {flatNode.depth > 0 && (
-            <span className="pointer-events-none absolute top-0 bottom-1/2 left-[9px] border-l border-border" />
-          )}
-          <button
-            type="button"
-            title={dragEnabled ? t('editor.dragHint') : t('editor.dragDisabledHint')}
-            className={cn(
-              'group flex h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 pr-8 text-left transition-colors',
-              // Same as grip: disable browser pan so long-press row drag can take over.
-              touchModeEnabled && multiSelectActive && 'touch-none',
-              selected ? 'bg-emerald-500/10 text-foreground' : 'hover:bg-accent',
-              primarySelected && selected && 'ring-1 ring-inset ring-emerald-500/35',
-              isParallel && !selected && 'bg-violet-500/[0.035]',
-              dropPlacement === 'inside' && 'bg-violet-500/15 ring-1 ring-violet-500/60'
-            )}
-            onClick={(event: ReactMouseEvent<HTMLButtonElement>): void => {
-              const mode: 'replace' | 'toggle' | 'range' = event.shiftKey
-                ? 'range'
-                : event.ctrlKey || event.metaKey || (touchModeEnabled && multiSelectActive)
-                  ? 'toggle'
-                  : 'replace'
-              onSelect(node.id, mode, multiSelectActive || mode !== 'replace')
-            }}
-          >
-            <span
-              data-drag-handle
-              className={cn(
-                'flex shrink-0',
-                dragEnabled && 'touch-none cursor-grab active:cursor-grabbing'
-              )}
-              title={dragEnabled ? t('editor.dragHandle') : undefined}
-            >
-              <GripVertical className="size-3 text-muted-foreground/45" />
-            </span>
-            <span
-              className={cn(
-                'flex size-6 shrink-0 items-center justify-center rounded-sm',
-                TONE_CLASS_NAMES[presentation.tone]
-              )}
-            >
-              <Icon className="size-3.5" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-xs font-medium">{node.type}</span>
-              <span className="block truncate text-[11px] text-muted-foreground">
-                {formatNodeSummary(node)}
-              </span>
-            </span>
-            {(active || (!hasActiveSnippets && selected)) && (
-              <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
-            )}
-          </button>
-          {isParallel && (
-            <button
-              type="button"
-              className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label={expanded ? t('editor.collapseParallel') : t('editor.expandParallel')}
-              title={expanded ? t('editor.collapseParallel') : t('editor.expandParallel')}
-              data-no-drag
-              onClick={(): void => onToggleParallel(node.id)}
-            >
-              {expanded ? (
-                <ChevronDown className="size-3.5" />
-              ) : (
-                <ChevronRight className="size-3.5" />
-              )}
-            </button>
-          )}
-          {isParallel && flatNode.childCount > 0 && (
-            <span className="absolute right-9 bottom-1 font-mono text-[9px] text-violet-700/80">
-              {flatNode.childCount}
-            </span>
-          )}
-        </div>
+      <ContextMenuTrigger asChild onContextMenu={(): void => onContextSelect(node.id)}>
+        {row}
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52 font-medium select-none">
         <ContextMenuItem onClick={(): void => onPreview(node.id)}>
@@ -991,7 +1158,7 @@ function StoryNodeRow({
         </ContextMenuItem>
         <ContextMenuItem onClick={(): void => onDuplicate(node.id)}>
           <Copy />
-          {t('editor.copySnippet')}
+          {selected && multiSelection ? t('editor.copySnippets') : t('editor.copySnippet')}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem
@@ -1025,7 +1192,7 @@ function StoryNodeRow({
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onClick={(): void => onDelete(node.id)}>
           <Trash2 />
-          {t('editor.deleteSnippet')}
+          {selected && multiSelection ? t('editor.deleteSnippets') : t('editor.deleteSnippet')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -1044,46 +1211,6 @@ function resolveDropPlacement(
   if (relativeY < 0.28) return 'before'
   if (relativeY > 0.72) return 'after'
   return 'inside'
-}
-
-function resolveContextMoves(
-  nodes: readonly FlatTreeNode[],
-  source: FlatTreeNode,
-  selectedIds: ReadonlySet<string>
-): StoryContextMoves {
-  const siblingIndex: number | undefined = source.path.at(-1)
-  const parentPath: readonly number[] = source.path.slice(0, -1)
-  if (siblingIndex === undefined) {
-    return { up: null, down: null, indent: null, outdent: null }
-  }
-
-  const previousSibling: FlatTreeNode | undefined = findSiblingOutsideSelection(
-    nodes,
-    parentPath,
-    siblingIndex,
-    -1,
-    selectedIds
-  )
-  const nextSibling: FlatTreeNode | undefined = findSiblingOutsideSelection(
-    nodes,
-    parentPath,
-    siblingIndex,
-    1,
-    selectedIds
-  )
-  const parent: FlatTreeNode | undefined =
-    parentPath.length > 0 ? findTreeNodeAtPath(nodes, parentPath) : undefined
-
-  return {
-    up: previousSibling ? { nodeId: previousSibling.node.id, placement: 'before' } : null,
-    down: nextSibling ? { nodeId: nextSibling.node.id, placement: 'after' } : null,
-    indent:
-      previousSibling?.node.type === 'Parallel'
-        ? { nodeId: previousSibling.node.id, placement: 'inside' }
-        : null,
-    outdent:
-      parent?.node.type === 'Parallel' ? { nodeId: parent.node.id, placement: 'after' } : null
-  }
 }
 
 function resolveOutdentTarget(
@@ -1129,7 +1256,7 @@ function resolveRootEndTarget(
   tree: HTMLDivElement | null,
   source: FlatTreeNode,
   nodes: readonly FlatTreeNode[],
-  selectedIds: ReadonlySet<string>
+  movingIds: ReadonlySet<string>
 ): StoryDropTarget | null {
   const rowElements: HTMLElement[] = tree
     ? Array.from(tree.querySelectorAll<HTMLElement>('[data-snippet-id]'))
@@ -1139,8 +1266,7 @@ function resolveRootEndTarget(
 
   const lastRootNode: FlatTreeNode | undefined = findLastTreeNode(
     nodes,
-    (candidate: FlatTreeNode): boolean =>
-      candidate.depth === 0 && !selectedIds.has(candidate.node.id)
+    (candidate: FlatTreeNode): boolean => candidate.depth === 0 && !movingIds.has(candidate.node.id)
   )
   const lastVisibleNode: FlatTreeNode | undefined = nodes.at(-1)
   if (!lastRootNode || !lastVisibleNode || lastRootNode.node.id === source.node.id) return null
@@ -1154,57 +1280,11 @@ function resolveRootEndTarget(
   }
 }
 
-function isInvalidBatchDropTarget(
-  target: FlatTreeNode,
-  nodes: readonly FlatTreeNode[],
-  selectedIds: ReadonlySet<string>,
-  draggedId: string
-): boolean {
-  if (target.node.id === draggedId || selectedIds.has(target.node.id)) return true
-  const selectedPaths: readonly (readonly number[])[] = nodes
-    .filter((candidate: FlatTreeNode): boolean => selectedIds.has(candidate.node.id))
-    .map((candidate: FlatTreeNode): readonly number[] => candidate.path)
-  return selectedPaths.some((path: readonly number[]): boolean =>
-    isPathDescendant(target.path, path)
-  )
-}
-
-function findSiblingOutsideSelection(
-  nodes: readonly FlatTreeNode[],
-  parentPath: readonly number[],
-  startIndex: number,
-  direction: -1 | 1,
-  selectedIds: ReadonlySet<string>
-): FlatTreeNode | undefined {
-  let index: number = startIndex + direction
-  while (index >= 0) {
-    const candidate: FlatTreeNode | undefined = findTreeNodeAtPath(nodes, [...parentPath, index])
-    if (!candidate) return undefined
-    if (!selectedIds.has(candidate.node.id)) return candidate
-    index += direction
-  }
-  return undefined
-}
-
-function isPathDescendant(path: readonly number[], ancestorPath: readonly number[]): boolean {
-  return (
-    path.length > ancestorPath.length &&
-    ancestorPath.every((index: number, depth: number): boolean => path[depth] === index)
-  )
-}
-
 function pathsEqual(left: readonly number[], right: readonly number[]): boolean {
   return (
     left.length === right.length &&
     left.every((index: number, depth: number): boolean => index === right[depth])
   )
-}
-
-function findTreeNodeAtPath(
-  nodes: readonly FlatTreeNode[],
-  path: readonly number[]
-): FlatTreeNode | undefined {
-  return nodes.find((candidate: FlatTreeNode): boolean => pathsEqual(candidate.path, path))
 }
 
 function findLastTreeNode(
@@ -1222,6 +1302,7 @@ function AssetLibrary({
   assets,
   query,
   selectedAsset,
+  projectPath,
   onSelect,
   onImport,
   onRegisterModel
@@ -1229,12 +1310,13 @@ function AssetLibrary({
   assets: ProjectAssets
   query: string
   selectedAsset: EditorAssetSelection | null
+  projectPath: string
   onSelect: (selection: EditorAssetSelection) => void
   onImport: (kind: Exclude<ProjectAssetKind, 'models'>) => void
   onRegisterModel: () => void
 }): JSX.Element {
   const normalizedQuery: string = query.trim().toLocaleLowerCase()
-  const kinds: readonly ProjectAssetKind[] = ['backgrounds', 'models', 'voices']
+  const kinds: readonly ProjectAssetKind[] = ['backgrounds', 'models', 'voices', 'effects']
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-3 scrollbar-thin scrollbar-thumb-muted-foreground/25 scrollbar-track-transparent">
@@ -1251,6 +1333,7 @@ function AssetLibrary({
             kind={kind}
             items={items}
             selectedAsset={selectedAsset}
+            projectPath={projectPath}
             onSelect={onSelect}
             onImport={onImport}
             onRegisterModel={onRegisterModel}
@@ -1265,6 +1348,7 @@ function AssetGroup({
   kind,
   items,
   selectedAsset,
+  projectPath,
   onSelect,
   onImport,
   onRegisterModel
@@ -1272,14 +1356,14 @@ function AssetGroup({
   kind: ProjectAssetKind
   items: readonly ReturnType<typeof getAssetItems>[number][]
   selectedAsset: EditorAssetSelection | null
+  projectPath: string
   onSelect: (selection: EditorAssetSelection) => void
   onImport: (kind: Exclude<ProjectAssetKind, 'models'>) => void
   onRegisterModel: () => void
 }): JSX.Element {
   const { t } = useTranslation()
   const actionLabel: string = kind === 'models' ? t('common.register') : t('common.import')
-  const ActionIcon: LucideIcon =
-    kind === 'models' ? UserPlus : kind === 'backgrounds' ? ImagePlus : Volume2
+  const ActionIcon: LucideIcon = ASSET_KIND_ICONS[kind]
 
   return (
     <section className="mb-4">
@@ -1316,7 +1400,12 @@ function AssetGroup({
                 )}
                 onClick={(): void => onSelect({ kind: item.kind, key: item.key })}
               >
-                <AssetIcon kind={item.kind} />
+                <AssetThumbnail
+                  kind={item.kind}
+                  path={item.path}
+                  projectPath={projectPath}
+                  name={item.name}
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-medium">{item.name}</span>
                   <span className="block truncate text-[11px] text-muted-foreground">
@@ -1347,10 +1436,54 @@ function AssetGroup({
   )
 }
 
+function AssetThumbnail({
+  kind,
+  path,
+  projectPath,
+  name
+}: {
+  kind: ProjectAssetKind
+  path?: string
+  projectPath: string
+  name: string
+}): JSX.Element {
+  const [loadError, setLoadError] = useState<boolean>(false)
+
+  if (kind === 'backgrounds' && path && !loadError) {
+    const url: string = projectAssetUrl(projectPath, path)
+    return (
+      <span className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-sm border bg-muted/40">
+        <img
+          src={url}
+          alt={name}
+          loading="lazy"
+          className="size-full object-cover"
+          onError={(): void => setLoadError(true)}
+        />
+      </span>
+    )
+  }
+
+  return <AssetIcon kind={kind} />
+}
+
+const ASSET_KIND_ICONS: Record<ProjectAssetKind, LucideIcon> = {
+  models: UserPlus,
+  backgrounds: ImagePlus,
+  voices: Volume2,
+  effects: WandSparkles
+}
+
+const ASSET_KIND_TONES: Record<ProjectAssetKind, keyof typeof TONE_CLASS_NAMES> = {
+  models: 'model',
+  backgrounds: 'scene',
+  voices: 'dialogue',
+  effects: 'overlay'
+}
+
 function AssetIcon({ kind }: { kind: ProjectAssetKind }): JSX.Element {
-  const Icon: LucideIcon =
-    kind === 'models' ? UserPlus : kind === 'backgrounds' ? ImagePlus : Volume2
-  const tone = kind === 'models' ? 'model' : kind === 'backgrounds' ? 'scene' : 'dialogue'
+  const Icon: LucideIcon = ASSET_KIND_ICONS[kind]
+  const tone = ASSET_KIND_TONES[kind]
   return (
     <span
       className={cn(
@@ -1367,20 +1500,31 @@ function AddSnippetDialog({
   open,
   assets,
   onOpenChange,
-  onAdd
+  onAdd,
+  onAddExtensionSnippet
 }: {
   open: boolean
   assets: ProjectAssets
   onOpenChange: (open: boolean) => void
   onAdd: (type: AddableSnippetType) => void
+  onAddExtensionSnippet?: (template: RegisteredSnippetTemplate) => void
 }): JSX.Element {
   const { t } = useTranslation()
+  const extensionSnapshot = useExtensionSnapshot()
   const desktopRuntime: boolean = isDesktopRuntime()
   const searchInputRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState<string>('')
   const normalizedQuery: string = query.trim().toLocaleLowerCase()
+  const filteredExtensionTemplates: readonly RegisteredSnippetTemplate[] =
+    extensionSnapshot.snippetTemplates.filter((template: RegisteredSnippetTemplate): boolean => {
+      if (!normalizedQuery) return true
+      return `${template.label} ${template.description ?? ''} ${template.extensionId} ${template.name}`
+        .toLocaleLowerCase()
+        .includes(normalizedQuery)
+    })
   const filteredDefinitions: readonly BuiltinSnippetDefinition[] = builtinSnippetDefinitions.filter(
     (definition: BuiltinSnippetDefinition): boolean => {
+      if (definition.type === 'ext') return false
       if (!normalizedQuery) return true
       return [
         definition.type,
@@ -1521,67 +1665,105 @@ function AddSnippetDialog({
           </div>
         ) : null}
         <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-1 scrollbar-thin scrollbar-thumb-muted-foreground/25 scrollbar-track-transparent">
-          {categories.length > 0 ? (
-            categories.map((category: string): JSX.Element => {
-              const definitions: readonly BuiltinSnippetDefinition[] = filteredDefinitions.filter(
-                (definition): boolean => definition.category === category
-              )
-              return (
-                <section key={category}>
+          {categories.length > 0 || filteredExtensionTemplates.length > 0 ? (
+            <>
+              {categories.map((category: string): JSX.Element => {
+                const definitions: readonly BuiltinSnippetDefinition[] = filteredDefinitions.filter(
+                  (definition): boolean => definition.category === category
+                )
+                return (
+                  <section key={category}>
+                    <p className="mb-2 text-xs font-medium text-muted-foreground">
+                      {localizeSnippetCategory(definitions[0].category)}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {definitions.map((definition): JSX.Element => {
+                        const presentation: NodePresentation = NODE_PRESENTATIONS[definition.type]
+                        const Icon: LucideIcon = presentation.icon
+                        const missingAssetKinds: StoryAssetKind[] = missingAssetKindsFor(definition)
+                        const unavailableMessage: string = missingAssetKinds
+                          .map((kind: StoryAssetKind): string => localizeAssetKind(kind))
+                          .join('、')
+                        return (
+                          <button
+                            key={definition.type}
+                            type="button"
+                            data-snippet-option={definition.type}
+                            data-tour={definition.type === 'Talk' ? 'editor-add-talk' : undefined}
+                            className="flex min-w-0 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
+                            disabled={missingAssetKinds.length > 0}
+                            title={
+                              missingAssetKinds.length > 0
+                                ? t('editor.addRequiredAssets', { kinds: unavailableMessage })
+                                : undefined
+                            }
+                            onClick={(): void => onAdd(definition.type)}
+                            onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>): void =>
+                              handleDefinitionKeyDown(event, definition.type)
+                            }
+                          >
+                            <span
+                              className={cn(
+                                'flex size-8 shrink-0 items-center justify-center rounded-sm',
+                                TONE_CLASS_NAMES[presentation.tone]
+                              )}
+                            >
+                              <Icon className="size-4" />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-medium">
+                                {definition.label}
+                              </span>
+                              <span className="mt-0.5 block text-xs leading-4 text-muted-foreground">
+                                {missingAssetKinds.length > 0
+                                  ? t('editor.requiresAssets', { kinds: unavailableMessage })
+                                  : localizeSnippetDescription(definition)}
+                              </span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
+                )
+              })}
+              {filteredExtensionTemplates.length > 0 && onAddExtensionSnippet ? (
+                <section key="extensions">
                   <p className="mb-2 text-xs font-medium text-muted-foreground">
-                    {localizeSnippetCategory(definitions[0].category)}
+                    {t('extensions.snippetCategory')}
                   </p>
                   <div className="grid grid-cols-2 gap-2">
-                    {definitions.map((definition): JSX.Element => {
-                      const presentation: NodePresentation = NODE_PRESENTATIONS[definition.type]
-                      const Icon: LucideIcon = presentation.icon
-                      const missingAssetKinds: StoryAssetKind[] = missingAssetKindsFor(definition)
-                      const unavailableMessage: string = missingAssetKinds
-                        .map((kind: StoryAssetKind): string => localizeAssetKind(kind))
-                        .join('、')
-                      return (
+                    {filteredExtensionTemplates.map(
+                      (template: RegisteredSnippetTemplate): JSX.Element => (
                         <button
-                          key={definition.type}
+                          key={template.id}
                           type="button"
-                          data-snippet-option={definition.type}
-                          data-tour={definition.type === 'Talk' ? 'editor-add-talk' : undefined}
-                          className="flex min-w-0 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
-                          disabled={missingAssetKinds.length > 0}
-                          title={
-                            missingAssetKinds.length > 0
-                              ? t('editor.addRequiredAssets', { kinds: unavailableMessage })
-                              : undefined
-                          }
-                          onClick={(): void => onAdd(definition.type)}
-                          onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>): void =>
-                            handleDefinitionKeyDown(event, definition.type)
-                          }
+                          className="flex min-w-0 items-center gap-3 rounded-md border p-3 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                          onClick={(): void => onAddExtensionSnippet(template)}
                         >
                           <span
                             className={cn(
                               'flex size-8 shrink-0 items-center justify-center rounded-sm',
-                              TONE_CLASS_NAMES[presentation.tone]
+                              TONE_CLASS_NAMES.parallel
                             )}
                           >
-                            <Icon className="size-4" />
+                            <Puzzle className="size-4" />
                           </span>
                           <span className="min-w-0">
                             <span className="block truncate text-sm font-medium">
-                              {definition.label}
+                              {template.label}
                             </span>
-                            <span className="mt-0.5 block text-xs leading-4 text-muted-foreground">
-                              {missingAssetKinds.length > 0
-                                ? t('editor.requiresAssets', { kinds: unavailableMessage })
-                                : localizeSnippetDescription(definition)}
+                            <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
+                              {template.description || template.extensionId}
                             </span>
                           </span>
                         </button>
                       )
-                    })}
+                    )}
                   </div>
                 </section>
-              )
-            })
+              ) : null}
+            </>
           ) : (
             <p className="py-8 text-center text-sm text-muted-foreground">
               {t('editor.noMatchingSnippets')}

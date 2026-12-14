@@ -12,7 +12,8 @@ import {
   Sparkles,
   UserRound,
   WandSparkles,
-  Eraser
+  Eraser,
+  Puzzle
 } from 'lucide-react'
 import { getBuiltinSnippetDefinition } from '@/story'
 import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
@@ -42,6 +43,7 @@ export type EditorAssetSelection = {
 export type EditorAssetItem = EditorAssetSelection & {
   name: string
   detail: string
+  path?: string
 }
 
 export const NODE_PRESENTATIONS: Record<EditorNode['type'], NodePresentation> = {
@@ -59,7 +61,8 @@ export const NODE_PRESENTATIONS: Record<EditorNode['type'], NodePresentation> = 
   ScreenFadeOut: { icon: CircleDot, tone: 'scene' },
   ScreenFadeIn: { icon: CircleDot, tone: 'scene' },
   ApplyEffect: { icon: WandSparkles, tone: 'overlay' },
-  RemoveEffect: { icon: Eraser, tone: 'overlay' }
+  RemoveEffect: { icon: Eraser, tone: 'overlay' },
+  ext: { icon: Puzzle, tone: 'parallel' }
 }
 
 export const TONE_CLASS_NAMES: Record<NodeTone, string> = {
@@ -132,12 +135,9 @@ export function getAssetItems(assets: ProjectAssets, kind: ProjectAssetKind): Ed
       return {
         kind,
         key,
-        name:
-          asset.name ||
-          (kind === 'backgrounds'
-            ? i18n.t('editor.unnamedBackground')
-            : i18n.t('editor.unnamedVoice')),
-        detail: asset.path
+        name: asset.name || unnamedAssetLabel(kind),
+        detail: asset.path,
+        path: asset.path
       }
     })
     .sort((left: EditorAssetItem, right: EditorAssetItem): number =>
@@ -153,8 +153,14 @@ export function getAssetOptionLabel(
   const asset = assets[kind][key]
   if (!asset) return key
   if (kind === 'models') return asset.name ?? key
-  return (
-    asset.name ||
-    (kind === 'backgrounds' ? i18n.t('editor.unnamedBackground') : i18n.t('editor.unnamedVoice'))
-  )
+  return asset.name || unnamedAssetLabel(kind)
+}
+
+function unnamedAssetLabel(kind: Exclude<ProjectAssetKind, 'models'>): string {
+  const keys: Record<Exclude<ProjectAssetKind, 'models'>, string> = {
+    backgrounds: 'editor.unnamedBackground',
+    voices: 'editor.unnamedVoice',
+    effects: 'editor.unnamedEffect'
+  }
+  return i18n.t(keys[kind])
 }

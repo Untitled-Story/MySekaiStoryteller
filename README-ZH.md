@@ -11,13 +11,11 @@
   </p>
 </div>
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** | [日本語](README-JA.md)
 
 ---
 
 用 Live2D 模型、背景、语音、转场和视觉特效，拼出你想讲的故事，并实时预览效果。支持桌面端和 Android。
-
-> 项目目前仍处于 Beta 阶段，升级前记得先备份重要的项目数据。
 
 ## 功能
 
@@ -26,6 +24,12 @@
 - 支持 Parallel 并行片段，让多个动画同时进行
 - 拖拽调整片段顺序
 - 支持唇形同步
+- 对话文本支持颜色与字号标记
+- 视觉特效，包括基于 Natsume 的特效包（`.msfx`）
+- 扩展（`.mssx`）：可添加页面、片段、特效与命令，详见[扩展开发指南](docs/extension-development.md)
+- 视频导出：MP4、WebM、MOV（H.264、HEVC、VP9、AV1、ProRes），支持混入音频，可选 WebCodecs 或 FFmpeg 引擎
+- 内置 Live2D 模型下载
+- 分步新手引导；界面支持 English、日本語、简体中文、繁體中文
 - 编辑器内实时预览；独立播放器窗口完整放映
 
 ## 下载
@@ -37,9 +41,17 @@
 - Discord：[加入服务器](https://discord.gg/cGWNG6fFdP)
 - QQ 群：[753850881](https://qm.qq.com/q/TIFODIZkKk)
 
+## 技术栈
+
+- [Tauri v2](https://v2.tauri.app/)（Rust）：应用外壳与后端
+- React、TypeScript、Vite、Tailwind CSS：界面
+- [PixiJS v8](https://pixijs.com/)：渲染
+- [untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine)：基于 PixiJS v8 的 Live2D（Cubism 2–5）
+- [Natsume](https://github.com/Untitled-Story/Natsume)：基于 PixiJS v8 的 Unity 粒子特效、动画与 Timeline
+
 ## 开发
 
-需要 Node.js 22、pnpm 10、Rust，以及 [Tauri v2 对应平台的系统依赖](https://v2.tauri.app/start/prerequisites/)。
+需要 Node.js 22.15+、pnpm 10、Rust，以及 [Tauri v2 对应平台的系统依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
 pnpm install
@@ -49,6 +61,7 @@ pnpm tauri dev
 常用检查命令：
 
 ```bash
+pnpm test
 pnpm typecheck
 pnpm lint
 pnpm build
@@ -86,9 +99,13 @@ pnpm tauri android build --apk --target aarch64
 ## 鸣谢
 
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
+- [sekai.best](https://sekai.best)：内置模型下载使用其 Live2D 模型资源
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
+- 构建于 [Tauri](https://tauri.app)、[React](https://react.dev)、[PixiJS](https://pixijs.com)、[untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine) 和 [Live2D Cubism SDK](https://www.live2d.com/en/sdk/)
 - 每一位参与测试、贡献代码，以及用它讲出自己故事的人
 
-## 支持项目
+## 许可
 
-可以通过 [爱发电](https://afdian.com/a/devguangchen) 支持开发。当然，不打赏也没关系——感谢你用它，感谢你陪它一起变好。
+- 源代码：[GNU GPL v3.0](LICENSE)
+- 项目自有材料与项目输出内容：[POMOLA](POMOLA-CN.md)
+- 第三方软件：所包含的开源软件的许可证列在应用内的「关于」→「开源许可」中。修改依赖后，用 `pnpm licenses:generate` 重新生成该列表。

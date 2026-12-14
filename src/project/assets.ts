@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { NATSUME_PLACEMENT_PRESET_NAMES } from '@/story/schema'
 
 export const ModelAssetSchema = z.object({
   name: z.string().optional(),
@@ -18,13 +19,27 @@ export const VoiceAssetSchema = z.object({
   path: z.string()
 })
 
+// How this project places an effect package by default; stories adjust it per snippet.
+export const EffectPlacementSchema = z.object({
+  preset: z.enum(NATSUME_PLACEMENT_PRESET_NAMES),
+  scale: z.number().positive(),
+  offset: z.object({ x: z.number(), y: z.number() })
+})
+
+export const EffectAssetSchema = z.object({
+  name: z.string().optional(),
+  path: z.string(),
+  placement: EffectPlacementSchema.optional()
+})
+
 export const ProjectAssetsSchema = z.object({
   models: z.record(z.string(), ModelAssetSchema).default({}),
   backgrounds: z.record(z.string(), BackgroundAssetSchema).default({}),
-  voices: z.record(z.string(), VoiceAssetSchema).default({})
+  voices: z.record(z.string(), VoiceAssetSchema).default({}),
+  effects: z.record(z.string(), EffectAssetSchema).default({})
 })
 
-export const ProjectAssetKindSchema = z.enum(['models', 'backgrounds', 'voices'])
+export const ProjectAssetKindSchema = z.enum(['models', 'backgrounds', 'voices', 'effects'])
 
 export const ProjectAssetMutationResultSchema = z.object({
   key: z.string().min(1),
@@ -40,6 +55,8 @@ export const ProjectAssetReferenceSchema = z.object({
 export type ModelAsset = z.infer<typeof ModelAssetSchema>
 export type BackgroundAsset = z.infer<typeof BackgroundAssetSchema>
 export type VoiceAsset = z.infer<typeof VoiceAssetSchema>
+export type EffectPlacement = z.infer<typeof EffectPlacementSchema>
+export type EffectAsset = z.infer<typeof EffectAssetSchema>
 export type ProjectAssets = z.infer<typeof ProjectAssetsSchema>
 export type ProjectAssetKind = z.infer<typeof ProjectAssetKindSchema>
 export type ProjectAssetMutationResult = z.infer<typeof ProjectAssetMutationResultSchema>

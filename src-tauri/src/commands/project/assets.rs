@@ -10,10 +10,12 @@ use super::{
     default_assets_json, project_path, read_project_json_or_default, resolve_project_file,
     update_assets_summary, write_project_json, STORY_FILE,
 };
-use crate::commands::project::model_registry::get_model_registry;
+use crate::commands::project::model_registry::{get_model_registry, is_image_entry_name};
+use crate::commands::project::msfx::validate_msfx_file;
 
 const BACKGROUND_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 const VOICE_EXTENSIONS: &[&str] = &["ogg", "mp3", "wav", "m4a"];
+const EFFECT_EXTENSIONS: &[&str] = &["msfx"];
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +23,7 @@ pub enum ProjectAssetKind {
     Models,
     Backgrounds,
     Voices,
+    Effects,
 }
 
 impl ProjectAssetKind {
@@ -29,6 +32,7 @@ impl ProjectAssetKind {
             Self::Models => "models",
             Self::Backgrounds => "backgrounds",
             Self::Voices => "voices",
+            Self::Effects => "effects",
         }
     }
 
@@ -36,6 +40,7 @@ impl ProjectAssetKind {
         match self {
             Self::Backgrounds => Some("backgrounds"),
             Self::Voices => Some("voices"),
+            Self::Effects => Some("effects"),
             Self::Models => None,
         }
     }
@@ -44,6 +49,7 @@ impl ProjectAssetKind {
         match self {
             Self::Backgrounds => Some(BACKGROUND_EXTENSIONS),
             Self::Voices => Some(VOICE_EXTENSIONS),
+            Self::Effects => Some(EFFECT_EXTENSIONS),
             Self::Models => None,
         }
     }
@@ -67,9 +73,7 @@ pub struct ProjectAssetReference {
 #[tauri::command]
 pub fn get_project_assets(app: AppHandle, project_name: String) -> Result<Value, String> {
     let project_path = project_path(&app, &project_name)?;
-    let assets = read_project_json_or_default(&project_path, "assets.json", default_assets_json())?;
-    validate_assets(&assets)?;
-    Ok(assets)
+    read_assets(&project_path)
 }
 
 #[tauri::command]
@@ -119,6 +123,9 @@ pub fn import_project_asset(
     if !allowed_extensions.contains(&extension.as_str()) {
         return Err(format!("不支持 .{extension} 文件"));
     }
+    if asset_kind == ProjectAssetKind::Effects {
+        validate_msfx_file(&source)?;
+    }
 
     let project_path = project_path(&app, &project_name)?;
     let mut assets = read_assets(&project_path)?;
@@ -141,10 +148,12 @@ pub fn import_project_asset(
         .unwrap_or(&key)
         .to_string();
     let mutation = match asset_kind {
-        ProjectAssetKind::Backgrounds | ProjectAssetKind::Voices => json!({
-            "name": name,
-            "path": relative_path,
-        }),
+        ProjectAssetKind::Backgrounds | ProjectAssetKind::Voices | ProjectAssetKind::Effects => {
+            json!({
+                "name": name,
+                "path": relative_path,
+            })
+        }
         ProjectAssetKind::Models => unreachable!("models are rejected above"),
     };
 
@@ -195,6 +204,17 @@ pub fn register_project_model(
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or(&model_id);
+    // A static portrait is cropped to the character, unlike a Live2D canvas padded around it, so
+    // it fills the stage height at scale 1 and is anchored near its feet.
+    let is_static_portrait = registry_entry
+        .get("entry")
+        .and_then(Value::as_str)
+        .is_some_and(is_image_entry_name);
+    let (normal_scale, small_scale, anchor) = if is_static_portrait {
+        (1.0, 0.86, 0.8)
+    } else {
+        (2.1, 1.8, 0.5)
+    };
     let project_path = project_path(&app, &project_name)?;
     let mut assets = read_assets(&project_path)?;
     let resolved_key = match key {
@@ -220,9 +240,9 @@ pub fn register_project_model(
         json!({
             "name": asset_name,
             "modelId": model_id,
-            "normalScale": 2.1,
-            "smallScale": 1.8,
-            "anchor": 0.5,
+            "normalScale": normal_scale,
+            "smallScale": small_scale,
+            "anchor": anchor,
         }),
     )?;
     write_project_json(&project_path, "assets.json", &assets)?;
@@ -414,8 +434,13 @@ fn picked_source_kind(source_path: &str) -> &'static str {
 }
 
 fn read_assets(project_path: &Path) -> Result<Value, String> {
-    let assets = read_project_json_or_default(project_path, "assets.json", default_assets_json())?;
+    let mut assets =
+        read_project_json_or_default(project_path, "assets.json", default_assets_json())?;
     validate_assets(&assets)?;
+    // Projects created before effect packages existed have no `effects` collection.
+    if let Some(root) = assets.as_object_mut() {
+        root.entry("effects").or_insert_with(|| json!({}));
+    }
     Ok(assets)
 }
 
@@ -428,11 +453,15 @@ pub(crate) fn validate_assets(assets: &Value) -> Result<(), String> {
         ProjectAssetKind::Models,
         ProjectAssetKind::Backgrounds,
         ProjectAssetKind::Voices,
+        ProjectAssetKind::Effects,
     ] {
-        let collection = root
-            .get(kind.collection_key())
-            .and_then(Value::as_object)
-            .ok_or_else(|| format!("assets.json 缺少 {} 集合", kind.collection_key()))?;
+        let collection = match root.get(kind.collection_key()) {
+            Some(value) => value
+                .as_object()
+                .ok_or_else(|| format!("assets.json 缺少 {} 集合", kind.collection_key()))?,
+            None if kind == ProjectAssetKind::Effects => continue,
+            None => return Err(format!("assets.json 缺少 {} 集合", kind.collection_key())),
+        };
         for (key, asset) in collection {
             validate_asset_key(key)?;
             validate_asset(kind, asset)?;
@@ -463,7 +492,7 @@ fn validate_asset(kind: ProjectAssetKind, asset: &Value) -> Result<(), String> {
                 }
             }
         }
-        ProjectAssetKind::Backgrounds | ProjectAssetKind::Voices => {
+        ProjectAssetKind::Backgrounds | ProjectAssetKind::Voices | ProjectAssetKind::Effects => {
             let path = object
                 .get("path")
                 .and_then(Value::as_str)
@@ -479,7 +508,41 @@ fn validate_asset(kind: ProjectAssetKind, asset: &Value) -> Result<(), String> {
             {
                 return Err("资源 path 必须位于项目目录内".into());
             }
+            if kind == ProjectAssetKind::Effects {
+                validate_effect_placement(object.get("placement"))?;
+            }
         }
+    }
+    Ok(())
+}
+
+const EFFECT_PLACEMENT_PRESETS: &[&str] = &["face", "body", "feet"];
+
+/// The project's default placement of an effect package; the editor writes it, the player reads it.
+fn validate_effect_placement(placement: Option<&Value>) -> Result<(), String> {
+    let Some(placement) = placement else {
+        return Ok(());
+    };
+    let object = placement
+        .as_object()
+        .ok_or_else(|| "特效摆位必须是对象".to_string())?;
+    let preset = object.get("preset").and_then(Value::as_str);
+    if !preset.is_some_and(|name| EFFECT_PLACEMENT_PRESETS.contains(&name)) {
+        return Err("特效摆位的 preset 无效".into());
+    }
+    let scale = object.get("scale").and_then(Value::as_f64);
+    if !scale.is_some_and(|value| value.is_finite() && value > 0.0) {
+        return Err("特效摆位的 scale 必须是正数".into());
+    }
+    let offset = object.get("offset").and_then(Value::as_object);
+    let is_number = |key: &str| {
+        offset
+            .and_then(|offset| offset.get(key))
+            .and_then(Value::as_f64)
+            .is_some_and(f64::is_finite)
+    };
+    if !is_number("x") || !is_number("y") {
+        return Err("特效摆位的 offset 必须包含数字 x 和 y".into());
     }
     Ok(())
 }
@@ -652,6 +715,9 @@ fn detect_asset_extension(path: &Path) -> Result<String, String> {
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         return Ok("m4a".into());
     }
+    if bytes.starts_with(b"PK\x03\x04") {
+        return Ok("msfx".into());
+    }
 
     Err("无法识别所选资源的真实文件类型".into())
 }
@@ -724,11 +790,21 @@ fn snippet_references_asset(snippet: &Value, kind: ProjectAssetKind, key: &str) 
             .is_some_and(|value| value == key)
     };
 
+    let effect_asset_matches = || {
+        data.and_then(|object| object.get("effect"))
+            .and_then(Value::as_object)
+            .filter(|effect| effect.get("type").and_then(Value::as_str) == Some("Natsume"))
+            .and_then(|effect| effect.get("asset"))
+            .and_then(Value::as_str)
+            .is_some_and(|value| value == key)
+    };
+
     match kind {
         ProjectAssetKind::Backgrounds => {
             snippet_type == "ChangeBackgroundImage" && field_matches("background")
         }
         ProjectAssetKind::Voices => snippet_type == "Talk" && field_matches("voice"),
+        ProjectAssetKind::Effects => snippet_type == "ApplyEffect" && effect_asset_matches(),
         ProjectAssetKind::Models => {
             (matches!(
                 snippet_type,
@@ -770,6 +846,15 @@ fn rewrite_asset_references_in_list(
                         && target.get("model").and_then(Value::as_str) == Some(old_key)
                     {
                         target.insert("model".to_string(), Value::String(new_key.to_string()));
+                    }
+                }
+            }
+            if kind == ProjectAssetKind::Effects && snippet_type == "ApplyEffect" {
+                if let Some(effect) = data.get_mut("effect").and_then(Value::as_object_mut) {
+                    if effect.get("type").and_then(Value::as_str) == Some("Natsume")
+                        && effect.get("asset").and_then(Value::as_str) == Some(old_key)
+                    {
+                        effect.insert("asset".to_string(), Value::String(new_key.to_string()));
                     }
                 }
             }
@@ -929,6 +1014,7 @@ mod tests {
             ("wav", b"RIFF\x04\0\0\0WAVE", "wav"),
             ("mp3", b"ID3\x04\0\0\0", "mp3"),
             ("m4a", b"\0\0\0\x18ftypM4A ", "m4a"),
+            ("msfx", b"PK\x03\x04", "msfx"),
         ];
 
         for (name, content, expected) in cases {
@@ -996,6 +1082,73 @@ mod tests {
         assert_eq!(references.len(), 1);
         assert_eq!(references[0].path, "1.1");
         assert_eq!(references[0].snippet_type, "Talk");
+    }
+
+    #[test]
+    fn tracks_effect_package_references() {
+        let mut story = json!({
+            "version": 1,
+            "snippets": [
+                {
+                    "type": "ApplyEffect",
+                    "delay": 0,
+                    "data": {
+                        "effectId": "snow",
+                        "target": { "type": "Stage" },
+                        "effect": { "type": "Natsume", "asset": "snow", "seed": 1 },
+                        "duration": 0.3
+                    }
+                },
+                {
+                    "type": "ApplyEffect",
+                    "delay": 0,
+                    "data": {
+                        "effectId": "blur",
+                        "target": { "type": "Stage" },
+                        "effect": { "type": "Blur", "asset": "snow" },
+                        "duration": 0.3
+                    }
+                }
+            ]
+        });
+
+        assert_eq!(
+            find_asset_references(&story, ProjectAssetKind::Effects, "snow").len(),
+            1
+        );
+
+        rewrite_asset_references(&mut story, ProjectAssetKind::Effects, "snow", "snow-2");
+
+        assert_eq!(story["snippets"][0]["data"]["effect"]["asset"], "snow-2");
+        assert_eq!(story["snippets"][1]["data"]["effect"]["asset"], "snow");
+    }
+
+    #[test]
+    fn validates_effect_placement() {
+        let assets = |placement: Value| {
+            json!({
+                "models": {},
+                "backgrounds": {},
+                "voices": {},
+                "effects": { "holo": { "path": "assets/effects/holo.msfx", "placement": placement } }
+            })
+        };
+        let valid = json!({ "preset": "body", "scale": 1.5, "offset": { "x": 0, "y": 600 } });
+        assert!(validate_assets(&assets(valid)).is_ok());
+        for invalid in [
+            json!({ "preset": "head", "scale": 1, "offset": { "x": 0, "y": 0 } }),
+            json!({ "preset": "face", "scale": 0, "offset": { "x": 0, "y": 0 } }),
+            json!({ "preset": "face", "scale": 1, "offset": { "x": 0 } }),
+            json!("face"),
+        ] {
+            assert!(validate_assets(&assets(invalid)).is_err());
+        }
+    }
+
+    #[test]
+    fn projects_without_an_effects_collection_remain_valid() {
+        let legacy = json!({ "models": {}, "backgrounds": {}, "voices": {} });
+        assert!(validate_assets(&legacy).is_ok());
     }
 
     #[test]

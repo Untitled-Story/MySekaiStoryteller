@@ -1,4 +1,5 @@
 import type { SnippetData, StoryData } from './schema'
+import { getExtensionSnippetHookVersion } from './extensionHooks'
 import { getBuiltinSnippetDefinition } from './snippets/definitions'
 import { createInitialStorySceneState } from './state'
 import type { StorySceneState, StorySnippetReduceContext } from './state'
@@ -112,7 +113,10 @@ function reduceCachedSequence(
       continue
     }
 
-    const signature: string = JSON.stringify(snippet)
+    const signature: string =
+      snippet.type === 'ext'
+        ? `${getExtensionSnippetHookVersion()}:${JSON.stringify(snippet)}`
+        : JSON.stringify(snippet)
     const inputFingerprint: string = fingerprintState(state)
     const previous: PrefixCacheEntry | undefined = snippet.id
       ? previousEntries.get(snippet.id)

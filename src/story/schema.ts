@@ -107,6 +107,31 @@ export const TriangleParticlesEffectSchema = z.object({
   type: z.literal('TriangleParticles')
 })
 
+export const NATSUME_PLACEMENT_PRESET_NAMES = ['face', 'body', 'feet'] as const
+
+export const NatsumeEffectSchema = z.object({
+  type: z.literal('Natsume'),
+  // Key of a `.msfx` effect package in the project's effect assets.
+  asset: AssetKeySchema,
+  // Fixes the particle random sequence so that every playback and restore looks the same.
+  seed: FiniteNumberSchema.int().min(0).max(4294967295).default(0),
+  // Where the effect sits on a model and how large it is. Anything left out comes from the
+  // project's default for the package.
+  preset: z.enum(NATSUME_PLACEMENT_PRESET_NAMES).optional(),
+  scale: FiniteNumberSchema.positive().optional(),
+  // Offset from the preset's anchor in pixels at a 1080 px stage height (from the stage centre when
+  // the effect is not applied to a model).
+  offset: z
+    .object({ x: FiniteNumberSchema.optional(), y: FiniteNumberSchema.optional() })
+    .optional()
+})
+
+export const ExtensionVisualEffectSchema = z.object({
+  type: z.literal('Ext'),
+  name: z.string().min(1),
+  config: z.unknown().default({})
+})
+
 export const VisualEffectSchema = z.discriminatedUnion('type', [
   GrayscaleEffectSchema,
   BlurEffectSchema,
@@ -114,7 +139,9 @@ export const VisualEffectSchema = z.discriminatedUnion('type', [
   CrtEffectSchema,
   ColorOverlayEffectSchema,
   HologramEffectSchema,
-  TriangleParticlesEffectSchema
+  TriangleParticlesEffectSchema,
+  NatsumeEffectSchema,
+  ExtensionVisualEffectSchema
 ])
 
 export const ChangeLayoutModeSnippetSchema = SnippetBaseSchema.extend({
@@ -228,7 +255,11 @@ export const ApplyEffectSnippetSchema = SnippetBaseSchema.extend({
     effectId: EffectIdSchema,
     target: EffectTargetSchema,
     effect: VisualEffectSchema,
-    duration: SecondsSchema.default(0.3)
+    duration: SecondsSchema.default(0.3),
+    // Whether the next snippet waits for the transition to finish. Legacy stories without this
+    // field waited for the transition, so schema parsing defaults to true while newly created
+    // snippets in the editor set blocking: false.
+    blocking: z.boolean().default(true)
   })
 })
 
@@ -238,6 +269,13 @@ export const RemoveEffectSnippetSchema = SnippetBaseSchema.extend({
     effectId: EffectIdSchema,
     duration: SecondsSchema.default(0.3)
   })
+})
+
+export const ExtensionSnippetSchema = SnippetBaseSchema.extend({
+  type: z.literal('ext'),
+  extension: z.string().min(1),
+  name: z.string().min(1),
+  data: z.unknown().default({})
 })
 
 export const LeafSnippetSchemas = [
@@ -254,7 +292,8 @@ export const LeafSnippetSchemas = [
   ScreenFadeOutSnippetSchema,
   ScreenFadeInSnippetSchema,
   ApplyEffectSnippetSchema,
-  RemoveEffectSnippetSchema
+  RemoveEffectSnippetSchema,
+  ExtensionSnippetSchema
 ] as const
 
 export const LeafSnippetSchema = z.discriminatedUnion('type', LeafSnippetSchemas)
@@ -275,6 +314,9 @@ export type CrtEffectData = z.output<typeof CrtEffectSchema>
 export type ColorOverlayEffectData = z.output<typeof ColorOverlayEffectSchema>
 export type HologramEffectData = z.output<typeof HologramEffectSchema>
 export type TriangleParticlesEffectData = z.output<typeof TriangleParticlesEffectSchema>
+export type NatsumeEffectData = z.output<typeof NatsumeEffectSchema>
+export type ExtensionVisualEffectData = z.output<typeof ExtensionVisualEffectSchema>
+export type ExtensionSnippetData = z.output<typeof ExtensionSnippetSchema>
 export type SnippetBaseData = z.output<typeof SnippetBaseSchema>
 export type LeafSnippetData = z.output<typeof LeafSnippetSchema>
 export type LeafSnippetInput = z.input<typeof LeafSnippetSchema>

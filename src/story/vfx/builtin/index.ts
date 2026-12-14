@@ -1,4 +1,7 @@
 import { StoryVisualEffectRegistry } from '@/story/vfx/types'
+import type { StoryVisualEffectFactory } from '@/story/vfx/types'
+import { createNatsumeEffectFactory } from '@/story/natsume/NatsumeVisualEffect'
+import type { StoryEffectLibrary } from '@/story/natsume/library'
 import { createHologramEffect } from './HologramEffect'
 import { createTriangleParticleEffect } from './TriangleParticleEffect'
 import {
@@ -11,8 +14,22 @@ import {
 
 const ALL_TARGETS = ['Model', 'Stage', 'Screen'] as const
 
-export function createBuiltinVisualEffectRegistry(): StoryVisualEffectRegistry {
+// Without a library the registration still reports its targets, which is all the editor needs.
+export function createBuiltinVisualEffectRegistry(
+  effectLibrary?: StoryEffectLibrary
+): StoryVisualEffectRegistry {
+  const natsumeFactory: StoryVisualEffectFactory = effectLibrary
+    ? createNatsumeEffectFactory(effectLibrary)
+    : (): never => {
+        throw new Error('特效资源尚未加载')
+      }
+
   return new StoryVisualEffectRegistry([
+    {
+      name: 'Natsume',
+      targets: ALL_TARGETS,
+      factory: natsumeFactory
+    },
     {
       name: 'builtin:hologram-beam',
       targets: ['Model'],

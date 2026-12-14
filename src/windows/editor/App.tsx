@@ -1,6 +1,14 @@
 import type { ChangeEvent, JSX } from 'react'
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { open as openFileDialog, save as saveFileDialog } from '@tauri-apps/plugin-dialog'
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState
+} from 'react'
+import { open as openFileDialog, save as saveFileDialog } from '@/lib/dialog'
 import {
   getCurrentWindow,
   type CloseRequestedEvent,
@@ -11,13 +19,14 @@ import {
   ChevronRight,
   CirclePlay,
   Clapperboard,
-  FileJson,
-  FileArchive,
+  Ellipsis,
+  Film,
   LoaderCircle,
   Package,
   Play,
   Redo2,
   Save,
+  Search,
   Undo2
 } from 'lucide-react'
 import { useIsLandscapeViewport, useViewportMode, type ViewportMode } from '@/hooks/useViewportMode'
@@ -33,6 +42,7 @@ import {
   AlertDialogTitle
 } from '@/components/ui/AlertDialog'
 import { Button } from '@/components/ui/Button'
+import { VideoExportDialog, type VideoExportProjectData } from '@/components/VideoExportDialog'
 import { Toast, type ToastVariant } from '@/components/ui/Toast'
 import {
   Dialog,
@@ -44,14 +54,17 @@ import {
 } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Input'
 import { cn } from '@/lib/style'
+import {
+  ExtensionSlot,
+  extensionHost,
+  type MissingExtensionRequirement,
+  type RegisteredSnippetTemplate
+} from '@/extensions'
 import { isMobileRuntime } from '@/lib/platform'
 import { describeError as describeLogError, logger } from '@/lib/logger'
-import type {
-  ImportedModelResult,
-  ModelArchiveCandidate,
-  ModelRegistry
-} from '@/modelRegistry/schema'
-import { getModelRegistry, importGlobalModel, inspectModelArchive } from '@/modelRegistry/api'
+import { ModelSourcePicker, type ModelSource } from '@/components/ModelSourcePicker'
+import type { ImportedModelResult, ModelRegistry } from '@/modelRegistry/schema'
+import { getModelRegistry, importGlobalModel } from '@/modelRegistry/api'
 import {
   deleteProjectAsset,
   getProjectAssetReferences,
@@ -65,6 +78,8 @@ import {
 } from '@/project/api'
 import type {
   BackgroundAsset,
+  EffectAsset,
+  EffectPlacement,
   ModelAsset,
   ProjectAssetKind,
   ProjectAssetMutationResult,
@@ -76,9 +91,9 @@ import type { ProjectMetadata } from '@/project/metadata'
 import { exportProjectArchive } from '@/project/archive'
 import { getSettings } from '@/settings/api'
 import { matchesShortcut, normalizeShortcutSettings } from '@/settings/shortcuts'
-import type { AppSettings, ShortcutBinding } from '@/settings/types'
+import type { AppSettings, ShortcutSettings } from '@/settings/types'
 import { getProjectStory, setProjectStory } from '@/story/api'
-import type { StoryData } from '@/story'
+import { normalizeStoryIds, type StoryData } from '@/story'
 import { getDataPath } from '@/workspace/api'
 import { openPlayerWindow } from '@/windows/api'
 import { useWindowProjectName } from '@/windows/useWindowProjectName'
@@ -90,6 +105,8 @@ import {
   type FlatTreeNode
 } from './editorCatalog'
 import { EditorAssetInspector, EditorInspector } from './EditorInspector'
+import { AssetPreviewPane } from './AssetPreviewPane'
+import { EditorMoreSheet } from './EditorMoreSheet'
 import { EditorPreview, type EditorPreviewInput } from './EditorPreview'
 import { EditorSidebar, type EditorSidebarTab } from './EditorSidebar'
 import {
@@ -102,22 +119,35 @@ import {
   findEditorNode,
   findEditorNodePath,
   insertNewSnippet,
+  normalizeSnippetRoots,
   removeSnippetSubtrees,
   repairLegacyAssetDefaults,
   renameAssetReferences,
+  selectionAfterRemoval,
   storiesEqual,
   type AddableSnippetType,
+  type EditorNode,
   type EditorStory
 } from './editorDocument'
 import {
+  applySelection,
+  clearMultiSelection,
+  EMPTY_SELECTION,
+  pruneSelection,
+  selectMany,
+  selectOnly,
+  type SelectionState,
+  type SelectMode
+} from './editorSelection'
+import {
   collectSnippetIdsInDocumentOrder,
   moveSnippetSubtrees,
-  normalizeSnippetRoots,
   type SnippetDropPlacement
 } from './editorTree'
 import { localizeAssetKind } from './editorLocalization'
 import { EditorProductTour } from '@/onboarding/EditorProductTour'
-import { EDITOR_TOUR_VERSION, normalizeOnboardingSettings } from '@/onboarding/types'
+import { GestureProductTour } from '@/onboarding/GestureProductTour'
+import { isTourDue, normalizeOnboardingSettings } from '@/onboarding/types'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/i18n'
 
@@ -164,7 +194,8 @@ type PendingAssetWrite = {
 const EMPTY_ASSETS: ProjectAssets = {
   models: {},
   backgrounds: {},
-  voices: {}
+  voices: {},
+  effects: {}
 }
 
 const INITIAL_STORY: EditorStory = createDocumentHistory({ version: 1, snippets: [] }).present
@@ -176,11 +207,13 @@ const SAVE_RETRY_DELAY_MS: number = 600
 export default function App({
   settings,
   onCompleteEditorTour,
+  onCompleteGestureTour,
   preferredProjectName = null,
   embedInShell = false
 }: {
   settings: AppSettings | null
   onCompleteEditorTour: () => void
+  onCompleteGestureTour: () => void
   preferredProjectName?: string | null
   embedInShell?: boolean
 }): JSX.Element {
@@ -190,6 +223,18 @@ export default function App({
   const landscapeViewport: boolean = useIsLandscapeViewport()
   const mobileLandscapeLayout: boolean = isMobileRuntime() && landscapeViewport
   const [mobileBottomTab, setMobileBottomTab] = useState<'outline' | 'properties'>('outline')
+  const [moreSheetOpen, setMoreSheetOpen] = useState<boolean>(false)
+  const [phoneSearchOpen, setPhoneSearchOpen] = useState<boolean>(false)
+  // The panel below the tabs swaps one render behind the tab indicator, so mounting a heavy
+  // panel does not delay the indicator's first frame.
+  const phonePanel: 'outline' | 'properties' = useDeferredValue(mobileBottomTab)
+  // Whether the editor tour was already done when the settings arrived. Someone who has just
+  // finished it gets the gesture tour the next time, so it does not interrupt the first preview.
+  const [editorTourDoneOnLoad, setEditorTourDoneOnLoad] = useState<boolean | null>(null)
+  useEffect((): void => {
+    if (settings === null || editorTourDoneOnLoad !== null) return
+    setEditorTourDoneOnLoad(!isTourDue(normalizeOnboardingSettings(settings.onboarding), 'editor'))
+  }, [settings, editorTourDoneOnLoad])
 
   const [history, dispatchHistory] = useReducer(
     editorHistoryReducer,
@@ -198,9 +243,10 @@ export default function App({
   const [activeProjectName, setActiveProjectName] = useState<string | null>(null)
   const [loadedProject, setLoadedProject] = useState<LoadedEditorProject | null>(null)
   const [loadState, setLoadState] = useState<LoadState>({ status: 'idle' })
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
-  const [selectedNodeIds, setSelectedNodeIds] = useState<readonly string[]>([])
-  const [multiSelectActive, setMultiSelectActive] = useState<boolean>(false)
+  const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION)
+  const selectedNodeId: string | null = selection.primary
+  const selectedNodeIds: readonly string[] = selection.ids
+  const multiSelectActive: boolean = selection.multi
   const [activePanel, setActivePanel] = useState<EditorSidebarTab>('story')
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [expandedParallelIds, setExpandedParallelIds] = useState<ReadonlySet<string>>(
@@ -220,12 +266,14 @@ export default function App({
   )
   const [savingStory, setSavingStory] = useState<boolean>(false)
   const [savingAssets, setSavingAssets] = useState<boolean>(false)
+  const [assetWritePending, setAssetWritePending] = useState<boolean>(false)
   const [storySaveStatus, setStorySaveStatus] = useState<StorySaveStatus>('saved')
   const [storySaveError, setStorySaveError] = useState<string | null>(null)
   const [projectMutationInProgress, setProjectMutationInProgress] = useState<boolean>(false)
   const [exportingProject, setExportingProject] = useState<boolean>(false)
   const [editorNotice, setEditorNotice] = useState<EditorNotice | null>(null)
   const [registerModelOpen, setRegisterModelOpen] = useState<boolean>(false)
+  const [videoExportOpen, setVideoExportOpen] = useState<boolean>(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const inputMergeTimerRef = useRef<number | null>(null)
   const storySaveTimerRef = useRef<number | null>(null)
@@ -252,27 +300,25 @@ export default function App({
   const flushEditorWritesRef = useRef<() => Promise<boolean>>(
     (): Promise<boolean> => Promise.resolve(true)
   )
+  const canManualSaveRef = useRef<boolean>(false)
 
   const story: EditorStory = history.present
   storyRef.current = story
   loadedProjectRef.current = loadedProject
   const isDirty: boolean = !storiesEqual(history.present, history.saved)
   const editorSaving: boolean = savingStory || savingAssets || projectMutationInProgress
+  const canManualSave: boolean =
+    !editorSaving && (isDirty || storySaveStatus === 'error' || assetWritePending)
   const saveButtonTitle: string = editorSaving
     ? t('editor.saving')
     : storySaveStatus === 'error'
       ? t('editor.saveFailedRetry')
-      : isDirty
+      : isDirty || assetWritePending
         ? t('editor.saveNow')
         : t('editor.saved')
   const visibleError: string | null = storySaveError ?? actionError
   const loadedProjectName: string | null = loadedProject?.previewInput.projectName ?? null
   const selectedNode = findEditorNode(story, selectedNodeId)
-  const selectedNodes: readonly NonNullable<ReturnType<typeof findEditorNode>>[] =
-    selectedNodeIds.flatMap((id: string) => {
-      const node = findEditorNode(story, id)
-      return node ? [node] : []
-    })
   const previewTargetNode: ReturnType<typeof findEditorNode> = findEditorNode(
     story,
     previewTargetNodeId
@@ -280,23 +326,124 @@ export default function App({
   const selectedNodePath = findEditorNodePath(story, selectedNodeId)
   const displayedNodePath: string = formatNodePath(selectedNodePath ?? [])
   const deleteSnippetNode = findEditorNode(story, deleteSnippetId)
+  const deleteIds: readonly string[] = deleteSnippetNode
+    ? snippetsToDelete(deleteSnippetNode.id)
+    : []
+  // Snippets inside a removed Parallel snippet go with it, which the dialog says.
+  const deleteNestedCount: number =
+    deleteIds.length > 1
+      ? normalizeSnippetRoots(story, deleteIds).reduce(
+          (count: number, root: EditorNode): number => count + countSnippetSubtree(root) - 1,
+          0
+        )
+      : 0
   const treeNodes: readonly FlatTreeNode[] = useMemo(
     (): readonly FlatTreeNode[] =>
       filterTreeNodes(flattenTreeNodes(story, expandedParallelIds), searchQuery),
     [expandedParallelIds, searchQuery, story]
   )
+  const visibleNodeIds: readonly string[] = useMemo(
+    (): readonly string[] => treeNodes.map((flatNode: FlatTreeNode): string => flatNode.node.id),
+    [treeNodes]
+  )
+  const selectedIdSet: ReadonlySet<string> = useMemo(
+    (): ReadonlySet<string> => new Set(selection.ids),
+    [selection.ids]
+  )
+  const selectedNodes: readonly EditorNode[] = useMemo(
+    (): readonly EditorNode[] =>
+      selection.ids.flatMap((id: string): EditorNode[] => {
+        const node: EditorNode | null = findEditorNode(story, id)
+        return node ? [node] : []
+      }),
+    [selection.ids, story]
+  )
   const previewInput: EditorPreviewInput | null = useMemo(
     (): EditorPreviewInput | null => loadedProject?.previewInput ?? null,
     [loadedProject?.previewInput]
   )
-  const saveShortcut: ShortcutBinding = useMemo(
-    (): ShortcutBinding => normalizeShortcutSettings(settings?.shortcuts).editor.save,
+  const editorShortcuts: ShortcutSettings['editor'] = useMemo(
+    (): ShortcutSettings['editor'] => normalizeShortcutSettings(settings?.shortcuts).editor,
     [settings?.shortcuts]
   )
 
   useEffect((): void => {
     assetsRef.current = loadedProject?.previewInput.assets ?? EMPTY_ASSETS
   }, [loadedProject])
+
+  useEffect((): (() => void) => {
+    const disposeEditor = extensionHost.setEditorBridge({
+      getStory: (): EditorStory | null => (loadedProjectRef.current ? storyRef.current : null),
+      getSelection: () => {
+        const currentStory: EditorStory | null = loadedProjectRef.current ? storyRef.current : null
+        const node = currentStory ? findEditorNode(currentStory, selectedNodeId) : null
+        return { snippetId: node ? selectedNodeId : null, snippet: node }
+      },
+      commitStory: (nextStory: EditorStory): void => {
+        dispatchHistory({ type: 'commit', story: nextStory })
+      },
+      selectSnippet: (snippetId: string | null): void => {
+        setSelection(selectOnly(snippetId))
+      }
+    })
+    const disposeUi = extensionHost.setUiBridge({
+      notify: (message: string, variant: 'info' | 'success' | 'error'): void => {
+        setEditorNotice({
+          id: Date.now(),
+          message,
+          variant: variant === 'error' ? 'error' : 'success'
+        })
+      },
+      confirm: async (options): Promise<boolean> => window.confirm(options.title)
+    })
+    return (): void => {
+      disposeEditor()
+      disposeUi()
+    }
+  }, [selectedNodeId])
+
+  useEffect((): void => {
+    if (!loadedProject) {
+      extensionHost.setProjectContext(null)
+      return
+    }
+    extensionHost.setProjectContext({
+      name: loadedProject.previewInput.projectName,
+      path: loadedProject.previewInput.projectPath,
+      metadata: loadedProject.metadata,
+      assets: loadedProject.previewInput.assets,
+      modelRegistry: loadedProject.previewInput.modelRegistry
+    })
+    const missing: MissingExtensionRequirement[] = extensionHost.checkProjectRequirements(
+      loadedProject.metadata.requires
+    )
+    if (missing.length > 0) {
+      const list: string = missing
+        .map(
+          (item: MissingExtensionRequirement): string =>
+            `${item.requirement.id}@${item.requirement.range}`
+        )
+        .join(', ')
+      setEditorNotice({
+        id: Date.now(),
+        message: t('extensions.missingProjectRequirements', { list }),
+        variant: 'error'
+      })
+    }
+  }, [loadedProject, t])
+
+  useEffect((): void => {
+    if (!loadedProjectName) return
+    extensionHost.notifyStoryChanged(loadedProjectName, story)
+  }, [loadedProjectName, story])
+
+  useEffect((): void => {
+    extensionHost.notifySelectionChanged(loadedProjectName, selectedNodeId, selectedNode)
+  }, [loadedProjectName, selectedNodeId, selectedNode])
+
+  useLayoutEffect((): void => {
+    canManualSaveRef.current = canManualSave
+  }, [canManualSave])
 
   useEffect((): (() => void) => {
     return (): void => {
@@ -310,29 +457,43 @@ export default function App({
   }, [])
 
   useEffect((): (() => void) => {
-    function saveOnShortcut(event: KeyboardEvent): void {
-      if (!matchesShortcut(event, saveShortcut)) return
-      event.preventDefault()
-      void flushEditorWritesRef.current()
+    function runEditorShortcut(event: KeyboardEvent): void {
+      if (videoExportOpen) return
+      if (matchesShortcut(event, editorShortcuts.save)) {
+        event.preventDefault()
+        if (canManualSaveRef.current) void flushEditorWritesRef.current()
+        return
+      }
+      if (matchesShortcut(event, editorShortcuts.undo)) {
+        event.preventDefault()
+        dispatchHistory({ type: 'undo' })
+        return
+      }
+      if (matchesShortcut(event, editorShortcuts.redo)) {
+        event.preventDefault()
+        dispatchHistory({ type: 'redo' })
+      }
     }
 
-    window.addEventListener('keydown', saveOnShortcut, true)
-    return (): void => window.removeEventListener('keydown', saveOnShortcut, true)
-  }, [saveShortcut])
+    window.addEventListener('keydown', runEditorShortcut, true)
+    return (): void => window.removeEventListener('keydown', runEditorShortcut, true)
+  }, [editorShortcuts, videoExportOpen])
 
-  useEffect((): (() => void) => {
-    function exitMultiSelectOnEscape(event: KeyboardEvent): void {
-      if (event.key !== 'Escape' || !multiSelectActive) return
+  // Escape drops a multi-selection down to one snippet. Dialogs and text fields get the key first.
+  const hasMultiSelection: boolean = selection.ids.length > 1 || selection.multi
+  useEffect((): (() => void) | undefined => {
+    if (!hasMultiSelection) return undefined
+
+    function clearOnEscape(event: KeyboardEvent): void {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (isTextEntryTarget(event.target)) return
       event.preventDefault()
-      const keptId: string | null = selectedNodeId ?? selectedNodeIds[0] ?? null
-      setSelectedNodeId(keptId)
-      setSelectedNodeIds(keptId ? [keptId] : [])
-      setMultiSelectActive(false)
+      setSelection(clearMultiSelection)
     }
 
-    window.addEventListener('keydown', exitMultiSelectOnEscape, true)
-    return (): void => window.removeEventListener('keydown', exitMultiSelectOnEscape, true)
-  }, [multiSelectActive, selectedNodeId, selectedNodeIds])
+    window.addEventListener('keydown', clearOnEscape)
+    return (): void => window.removeEventListener('keydown', clearOnEscape)
+  }, [hasMultiSelection])
 
   useEffect((): (() => void) | undefined => {
     if (embedInShell) return undefined
@@ -419,10 +580,7 @@ export default function App({
         beginStorySaveSessionRef.current(project.previewInput.projectName, nextHistory.present)
         dispatchHistory({ type: 'load', story: nextHistory.present })
         setLoadedProject(project)
-        const initialNodeId: string | null = nextHistory.present.snippets[0]?.id ?? null
-        setSelectedNodeId(initialNodeId)
-        setSelectedNodeIds(initialNodeId ? [initialNodeId] : [])
-        setMultiSelectActive(false)
+        setSelection(selectOnly(nextHistory.present.snippets[0]?.id ?? null))
         setActiveSnippetIds(new Set())
         setPreviewTargetNodeId(null)
         setPauseAfterPreviewTarget(false)
@@ -459,19 +617,14 @@ export default function App({
     }
   }, [activeProjectName, t])
 
+  // Undo, redo and edits from extensions can remove snippets that are selected.
   useEffect((): void => {
-    const validIds: readonly string[] = collectSnippetIdsInDocumentOrder(story)
-    const validIdSet: Set<string> = new Set(validIds)
-    const nextIds: readonly string[] = selectedNodeIds.filter((id: string): boolean =>
-      validIdSet.has(id)
+    const validIds: ReadonlySet<string> = new Set(collectSnippetIdsInDocumentOrder(story))
+    setSelection(
+      (current: SelectionState): SelectionState =>
+        pruneSelection(current, validIds, story.snippets[0]?.id ?? null)
     )
-    if (nextIds.length !== selectedNodeIds.length) setSelectedNodeIds(nextIds)
-    if (selectedNodeId && validIdSet.has(selectedNodeId)) return
-    const fallbackId: string | null = nextIds[0] ?? validIds[0] ?? null
-    setSelectedNodeId(fallbackId)
-    if (nextIds.length === 0 && fallbackId) setSelectedNodeIds([fallbackId])
-    if (nextIds.length === 0) setMultiSelectActive(false)
-  }, [selectedNodeId, selectedNodeIds, story])
+  }, [story])
 
   useEffect((): void => {
     if (previewTargetNodeId && !previewTargetNode) {
@@ -542,6 +695,7 @@ export default function App({
     lastPersistedStoryRef.current = { projectName, story: savedStory }
     setSavingStory(false)
     setSavingAssets(false)
+    setAssetWritePending(false)
     setStorySaveStatus('saved')
   }
 
@@ -554,6 +708,7 @@ export default function App({
     pendingAssetWriteRef.current = null
     setSavingStory(false)
     setSavingAssets(false)
+    setAssetWritePending(false)
   }
 
   function enqueueStorySave(projectName: string, snapshot: EditorStory): Promise<boolean> {
@@ -644,6 +799,7 @@ export default function App({
 
   function scheduleAssetWrite(projectName: string, assets: ProjectAssets): void {
     pendingAssetWriteRef.current = { projectName, assets }
+    setAssetWritePending(true)
     clearAssetWriteTimer()
     assetWriteTimerRef.current = window.setTimeout((): void => {
       assetWriteTimerRef.current = null
@@ -661,10 +817,12 @@ export default function App({
         await saveAssetsWithRetry(write.projectName, write.assets)
         if (session !== saveSessionRef.current) return false
         setActionError(null)
+        if (!pendingAssetWriteRef.current) setAssetWritePending(false)
         return true
       } catch (error: unknown) {
         if (session !== saveSessionRef.current) return false
         if (!pendingAssetWriteRef.current) pendingAssetWriteRef.current = write
+        setAssetWritePending(true)
         setActionError(describeError(error, t('editor.saveAssetsFailed')))
         logger.error('editor.assets_save_failed', {
           projectName: write.projectName,
@@ -861,8 +1019,6 @@ export default function App({
       )
       commitStory(insertion.story)
       setSelectedNodeId(insertion.insertedId)
-      setSelectedNodeIds([insertion.insertedId])
-      setMultiSelectActive(false)
       setActivePanel('story')
       setAddDialogOpen(false)
     } catch (error: unknown) {
@@ -870,13 +1026,15 @@ export default function App({
     }
   }
 
+  function setSelectedNodeId(nodeId: string | null): void {
+    setSelection(selectOnly(nodeId))
+  }
+
   function duplicateSnippet(nodeId: string): void {
     const duplication = duplicateSnippetSubtree(story, nodeId)
     if (!duplication) return
     commitStory(duplication.story)
     setSelectedNodeId(duplication.duplicatedId)
-    setSelectedNodeIds([duplication.duplicatedId])
-    setMultiSelectActive(false)
   }
 
   function duplicateSelectedSnippet(): void {
@@ -887,21 +1045,23 @@ export default function App({
     const duplication = duplicateSnippetSubtrees(story, selectedNodeIds)
     if (!duplication) return
     commitStory(duplication.story)
-    setSelectedNodeIds(duplication.duplicatedIds)
-    setSelectedNodeId(duplication.duplicatedIds[0] ?? null)
+    setSelection(selectMany(duplication.duplicatedIds))
+  }
+
+  /** What deleting `nodeId` removes: the whole selection when it is part of it, else just it. */
+  function snippetsToDelete(nodeId: string): readonly string[] {
+    return selectedNodeIds.length > 1 && selectedNodeIds.includes(nodeId)
+      ? selectedNodeIds
+      : [nodeId]
   }
 
   function deleteSelectedSnippet(): void {
     if (!deleteSnippetNode) return
-    const idsToDelete: readonly string[] =
-      selectedNodeIds.length > 1 && selectedNodeIds.includes(deleteSnippetNode.id)
-        ? selectedNodeIds
-        : [deleteSnippetNode.id]
-    const removal = removeSnippetSubtrees(story, idsToDelete)
-    commitStory(removal.story)
-    setSelectedNodeId(removal.nextSelectedId)
-    setSelectedNodeIds(removal.nextSelectedId ? [removal.nextSelectedId] : [])
-    setMultiSelectActive(false)
+    const removedIds: readonly string[] = snippetsToDelete(deleteSnippetNode.id)
+    const nextSelectedId: string | null = selectionAfterRemoval(story, removedIds, selectedNodeId)
+    commitStory(removeSnippetSubtrees(story, removedIds))
+    // A selection that survives stays as it is, minus the removed ids, which the pruning drops.
+    if (nextSelectedId !== selectedNodeId) setSelectedNodeId(nextSelectedId)
     setDeleteSnippetId(null)
   }
 
@@ -914,8 +1074,11 @@ export default function App({
     if (!nextStory) return
 
     commitStory(nextStory)
-    setSelectedNodeIds(sourceIds)
-    setSelectedNodeId(sourceIds[0] ?? null)
+    const movedSelection: boolean =
+      sourceIds.length === selectedNodeIds.length &&
+      sourceIds.every((id: string): boolean => selectedNodeIds.includes(id))
+    if (!movedSelection)
+      setSelection(sourceIds.length === 1 ? selectOnly(sourceIds[0]) : selectMany(sourceIds))
     if (sourceIds.length === 1) requestPreview(sourceIds[0], true)
     if (placement === 'inside') {
       setExpandedParallelIds((current: ReadonlySet<string>): ReadonlySet<string> => {
@@ -926,82 +1089,12 @@ export default function App({
     }
   }
 
-  function selectOnlySnippet(nodeId: string): void {
-    setSelectedNodeId(nodeId)
-    setSelectedNodeIds([nodeId])
-    setMultiSelectActive(false)
-  }
-
-  function selectSnippet(
-    nodeId: string,
-    mode: 'replace' | 'toggle' | 'range' | 'add' | 'start',
-    activateMultiSelect: boolean
-  ): void {
-    const visibleIds: readonly string[] = treeNodes.map(
-      (flatNode: FlatTreeNode): string => flatNode.node.id
+  function selectSnippet(nodeId: string, mode: SelectMode): void {
+    setSelection(
+      (current: SelectionState): SelectionState =>
+        applySelection(current, mode, nodeId, visibleNodeIds)
     )
-    if (mode === 'replace') {
-      selectOnlySnippet(nodeId)
-      requestPreview(nodeId, true)
-      return
-    }
-
-    // First left-swipe into multi-select: drop prior non-multi selection and highlight only this node.
-    if (mode === 'start') {
-      setSelectedNodeId(nodeId)
-      setSelectedNodeIds([nodeId])
-      setMultiSelectActive(true)
-      return
-    }
-
-    setMultiSelectActive(activateMultiSelect || multiSelectActive)
-    if (mode === 'range') {
-      const anchorId: string = selectedNodeId ?? nodeId
-      const anchorIndex: number = visibleIds.indexOf(anchorId)
-      const nodeIndex: number = visibleIds.indexOf(nodeId)
-      if (anchorIndex < 0 || nodeIndex < 0) {
-        setSelectedNodeIds((current: readonly string[]) =>
-          current.includes(nodeId) ? current : [...current, nodeId]
-        )
-        setSelectedNodeId(nodeId)
-        return
-      }
-      const start: number = Math.min(anchorIndex, nodeIndex)
-      const end: number = Math.max(anchorIndex, nodeIndex)
-      const rangeIds = visibleIds.slice(start, end + 1)
-      setSelectedNodeIds((current: readonly string[]) => {
-        const nextSet = new Set(current)
-        for (const id of rangeIds) nextSet.add(id)
-        return Array.from(nextSet)
-      })
-      return
-    }
-
-    if (mode === 'add') {
-      setSelectedNodeIds((current: readonly string[]): readonly string[] =>
-        current.includes(nodeId) ? current : [...current, nodeId]
-      )
-      setSelectedNodeId(nodeId)
-      return
-    }
-
-    setSelectedNodeIds((current: readonly string[]): readonly string[] => {
-      if (current.includes(nodeId)) {
-        const next: readonly string[] = current.filter((id: string): boolean => id !== nodeId)
-        if (selectedNodeId === nodeId) setSelectedNodeId(next[0] ?? null)
-        if (next.length === 0) setMultiSelectActive(false)
-        return next
-      }
-      setSelectedNodeId(nodeId)
-      return [...current, nodeId]
-    })
-  }
-
-  function exitMultiSelect(preferredNodeId?: string): void {
-    const keptId: string | null = preferredNodeId ?? selectedNodeId ?? selectedNodeIds[0] ?? null
-    setSelectedNodeId(keptId)
-    setSelectedNodeIds(keptId ? [keptId] : [])
-    setMultiSelectActive(false)
+    if (mode === 'replace') requestPreview(nodeId, true)
   }
 
   function toggleParallel(nodeId: string): void {
@@ -1018,8 +1111,11 @@ export default function App({
 
   async function importAsset(kind: Exclude<ProjectAssetKind, 'models'>): Promise<void> {
     if (!loadedProject) return
-    const extensions: readonly string[] =
-      kind === 'backgrounds' ? ['png', 'jpg', 'jpeg', 'webp'] : ['ogg', 'mp3', 'wav', 'm4a']
+    const extensions: readonly string[] = {
+      backgrounds: ['png', 'jpg', 'jpeg', 'webp'],
+      voices: ['ogg', 'mp3', 'wav', 'm4a'],
+      effects: ['msfx']
+    }[kind]
     const sourcePath = await openFileDialog({
       multiple: false,
       title: t('editor.importAssetTitle', { kind: localizeAssetKind(kind) }),
@@ -1100,7 +1196,7 @@ export default function App({
   function updateFileAsset(
     kind: Exclude<ProjectAssetKind, 'models'>,
     key: string,
-    asset: BackgroundAsset | VoiceAsset
+    asset: BackgroundAsset | VoiceAsset | EffectAsset
   ): void {
     if (kind === 'backgrounds') {
       updateAssets(
@@ -1111,12 +1207,26 @@ export default function App({
       )
       return
     }
+    if (kind === 'effects') {
+      updateAssets(
+        (assets: ProjectAssets): ProjectAssets => ({
+          ...assets,
+          effects: { ...assets.effects, [key]: asset as EffectAsset }
+        })
+      )
+      return
+    }
     updateAssets(
       (assets: ProjectAssets): ProjectAssets => ({
         ...assets,
         voices: { ...assets.voices, [key]: asset as VoiceAsset }
       })
     )
+  }
+
+  function saveEffectPlacement(effectKey: string, placement: EffectPlacement): void {
+    const asset: EffectAsset | undefined = assetsRef.current.effects[effectKey]
+    if (asset) updateFileAsset('effects', effectKey, { ...asset, placement })
   }
 
   async function renameAsset(selection: EditorAssetSelection, nextKey: string): Promise<void> {
@@ -1268,55 +1378,60 @@ export default function App({
   const phoneLayout: boolean = viewportMode === 'phone' && !mobileLandscapeLayout
   const tabletLayout: boolean = viewportMode === 'tablet' && !mobileLandscapeLayout
   const compactChrome: boolean = phoneLayout || tabletLayout || mobileLandscapeLayout
-  const touchModeEnabled: boolean = settings?.interaction.touchMode ?? false
-
+  const touchMode: boolean = isMobileRuntime()
   const sidebarNode: JSX.Element = (
     <EditorSidebar
       activePanel={activePanel}
       searchQuery={searchQuery}
+      compactToolbar={phoneLayout}
+      touchMode={touchMode}
       treeNodes={treeNodes}
       selectedNodeId={selectedNode?.id ?? null}
-      selectedNodeIds={new Set(selectedNodeIds)}
+      selectedNodeIds={selectedIdSet}
       multiSelectActive={multiSelectActive}
-      touchModeEnabled={touchModeEnabled}
+      rangeSelect={editorShortcuts.rangeSelect}
       activeSnippetIds={activeSnippetIds}
       expandedParallelIds={expandedParallelIds}
       assets={previewInput.assets}
       selectedAsset={selectedAsset}
       addDialogOpen={addDialogOpen}
+      projectPath={previewInput.projectPath}
       onActivePanelChange={setActivePanel}
       onSearchQueryChange={setSearchQuery}
-      onSelectNode={(
-        nodeId: string,
-        mode: 'replace' | 'toggle' | 'range' | 'add' | 'start',
-        activateMultiSelect: boolean
-      ): void => {
-        selectSnippet(nodeId, mode, activateMultiSelect)
+      onSelectNode={(nodeId: string, mode: SelectMode): void => {
+        selectSnippet(nodeId, mode)
         setActivePanel('story')
-        if (phoneLayout && mode === 'replace') setMobileBottomTab('properties')
       }}
       onContextSelectSnippet={(nodeId: string): void => {
-        if (!selectedNodeIds.includes(nodeId)) selectOnlySnippet(nodeId)
+        if (!selectedIdSet.has(nodeId)) setSelectedNodeId(nodeId)
         setActivePanel('story')
-        if (phoneLayout && !multiSelectActive) setMobileBottomTab('properties')
       }}
+      onEditSnippet={
+        phoneLayout
+          ? (nodeId: string): void => {
+              setSelectedNodeId(nodeId)
+              setActivePanel('story')
+              setMobileBottomTab('properties')
+            }
+          : undefined
+      }
       onPreviewSnippet={(nodeId: string): void => {
-        selectOnlySnippet(nodeId)
+        setSelectedNodeId(nodeId)
         setActivePanel('story')
         requestPreview(nodeId, false)
       }}
       onDuplicateSnippet={(nodeId: string): void => {
-        if (selectedNodeIds.length > 1 && selectedNodeIds.includes(nodeId)) {
+        if (selectedNodeIds.length > 1 && selectedIdSet.has(nodeId)) {
           duplicateSelectedSnippet()
         } else {
           duplicateSnippet(nodeId)
         }
       }}
       onDeleteSnippet={(nodeId: string): void => {
-        if (!selectedNodeIds.includes(nodeId)) selectOnlySnippet(nodeId)
+        if (!selectedIdSet.has(nodeId)) setSelectedNodeId(nodeId)
         setDeleteSnippetId(nodeId)
       }}
-      onExitMultiSelect={exitMultiSelect}
+      onClearSelection={(): void => setSelection(clearMultiSelection)}
       onToggleParallel={toggleParallel}
       onMoveSnippet={moveSnippet}
       onSelectAsset={(selection: EditorAssetSelection): void => {
@@ -1326,6 +1441,27 @@ export default function App({
       }}
       onAddDialogOpenChange={setAddDialogOpen}
       onAddSnippet={addSnippet}
+      onAddExtensionSnippet={(template: RegisteredSnippetTemplate): void => {
+        const nextSnippet = normalizeStoryIds({
+          version: 1,
+          snippets: [
+            {
+              type: 'ext',
+              delay: 0,
+              extension: template.extensionId,
+              name: template.name,
+              data: structuredClone(template.defaultData)
+            }
+          ]
+        }).snippets[0]
+        const nextStory: EditorStory = {
+          ...story,
+          snippets: [...story.snippets, nextSnippet]
+        }
+        commitStory(nextStory)
+        setSelectedNodeId(nextSnippet.id)
+        setAddDialogOpen(false)
+      }}
       onImportAsset={(kind: Exclude<ProjectAssetKind, 'models'>): void => {
         void importAsset(kind)
       }}
@@ -1357,23 +1493,99 @@ export default function App({
         modelRegistry={previewInput.modelRegistry}
         onStoryChange={commitStory}
         onInputBlur={flushInputMerge}
+        onSaveEffectPlacement={saveEffectPlacement}
         onDuplicate={duplicateSelectedSnippet}
         onDelete={(): void => setDeleteSnippetId(selectedNode?.id ?? selectedNodeIds[0] ?? null)}
       />
     )
 
+  const assetPreviewSelection: EditorAssetSelection | null =
+    activePanel === 'assets' &&
+    selectedAsset &&
+    selectedAsset.kind !== 'voices' &&
+    selectedAsset.kind !== 'effects'
+      ? selectedAsset
+      : null
+
+  // The stage preview stays mounted underneath so playback state survives browsing assets.
   const previewNode: JSX.Element = (
-    <EditorPreview
-      input={previewInput}
-      story={story}
-      previewRequest={previewRequest}
-      previewTargetNodeId={previewTargetNode?.id ?? null}
-      pauseAfterPreviewTarget={pauseAfterPreviewTarget}
-      onActiveSnippetIdsChange={setActiveSnippetIds}
-      onPreviewFromBeginning={(): void => requestPreview(null, false)}
-      compact={compactChrome}
-    />
+    <div className="relative h-full min-h-0 w-full">
+      <div className="h-full min-h-0" inert={assetPreviewSelection !== null}>
+        <EditorPreview
+          input={previewInput}
+          story={story}
+          previewRequest={previewRequest}
+          previewTargetNodeId={previewTargetNode?.id ?? null}
+          pauseAfterPreviewTarget={pauseAfterPreviewTarget}
+          onActiveSnippetIdsChange={setActiveSnippetIds}
+          onPreviewFromBeginning={(): void => requestPreview(null, false)}
+          compact={compactChrome}
+          suspended={videoExportOpen}
+        />
+      </div>
+      {assetPreviewSelection ? (
+        <AssetPreviewPane
+          selection={assetPreviewSelection}
+          input={previewInput}
+          compact={compactChrome}
+          onClose={(): void => setActivePanel('story')}
+        />
+      ) : null}
+    </div>
   )
+
+  const historyButtons: JSX.Element = (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="size-9"
+        aria-label={t('common.undo')}
+        title={t('common.undo')}
+        disabled={history.past.length === 0}
+        onClick={(): void => dispatchHistory({ type: 'undo' })}
+      >
+        <Undo2 className="size-4" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="size-9"
+        aria-label={t('common.redo')}
+        title={t('common.redo')}
+        disabled={history.future.length === 0}
+        onClick={(): void => dispatchHistory({ type: 'redo' })}
+      >
+        <Redo2 className="size-4" />
+      </Button>
+    </>
+  )
+  const phoneSaveFailed: boolean = phoneLayout && storySaveStatus === 'error'
+  const phoneTab: EditorSidebarTab | 'properties' =
+    mobileBottomTab === 'properties' ? 'properties' : activePanel
+  const phoneTabs: ReadonlyArray<{ value: EditorSidebarTab | 'properties'; label: string }> = [
+    { value: 'story', label: t('editor.story') },
+    { value: 'assets', label: t('editor.assets') },
+    { value: 'properties', label: t('editor.properties') }
+  ]
+  const searchLabel: string =
+    activePanel === 'story' ? t('editor.searchSnippets') : t('editor.searchAssets')
+
+  function selectPhoneTab(tab: EditorSidebarTab | 'properties'): void {
+    if (tab === 'properties') {
+      setMobileBottomTab('properties')
+      return
+    }
+    setActivePanel(tab)
+    setMobileBottomTab('outline')
+  }
+
+  function closePhoneSearch(): void {
+    setPhoneSearchOpen(false)
+    setSearchQuery('')
+  }
 
   return (
     <main
@@ -1385,7 +1597,7 @@ export default function App({
       <header
         className={cn(
           'flex shrink-0 items-center border-b bg-background px-2 sm:px-3',
-          phoneLayout && 'flex-wrap content-start px-2 pb-1',
+          phoneLayout && 'px-2',
           embedInShell && phoneLayout
             ? 'pt-[env(safe-area-inset-top)]'
             : embedInShell
@@ -1396,7 +1608,7 @@ export default function App({
         )}
       >
         <div
-          className={cn('flex min-w-0 items-center gap-1.5 sm:gap-2', phoneLayout && 'h-12 flex-1')}
+          className={cn('flex min-w-0 items-center gap-1.5 sm:gap-2', phoneLayout && 'h-11 flex-1')}
         >
           {embedInShell ? (
             <Button
@@ -1419,15 +1631,20 @@ export default function App({
               <ArrowLeft className="size-4" />
             </Button>
           ) : null}
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
-            <Clapperboard className="size-4" />
-          </div>
+          {phoneLayout ? null : (
+            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
+              <Clapperboard className="size-4" />
+            </div>
+          )}
           <p className="min-w-0 truncate text-sm font-semibold">{loadedProject.metadata.title}</p>
           <span
-            aria-label={isDirty ? t('editor.unsavedChanges') : undefined}
+            aria-label={
+              phoneSaveFailed ? saveButtonTitle : isDirty ? t('editor.unsavedChanges') : undefined
+            }
             className={cn(
               'size-1.5 shrink-0 rounded-full bg-amber-500 transition-opacity duration-300 ease-out',
-              isDirty ? 'opacity-100' : 'opacity-0'
+              isDirty ? 'opacity-100' : 'opacity-0',
+              phoneSaveFailed && 'bg-destructive opacity-100'
             )}
           />
         </div>
@@ -1435,33 +1652,10 @@ export default function App({
         <div
           className={cn(
             'ml-2 flex items-center gap-0.5 sm:ml-5 sm:gap-1 sm:border-l sm:pl-4',
-            phoneLayout && 'ml-auto h-12'
+            phoneLayout && 'hidden'
           )}
         >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-9"
-            aria-label={t('common.undo')}
-            title={t('common.undo')}
-            disabled={history.past.length === 0}
-            onClick={(): void => dispatchHistory({ type: 'undo' })}
-          >
-            <Undo2 className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-9"
-            aria-label={t('common.redo')}
-            title={t('common.redo')}
-            disabled={history.future.length === 0}
-            onClick={(): void => dispatchHistory({ type: 'redo' })}
-          >
-            <Redo2 className="size-4" />
-          </Button>
+          {historyButtons}
           <Button
             type="button"
             variant="ghost"
@@ -1469,6 +1663,7 @@ export default function App({
             className={cn('size-9', storySaveStatus === 'error' && 'text-destructive')}
             aria-label={saveButtonTitle}
             title={saveButtonTitle}
+            disabled={!canManualSave}
             onClick={(): void => {
               void flushEditorWrites()
             }}
@@ -1480,7 +1675,7 @@ export default function App({
         <div
           className={cn(
             'ml-auto flex min-w-0 items-center gap-1 sm:gap-1.5',
-            phoneLayout && 'ml-0 h-12 w-full border-t px-0.5 pt-1'
+            phoneLayout && 'h-11 shrink-0'
           )}
         >
           {visibleError && (
@@ -1488,27 +1683,49 @@ export default function App({
               {visibleError}
             </span>
           )}
+          <ExtensionSlot
+            name="editor.toolbar.actions"
+            projectName={loadedProjectName}
+            selectedSnippetId={selectedNodeId}
+            selectedSnippet={selectedNode}
+          />
+          {phoneLayout ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className={compactChrome ? 'size-9' : 'size-8'}
+              aria-label={t('projectArchive.export')}
+              title={t('projectArchive.export')}
+              disabled={exportingProject || editorSaving}
+              onClick={(): void => void exportCurrentProject()}
+            >
+              {exportingProject ? (
+                <LoaderCircle className="size-4 animate-spin" />
+              ) : (
+                <Package className="size-4" />
+              )}
+            </Button>
+          )}
+          {phoneLayout ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className={compactChrome ? 'size-9' : 'size-8'}
+              aria-label={t('videoExport.exportVideo')}
+              title={t('videoExport.exportVideo')}
+              disabled={exportingProject || editorSaving}
+              onClick={(): void => setVideoExportOpen(true)}
+            >
+              <Film className="size-4" />
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
-            size="icon"
-            className={phoneLayout ? 'size-10 shrink-0' : compactChrome ? 'size-9' : 'size-8'}
-            aria-label={t('projectArchive.export')}
-            title={t('projectArchive.export')}
-            disabled={exportingProject || editorSaving}
-            onClick={(): void => void exportCurrentProject()}
-          >
-            {exportingProject ? (
-              <LoaderCircle className="size-4 animate-spin" />
-            ) : (
-              <Package className="size-4" />
-            )}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size={phoneLayout ? 'sm' : compactChrome ? 'icon' : 'sm'}
-            className={phoneLayout ? 'h-10 min-w-0 flex-1' : compactChrome ? 'size-9' : undefined}
+            size={compactChrome ? 'icon' : 'sm'}
+            className={compactChrome ? 'size-9' : undefined}
             data-tour="editor-preview-button"
             disabled={!selectedNode}
             aria-label={t('editor.preview')}
@@ -1516,20 +1733,33 @@ export default function App({
             onClick={(): void => requestPreview(selectedNode?.id ?? null, false)}
           >
             <CirclePlay className="size-3.5" />
-            {phoneLayout || !compactChrome ? t('editor.preview') : null}
+            {compactChrome ? null : t('editor.preview')}
           </Button>
           <Button
             type="button"
-            size={phoneLayout ? 'sm' : compactChrome ? 'icon' : 'sm'}
-            className={phoneLayout ? 'h-10 min-w-0 flex-1' : compactChrome ? 'size-9' : undefined}
+            size={compactChrome ? 'icon' : 'sm'}
+            className={compactChrome ? 'size-9' : undefined}
             data-tour="editor-player-button"
             title={t('editor.playSavedTitle')}
             aria-label={t('editor.playSaved')}
             onClick={(): void => void playSavedProject()}
           >
             <Play className="size-3.5 fill-current" />
-            {phoneLayout || !compactChrome ? t('editor.playSaved') : null}
+            {compactChrome ? null : t('editor.playSaved')}
           </Button>
+          {phoneLayout ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-9"
+              aria-label={t('common.moreActions')}
+              title={t('common.moreActions')}
+              onClick={(): void => setMoreSheetOpen(true)}
+            >
+              <Ellipsis className="size-4" />
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -1547,39 +1777,101 @@ export default function App({
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
           inert={projectMutationInProgress}
         >
-          <div className="h-[calc(56.25vw+5.25rem)] max-h-[44dvh] w-full shrink-0 overflow-hidden border-b bg-black">
+          <div className="h-[calc(56.25vw+2.75rem)] max-h-[44dvh] w-full shrink-0 overflow-hidden border-b bg-black">
             {previewNode}
           </div>
-          <div className="flex h-12 shrink-0 items-center border-b bg-muted/25 px-3">
-            <div className="grid min-w-0 flex-1 grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-              <button
+          {phoneSearchOpen && mobileBottomTab === 'outline' ? (
+            <div className="flex h-11 shrink-0 animate-in items-center gap-1 border-b bg-muted/25 px-2 duration-150 fade-in-0 motion-reduce:animate-none">
+              <Button
                 type="button"
-                className={cn(
-                  'h-9 rounded-md text-sm font-medium transition-colors',
-                  mobileBottomTab === 'outline'
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground'
-                )}
-                onClick={(): void => setMobileBottomTab('outline')}
+                variant="ghost"
+                size="icon"
+                className="size-9 shrink-0"
+                aria-label={t('common.back')}
+                title={t('common.back')}
+                onClick={closePhoneSearch}
               >
-                {t('editor.outline')}
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  'h-9 rounded-md text-sm font-medium transition-colors',
-                  mobileBottomTab === 'properties'
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground'
-                )}
-                onClick={(): void => setMobileBottomTab('properties')}
-              >
-                {t('editor.properties')}
-              </button>
+                <ArrowLeft className="size-4" />
+              </Button>
+              <Input
+                autoFocus
+                type="search"
+                aria-label={searchLabel}
+                placeholder={searchLabel}
+                value={searchQuery}
+                className="h-9 min-w-0 flex-1 bg-background text-sm"
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  setSearchQuery(event.currentTarget.value)
+                }
+              />
             </div>
-          </div>
-          <div className="min-h-0 flex-1 overflow-hidden [&>aside]:border-r-0">
-            {mobileBottomTab === 'outline' ? sidebarNode : inspectorNode}
+          ) : (
+            <div className="flex h-11 shrink-0 animate-in items-center gap-1 border-b bg-muted/25 px-3 duration-150 fade-in-0 motion-reduce:animate-none">
+              <div className="relative grid min-w-0 flex-1 grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-1 left-1 w-[calc((100%-1rem)/3)] rounded-md bg-background shadow-sm transition-transform duration-200 ease-out motion-reduce:transition-none"
+                  style={{
+                    transform: `translateX(calc(${phoneTabs.findIndex((tab: { value: EditorSidebarTab | 'properties' }): boolean => tab.value === phoneTab)} * (100% + 0.25rem)))`
+                  }}
+                />
+                {phoneTabs.map(
+                  (tab: { value: EditorSidebarTab | 'properties'; label: string }): JSX.Element => (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      className={cn(
+                        'relative h-9 min-w-0 truncate rounded-md px-1 text-sm font-medium transition-colors duration-200 motion-reduce:transition-none',
+                        phoneTab === tab.value ? 'text-foreground' : 'text-muted-foreground'
+                      )}
+                      onClick={(): void => selectPhoneTab(tab.value)}
+                    >
+                      {tab.label}
+                    </button>
+                  )
+                )}
+              </div>
+              <div className="flex shrink-0 items-center">
+                <div
+                  inert={mobileBottomTab !== 'outline'}
+                  className={cn(
+                    'shrink-0 overflow-hidden transition-[width,opacity] delay-200 duration-200 ease-out motion-reduce:transition-none motion-reduce:delay-0',
+                    mobileBottomTab === 'outline' ? 'w-9 opacity-100' : 'w-0 opacity-0'
+                  )}
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-9"
+                    aria-label={searchLabel}
+                    title={searchLabel}
+                    onClick={(): void => setPhoneSearchOpen(true)}
+                  >
+                    <Search className="size-4" />
+                  </Button>
+                </div>
+                {historyButtons}
+              </div>
+            </div>
+          )}
+          {/* The outline stays mounted while the properties are shown, so its scroll position and
+              search state survive the tab switch. */}
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <div
+              inert={phonePanel !== 'outline'}
+              className={cn(
+                'absolute inset-0 transition-opacity duration-150 motion-reduce:transition-none [&>aside]:border-r-0',
+                phonePanel === 'outline' ? 'opacity-100' : 'pointer-events-none opacity-0'
+              )}
+            >
+              {sidebarNode}
+            </div>
+            {phonePanel === 'properties' ? (
+              <div className="absolute inset-0 animate-in duration-150 fade-in-0 motion-reduce:animate-none [&>aside]:border-r-0">
+                {inspectorNode}
+              </div>
+            ) : null}
           </div>
         </div>
       ) : tabletLayout ? (
@@ -1606,10 +1898,21 @@ export default function App({
 
       <EditorProductTour
         active={
-          settings !== null &&
-          normalizeOnboardingSettings(settings.onboarding).editorTourVersion < EDITOR_TOUR_VERSION
+          settings !== null && isTourDue(normalizeOnboardingSettings(settings.onboarding), 'editor')
         }
         onComplete={onCompleteEditorTour}
+      />
+      <GestureProductTour
+        active={
+          touchMode &&
+          settings !== null &&
+          editorTourDoneOnLoad === true &&
+          isTourDue(normalizeOnboardingSettings(settings.onboarding), 'gesture') &&
+          story.snippets.length > 0 &&
+          // The story tree is out of sight while the phone shows the properties.
+          (!phoneLayout || mobileBottomTab === 'outline')
+        }
+        onComplete={onCompleteGestureTour}
       />
 
       {editorNotice && (
@@ -1631,29 +1934,17 @@ export default function App({
         <AlertDialogContent className="select-none">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {selectedNodeIds.length > 1 &&
-              deleteSnippetNode &&
-              selectedNodeIds.includes(deleteSnippetNode.id)
-                ? t('editor.deleteSnippetsTitle', { count: selectedNodes.length })
+              {deleteIds.length > 1
+                ? t('editor.deleteSnippetsTitle', { count: deleteIds.length })
                 : t('editor.deleteSnippetTitle', {
                     type: deleteSnippetNode?.type ?? t('editor.unknownSnippet')
                   })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {selectedNodeIds.length > 1 &&
-              deleteSnippetNode &&
-              selectedNodeIds.includes(deleteSnippetNode.id)
-                ? (() => {
-                    const selectedRoots = normalizeSnippetRoots(story, selectedNodeIds)
-                    const totalCount: number = selectedRoots.reduce(
-                      (count: number, node): number => count + countSnippetSubtree(node),
-                      0
-                    )
-                    const nestedCount: number = totalCount - selectedRoots.length
-                    return nestedCount > 0
-                      ? t('editor.deleteSnippetsNestedBody', { nested: nestedCount })
-                      : t('editor.deleteSnippetsBody')
-                  })()
+              {deleteIds.length > 1
+                ? deleteNestedCount > 0
+                  ? t('editor.deleteSnippetsNestedBody', { nested: deleteNestedCount })
+                  : t('editor.deleteSnippetsBody')
                 : deleteSnippetNode && countDescendants(deleteSnippetNode) > 1
                   ? t('editor.deleteSnippetNested', {
                       count: countDescendants(deleteSnippetNode)
@@ -1673,6 +1964,23 @@ export default function App({
         </AlertDialogContent>
       </AlertDialog>
 
+      {phoneLayout ? (
+        <EditorMoreSheet
+          open={moreSheetOpen}
+          onOpenChange={setMoreSheetOpen}
+          saveLabel={saveButtonTitle}
+          saveFailed={storySaveStatus === 'error'}
+          canSave={canManualSave}
+          onSave={(): void => {
+            void flushEditorWrites()
+          }}
+          exporting={exportingProject}
+          canExport={!exportingProject && !editorSaving}
+          onExport={(): void => void exportCurrentProject()}
+          onExportVideo={(): void => setVideoExportOpen(true)}
+          error={visibleError}
+        />
+      ) : null}
       <ProjectSwitchDialog
         targetProjectName={projectSwitchNeedsDecision ? pendingProjectName : null}
         saving={editorSaving}
@@ -1741,6 +2049,28 @@ export default function App({
           }
         }}
       />
+      {previewInput && (
+        <VideoExportDialog
+          open={videoExportOpen}
+          onOpenChange={setVideoExportOpen}
+          projectName={previewInput.projectName}
+          loadProjectData={async (): Promise<VideoExportProjectData> => {
+            await flushEditorWrites()
+            const latestSettings: AppSettings | null = await getSettings().catch(
+              (): AppSettings | null => previewInput.settings
+            )
+            return {
+              projectName: previewInput.projectName,
+              story: storyRef.current as StoryData,
+              assets: assetsRef.current,
+              modelRegistry: previewInput.modelRegistry,
+              dataPath: previewInput.dataPath,
+              projectPath: previewInput.projectPath,
+              settings: latestSettings ?? previewInput.settings
+            }
+          }}
+        />
+      )}
     </main>
   )
 }
@@ -1902,7 +2232,6 @@ function ModelRegistrationDialog({
   ) => Promise<void>
 }): JSX.Element {
   const { t } = useTranslation()
-  const mobileRuntime: boolean = isMobileRuntime()
   const modelEntries = useMemo(
     (): [string, ModelRegistry['models'][string]][] =>
       Object.entries(registry.models).sort(([left], [right]): number => left.localeCompare(right)),
@@ -1911,13 +2240,7 @@ function ModelRegistrationDialog({
   const firstModelId: string = modelEntries[0]?.[0] ?? ''
   const [mode, setMode] = useState<'existing' | 'import'>('existing')
   const [modelId, setModelId] = useState<string>('')
-  const [sourcePath, setSourcePath] = useState<string>('')
-  const [archiveEntry, setArchiveEntry] = useState<string | undefined>(undefined)
-  const [pendingArchivePath, setPendingArchivePath] = useState<string>('')
-  const [archiveCandidates, setArchiveCandidates] = useState<readonly ModelArchiveCandidate[]>([])
-  const [selectedArchiveEntry, setSelectedArchiveEntry] = useState<string>('')
-  const [archiveSelectionOpen, setArchiveSelectionOpen] = useState<boolean>(false)
-  const [inspectingArchive, setInspectingArchive] = useState<boolean>(false)
+  const [source, setSource] = useState<ModelSource | null>(null)
   const [key, setKey] = useState<string>('')
   const [name, setName] = useState<string>('')
   const [submitting, setSubmitting] = useState<boolean>(false)
@@ -1927,73 +2250,12 @@ function ModelRegistrationDialog({
     if (!open) return
     setMode('existing')
     setModelId(firstModelId)
-    setSourcePath('')
-    setArchiveEntry(undefined)
-    setPendingArchivePath('')
-    setArchiveCandidates([])
-    setSelectedArchiveEntry('')
-    setArchiveSelectionOpen(false)
-    setInspectingArchive(false)
+    setSource(null)
     setKey('')
     setName('')
     setSubmitting(false)
     setError('')
   }, [firstModelId, open])
-
-  async function chooseModelEntry(): Promise<void> {
-    const selected = await openFileDialog({
-      multiple: false,
-      directory: false,
-      title: t('editor.chooseLive2dEntry'),
-      filters: [
-        {
-          name: t('editor.live2dModel'),
-          extensions: mobileRuntime ? ['zip'] : ['json', 'zip']
-        }
-      ]
-    })
-    if (typeof selected !== 'string') return
-
-    setError('')
-    if (!mobileRuntime && !selected.toLocaleLowerCase().endsWith('.zip')) {
-      setSourcePath(selected)
-      setArchiveEntry(undefined)
-      return
-    }
-
-    setSourcePath('')
-    setArchiveEntry(undefined)
-    setInspectingArchive(true)
-    try {
-      const inspection = await inspectModelArchive(selected)
-      const recognized: ModelArchiveCandidate[] = inspection.candidates.filter(
-        (candidate: ModelArchiveCandidate): boolean => candidate.recognized
-      )
-      if (recognized.length === 1) {
-        setSourcePath(selected)
-        setArchiveEntry(recognized[0].path)
-        return
-      }
-
-      const firstCandidate: ModelArchiveCandidate | undefined =
-        recognized[0] ?? inspection.candidates[0]
-      if (!firstCandidate) {
-        setError(t('editor.noJsonEntry'))
-        return
-      }
-
-      setPendingArchivePath(selected)
-      setArchiveCandidates(recognized.length > 1 ? recognized : inspection.candidates)
-      setSelectedArchiveEntry(firstCandidate.path)
-      setArchiveSelectionOpen(true)
-    } catch (inspectionError: unknown) {
-      setSourcePath('')
-      setArchiveEntry(undefined)
-      setError(describeError(inspectionError, t('editor.inspectModelZipFailed')))
-    } finally {
-      setInspectingArchive(false)
-    }
-  }
 
   async function submit(): Promise<void> {
     if (submitting) return
@@ -2002,8 +2264,8 @@ function ModelRegistrationDialog({
     try {
       if (mode === 'existing') {
         await onRegister(modelId, key, name)
-      } else {
-        await onImport(sourcePath, archiveEntry, key, name)
+      } else if (source) {
+        await onImport(source.sourcePath, source.archiveEntry, key, name)
       }
     } catch (submitError: unknown) {
       setError(
@@ -2088,31 +2350,12 @@ function ModelRegistrationDialog({
               )}
             </label>
           ) : (
-            <div className="min-w-0 max-w-full overflow-hidden rounded-md border border-dashed p-4">
-              <p className="text-sm font-medium">{t('editor.chooseModelSource')}</p>
-              <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                {mobileRuntime ? t('editor.mobileModelZipHint') : t('editor.desktopModelHint')}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-3"
-                disabled={submitting || inspectingArchive}
-                onClick={(): void => void chooseModelEntry()}
-              >
-                {inspectingArchive ? t('editor.inspectingZip') : t('common.chooseFile')}
-              </Button>
-              {sourcePath && (
-                <p
-                  className="mt-3 block w-full min-w-0 max-w-full overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[11px] text-muted-foreground"
-                  title={sourcePath}
-                >
-                  {fileNameFromPath(sourcePath)}
-                  {archiveEntry ? ` · ${archiveEntry}` : ''}
-                </p>
-              )}
-            </div>
+            <ModelSourcePicker
+              value={source}
+              disabled={submitting}
+              onChange={setSource}
+              onError={setError}
+            />
           )}
 
           <label className="block min-w-0 text-xs font-medium text-muted-foreground">
@@ -2160,9 +2403,7 @@ function ModelRegistrationDialog({
           </Button>
           <Button
             type="button"
-            disabled={
-              submitting || inspectingArchive || (mode === 'existing' ? !modelId : !sourcePath)
-            }
+            disabled={submitting || (mode === 'existing' ? !modelId : !source)}
             onClick={(): void => void submit()}
           >
             {submitting
@@ -2172,79 +2413,6 @@ function ModelRegistrationDialog({
                 : t('editor.importAndAdd')}
           </Button>
         </DialogFooter>
-        <Dialog open={archiveSelectionOpen} onOpenChange={setArchiveSelectionOpen}>
-          <DialogContent className="max-w-xl min-w-0 overflow-hidden">
-            <DialogHeader>
-              <DialogTitle>{t('editor.chooseZipEntry')}</DialogTitle>
-              <DialogDescription>
-                {archiveCandidates.some(
-                  (candidate: ModelArchiveCandidate): boolean => candidate.recognized
-                )
-                  ? t('editor.chooseRecognizedEntry')
-                  : t('editor.chooseJsonEntry')}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="max-h-80 space-y-1 overflow-y-auto rounded-md border bg-muted/15 p-1.5 scrollbar-thin scrollbar-thumb-muted-foreground/25 scrollbar-track-transparent">
-              {archiveCandidates.map(
-                (candidate: ModelArchiveCandidate): JSX.Element => (
-                  <button
-                    key={candidate.path}
-                    type="button"
-                    className={cn(
-                      'flex w-full min-w-0 items-center gap-3 rounded-sm px-3 py-2 text-left transition-colors',
-                      selectedArchiveEntry === candidate.path
-                        ? 'bg-emerald-500/10 ring-1 ring-emerald-500/40'
-                        : 'hover:bg-accent'
-                    )}
-                    onClick={(): void => setSelectedArchiveEntry(candidate.path)}
-                  >
-                    {candidate.recognized ? (
-                      <FileArchive className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <FileJson className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    )}
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono text-xs"
-                      title={candidate.path}
-                    >
-                      {candidate.path}
-                    </span>
-                    <span
-                      className={cn(
-                        'shrink-0 rounded-sm px-1.5 py-0.5 text-[10px]',
-                        candidate.recognized
-                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                      )}
-                    >
-                      {candidate.recognized ? t('editor.recognized') : t('editor.plainJson')}
-                    </span>
-                  </button>
-                )
-              )}
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={(): void => setArchiveSelectionOpen(false)}
-              >
-                {t('common.cancel')}
-              </Button>
-              <Button
-                type="button"
-                disabled={!selectedArchiveEntry}
-                onClick={(): void => {
-                  setSourcePath(pendingArchivePath)
-                  setArchiveEntry(selectedArchiveEntry)
-                  setArchiveSelectionOpen(false)
-                }}
-              >
-                {t('editor.useEntry')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       </DialogContent>
     </Dialog>
   )
@@ -2278,6 +2446,17 @@ async function loadEditorProject(projectName: string): Promise<LoadedEditorProje
   }
 }
 
+/** Whether a key press is meant for a text field, where Escape belongs to the field. */
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    target.isContentEditable
+  )
+}
+
 function collectParallelIds(story: EditorStory): ReadonlySet<string> {
   const ids: Set<string> = new Set()
   function collect(nodes: readonly EditorStory['snippets'][number][]): void {
@@ -2292,7 +2471,7 @@ function collectParallelIds(story: EditorStory): ReadonlySet<string> {
 }
 
 function firstAssetSelection(assets: ProjectAssets): EditorAssetSelection | null {
-  const kinds: readonly ProjectAssetKind[] = ['backgrounds', 'models', 'voices']
+  const kinds: readonly ProjectAssetKind[] = ['backgrounds', 'models', 'voices', 'effects']
   for (const kind of kinds) {
     const key: string | undefined = Object.keys(assets[kind])[0]
     if (key) return { kind, key }
@@ -2319,8 +2498,4 @@ function waitForDelay(delayMs: number): Promise<void> {
   return new Promise<void>((resolve: () => void): void => {
     window.setTimeout(resolve, delayMs)
   })
-}
-
-function fileNameFromPath(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 }

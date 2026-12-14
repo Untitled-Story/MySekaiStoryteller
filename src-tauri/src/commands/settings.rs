@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -22,6 +23,8 @@ pub struct PlaybackSettings {
     pub render_precision: RenderPrecision,
     #[serde(default)]
     pub font: PlaybackFontSettings,
+    #[serde(default = "default_idle_float")]
+    pub idle_float: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,11 +43,33 @@ pub struct ShortcutBinding {
     pub shift: bool,
 }
 
+/// The modifier keys held while clicking, for actions that have no key of their own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClickModifierBinding {
+    #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
+    pub control: bool,
+    #[serde(default)]
+    pub meta: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub shift: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorShortcutSettings {
     #[serde(default = "default_editor_save_shortcut")]
     pub save: ShortcutBinding,
+    #[serde(default = "default_editor_undo_shortcut")]
+    pub undo: ShortcutBinding,
+    #[serde(default = "default_editor_redo_shortcut")]
+    pub redo: ShortcutBinding,
+    #[serde(default = "default_editor_range_select_modifier")]
+    pub range_select: ClickModifierBinding,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,19 +97,84 @@ pub struct ShortcutSettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnboardingSettings {
+    /// Version of each product tour the user has completed, by tour id. A tour is shown again
+    /// when the app's current version of it is higher. Ids this build does not know are kept.
     #[serde(default)]
-    pub main_tour_version: u32,
+    pub completed_tours: BTreeMap<String, u32>,
+    // Settings written before the tours were versioned stored one flag per tour, and before that a
+    // version number. They are read for the migration and never written again.
+    #[serde(default, rename = "mainTourCompleted", skip_serializing)]
+    legacy_main_tour_completed: bool,
+    #[serde(default, rename = "editorTourCompleted", skip_serializing)]
+    legacy_editor_tour_completed: bool,
+    #[serde(default, rename = "mainTourVersion", skip_serializing)]
+    legacy_main_tour_version: u32,
+    #[serde(default, rename = "editorTourVersion", skip_serializing)]
+    legacy_editor_tour_version: u32,
+}
+
+impl OnboardingSettings {
+    fn migrate_legacy(&mut self) {
+        let legacy_completed = [
+            (
+                "main",
+                self.legacy_main_tour_completed || self.legacy_main_tour_version > 0,
+            ),
+            (
+                "editor",
+                self.legacy_editor_tour_completed || self.legacy_editor_tour_version > 0,
+            ),
+        ];
+        for (tour, completed) in legacy_completed {
+            if completed {
+                self.completed_tours.entry(tour.to_string()).or_insert(1);
+            }
+        }
+    }
+}
+
+/// The agreement the user accepted. The app bundles the agreement of its own version, so a new
+/// version of the agreement is asked for again after an update.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgreementSettings {
+    /// Version of the accepted agreement; absent until one is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_version: Option<String>,
+    /// Unix timestamp (ms) of the acceptance.
     #[serde(default)]
-    pub editor_tour_version: u32,
+    pub accepted_at: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InteractionSettings {
+    /// Android-only: force immersive system bars off to avoid occlusion.
     #[serde(default)]
-    pub touch_mode: bool,
+    pub fullscreen_mode: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettings {
+    #[serde(default = "default_auto_check")]
+    pub auto_check: bool,
+    /// Unix timestamp (ms) of the last completed check.
     #[serde(default)]
-    pub touch_mode_prompt_seen: bool,
+    pub last_checked_at: u64,
+    /// Release tag the user chose not to be reminded about again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_version: Option<String>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto_check: default_auto_check(),
+            last_checked_at: 0,
+            skipped_version: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +197,13 @@ pub enum PlaybackFontSettings {
     System { family: String },
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ffmpeg_path: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -121,7 +218,15 @@ pub struct AppSettings {
     #[serde(default)]
     pub onboarding: OnboardingSettings,
     #[serde(default)]
+    pub agreement: AgreementSettings,
+    #[serde(default)]
     pub interaction: InteractionSettings,
+    #[serde(default)]
+    pub export: ExportSettings,
+    #[serde(default)]
+    pub updates: UpdateSettings,
+    #[serde(default)]
+    pub developer_mode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace_dir: Option<String>,
 }
@@ -141,6 +246,7 @@ impl Default for PlaybackSettings {
             memory_size_mb: default_memory_size_mb(),
             render_precision: RenderPrecision::default(),
             font: PlaybackFontSettings::default(),
+            idle_float: default_idle_float(),
         }
     }
 }
@@ -149,6 +255,9 @@ impl Default for EditorShortcutSettings {
     fn default() -> Self {
         Self {
             save: default_editor_save_shortcut(),
+            undo: default_editor_undo_shortcut(),
+            redo: default_editor_redo_shortcut(),
+            range_select: default_editor_range_select_modifier(),
         }
     }
 }
@@ -180,6 +289,10 @@ fn default_follow_system() -> bool {
     true
 }
 
+fn default_auto_check() -> bool {
+    true
+}
+
 fn default_language() -> String {
     "system".to_string()
 }
@@ -190,6 +303,10 @@ fn default_manual_theme() -> String {
 
 fn default_memory_size_mb() -> u32 {
     128
+}
+
+fn default_idle_float() -> bool {
+    false
 }
 
 fn shortcut(key: &str, primary: bool) -> ShortcutBinding {
@@ -205,6 +322,27 @@ fn shortcut(key: &str, primary: bool) -> ShortcutBinding {
 
 fn default_editor_save_shortcut() -> ShortcutBinding {
     shortcut("s", true)
+}
+
+fn default_editor_undo_shortcut() -> ShortcutBinding {
+    shortcut("z", true)
+}
+
+fn default_editor_redo_shortcut() -> ShortcutBinding {
+    ShortcutBinding {
+        shift: true,
+        ..shortcut("z", true)
+    }
+}
+
+fn default_editor_range_select_modifier() -> ClickModifierBinding {
+    ClickModifierBinding {
+        primary: false,
+        control: false,
+        meta: false,
+        alt: false,
+        shift: true,
+    }
 }
 
 fn default_player_reload_shortcut() -> ShortcutBinding {
@@ -254,8 +392,9 @@ pub fn get_settings(app: AppHandle) -> Option<AppSettings> {
             return None;
         }
     };
-    match serde_json::from_str(&raw) {
-        Ok(settings) => {
+    match serde_json::from_str::<AppSettings>(&raw) {
+        Ok(mut settings) => {
+            settings.onboarding.migrate_legacy();
             log::debug!(
                 target: "backend::settings",
                 "settings.load completed duration_ms={}",
@@ -304,13 +443,113 @@ mod tests {
 
         assert_eq!(settings.shortcuts.editor.save.key, "s");
         assert!(settings.shortcuts.editor.save.primary);
+        assert_eq!(settings.shortcuts.editor.undo.key, "z");
+        assert!(settings.shortcuts.editor.undo.primary);
+        assert!(!settings.shortcuts.editor.undo.shift);
+        assert_eq!(settings.shortcuts.editor.redo.key, "z");
+        assert!(settings.shortcuts.editor.redo.primary);
+        assert!(settings.shortcuts.editor.redo.shift);
+        assert!(settings.shortcuts.editor.range_select.shift);
+        assert!(!settings.shortcuts.editor.range_select.primary);
+        assert!(!settings.shortcuts.editor.range_select.control);
+        assert!(!settings.shortcuts.editor.range_select.meta);
+        assert!(!settings.shortcuts.editor.range_select.alt);
         assert_eq!(settings.shortcuts.player.reload.key, "r");
         assert_eq!(settings.shortcuts.player.enter_fullscreen.key, "F11");
         assert_eq!(settings.shortcuts.player.exit_fullscreen.key, "Escape");
         assert_eq!(settings.shortcuts.player.close.key, "w");
         assert_eq!(settings.language, "system");
-        assert_eq!(settings.onboarding.main_tour_version, 0);
-        assert_eq!(settings.onboarding.editor_tour_version, 0);
+        assert!(settings.onboarding.completed_tours.is_empty());
+        assert!(settings.agreement.accepted_version.is_none());
+        assert!(settings.updates.auto_check);
+        assert_eq!(settings.updates.last_checked_at, 0);
+        assert!(settings.updates.skipped_version.is_none());
+    }
+
+    #[test]
+    fn accepted_agreement_round_trips() {
+        let settings: AppSettings = serde_json::from_str(
+            r#"{ "agreement": { "acceptedVersion": "2026.12.11", "acceptedAt": 1790000000000 } }"#,
+        )
+        .expect("settings should parse");
+
+        assert_eq!(
+            settings.agreement.accepted_version.as_deref(),
+            Some("2026.12.11")
+        );
+        assert_eq!(settings.agreement.accepted_at, 1_790_000_000_000);
+        let serialized: String =
+            serde_json::to_string(&settings).expect("settings should serialize");
+        assert!(serialized.contains("\"acceptedVersion\":\"2026.12.11\""));
+    }
+
+    #[test]
+    fn completed_tour_flags_migrate_to_tour_versions() {
+        let mut settings: AppSettings = serde_json::from_str(
+            r#"{
+                "onboarding": {
+                    "mainTourCompleted": true,
+                    "editorTourCompleted": false
+                }
+            }"#,
+        )
+        .expect("settings should parse");
+
+        settings.onboarding.migrate_legacy();
+
+        assert_eq!(settings.onboarding.completed_tours.get("main"), Some(&1));
+        assert_eq!(settings.onboarding.completed_tours.get("editor"), None);
+        let serialized: String =
+            serde_json::to_string(&settings).expect("settings should serialize");
+        assert!(!serialized.contains("mainTourCompleted"));
+        assert!(!serialized.contains("editorTourCompleted"));
+    }
+
+    #[test]
+    fn completed_legacy_tour_versions_migrate_to_tour_versions() {
+        let mut settings: AppSettings = serde_json::from_str(
+            r#"{
+                "onboarding": {
+                    "mainTourVersion": 1,
+                    "editorTourVersion": 0
+                }
+            }"#,
+        )
+        .expect("settings should parse");
+
+        settings.onboarding.migrate_legacy();
+
+        assert_eq!(settings.onboarding.completed_tours.get("main"), Some(&1));
+        assert_eq!(settings.onboarding.completed_tours.get("editor"), None);
+        let serialized: String =
+            serde_json::to_string(&settings).expect("settings should serialize");
+        assert!(!serialized.contains("mainTourVersion"));
+        assert!(!serialized.contains("editorTourVersion"));
+    }
+
+    #[test]
+    fn migration_keeps_a_newer_stored_tour_version() {
+        let mut settings: AppSettings = serde_json::from_str(
+            r#"{
+                "onboarding": {
+                    "mainTourCompleted": true,
+                    "completedTours": { "main": 3, "someFutureTour": 2 }
+                }
+            }"#,
+        )
+        .expect("settings should parse");
+
+        settings.onboarding.migrate_legacy();
+
+        assert_eq!(settings.onboarding.completed_tours.get("main"), Some(&3));
+        assert_eq!(
+            settings.onboarding.completed_tours.get("someFutureTour"),
+            Some(&2)
+        );
+        let serialized: String =
+            serde_json::to_string(&settings).expect("settings should serialize");
+        assert!(serialized.contains("\"completedTours\""));
+        assert!(serialized.contains("someFutureTour"));
     }
 
     #[test]
@@ -338,5 +577,26 @@ mod tests {
         assert!(settings.shortcuts.player.reload.alt);
         assert_eq!(settings.shortcuts.player.enter_fullscreen.key, "F11");
         assert_eq!(settings.shortcuts.editor.save.key, "s");
+        assert_eq!(settings.export.ffmpeg_path, None);
+    }
+
+    #[test]
+    fn export_settings_round_trip() {
+        let settings: AppSettings = serde_json::from_str(
+            r#"{
+                "export": {
+                    "ffmpegPath": "/opt/homebrew/bin/ffmpeg"
+                }
+            }"#,
+        )
+        .expect("settings should parse");
+
+        assert_eq!(
+            settings.export.ffmpeg_path.as_deref(),
+            Some("/opt/homebrew/bin/ffmpeg")
+        );
+        let serialized: String =
+            serde_json::to_string(&settings).expect("settings should serialize");
+        assert!(serialized.contains("\"ffmpegPath\":\"/opt/homebrew/bin/ffmpeg\""));
     }
 }

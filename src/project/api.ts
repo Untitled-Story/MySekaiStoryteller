@@ -9,16 +9,29 @@ import {
   type ProjectAssets
 } from './assets'
 import { ProjectMetadataSchema, type ProjectMetadata } from './metadata'
-import { runLoggedOperation } from '@/lib/logger'
+import { describeError, logger, runLoggedOperation } from '@/lib/logger'
 
 export function getProjects(): Promise<string[]> {
   return invoke<string[]>('get_projects')
 }
 
 export async function getProjectsMetadata(): Promise<ProjectMetadata[]> {
-  const names = await getProjects()
-  const projectsWithMeta = await Promise.all(names.map((name) => getProjectMetadata(name)))
-  return projectsWithMeta.filter((metadata): metadata is ProjectMetadata => Boolean(metadata))
+  const names: string[] = await getProjects()
+  const settled = await Promise.allSettled(
+    names.map((name: string): Promise<ProjectMetadata | null> => getProjectMetadata(name))
+  )
+  const valid: ProjectMetadata[] = []
+  settled.forEach((result, index: number): void => {
+    if (result.status === 'fulfilled') {
+      if (result.value) valid.push(result.value)
+    } else {
+      logger.warn('project.metadata_invalid', {
+        projectName: names[index],
+        error: describeError(result.reason)
+      })
+    }
+  })
+  return valid
 }
 
 export async function getProjectMetadata(projectName: string): Promise<ProjectMetadata | null> {
@@ -51,6 +64,14 @@ export function renameProject(oldName: string, newName: string): Promise<void> {
     'project.rename',
     { oldName, newName },
     (): Promise<void> => invoke('rename_project', { oldName, newName })
+  )
+}
+
+export function setProjectPinned(projectName: string, pinned: boolean): Promise<void> {
+  return runLoggedOperation(
+    'project.pin',
+    { projectName, pinned },
+    (): Promise<void> => invoke('set_project_pinned', { projectName, pinned })
   )
 }
 

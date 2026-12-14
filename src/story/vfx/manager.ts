@@ -1,6 +1,6 @@
 import type { Container, Filter, Ticker } from 'pixi.js'
 import type { EffectTargetData } from '@/story/schema'
-import type { StoryPixiAccessApi } from '@/story/types'
+import { StoryAbortError, type StoryPixiAccessApi } from '@/story/types'
 import type {
   StoryVisualEffect,
   StoryVisualEffectContext,
@@ -13,7 +13,13 @@ export type StoryVisualEffectManagerOptions = {
   pixi: StoryPixiAccessApi
   registry: StoryVisualEffectRegistry
   resolveTarget(target: EffectTargetData): StoryVisualEffectTarget
-  animateLinear(animation: (progress: number) => void, timeMs: number): Promise<void>
+  animateLinear(
+    animation: (progress: number) => void,
+    timeMs: number,
+    signal?: AbortSignal
+  ): Promise<void>
+  offlineMode?: boolean
+  random?: () => number
 }
 
 export type StoryApplyVisualEffectOptions = {
@@ -22,6 +28,9 @@ export type StoryApplyVisualEffectOptions = {
   target: EffectTargetData
   config?: unknown
   durationMs?: number
+  // When false, `apply` resolves once the effect is attached and the transition plays on its own.
+  blocking?: boolean
+  signal?: AbortSignal
 }
 
 type ManagedVisualEffect = {
@@ -29,6 +38,7 @@ type ManagedVisualEffect = {
   target: StoryVisualEffectTarget
   effects: StoryVisualEffect[]
   progress: number
+  transitionAbort: AbortController | null
 }
 
 export class StoryVisualEffectManager {
@@ -39,15 +49,28 @@ export class StoryVisualEffectManager {
   private readonly registry: StoryVisualEffectRegistry
   private readonly resolveTarget: (target: EffectTargetData) => StoryVisualEffectTarget
   private readonly animateLinear: StoryVisualEffectManagerOptions['animateLinear']
+  private readonly offlineMode: boolean
+  private readonly random: () => number
   private destroyed = false
 
-  constructor({ pixi, registry, resolveTarget, animateLinear }: StoryVisualEffectManagerOptions) {
+  constructor({
+    pixi,
+    registry,
+    resolveTarget,
+    animateLinear,
+    offlineMode = false,
+    random = Math.random
+  }: StoryVisualEffectManagerOptions) {
     this.pixi = pixi
     this.ticker = pixi.app.ticker
     this.registry = registry
     this.resolveTarget = resolveTarget
     this.animateLinear = animateLinear
-    this.ticker.add(this.update)
+    this.offlineMode = offlineMode
+    this.random = random
+    if (!this.offlineMode) {
+      this.ticker.add(this.update)
+    }
   }
 
   async apply({
@@ -55,14 +78,20 @@ export class StoryVisualEffectManager {
     effectName,
     target: targetData,
     config,
-    durationMs = 0
+    durationMs = 0,
+    blocking = true,
+    signal
   }: StoryApplyVisualEffectOptions): Promise<void> {
     if (this.destroyed) return
+    if (signal?.aborted) throw new StoryAbortError()
     await this.remove(effectId, 0)
+    if (this.destroyed) return
+    if (signal?.aborted) throw new StoryAbortError()
 
     const target: StoryVisualEffectTarget = this.resolveTarget(targetData)
     const registrations: StoryVisualEffectFactoryRegistration[] = this.registry.resolve(effectName)
-    const supportedTargets = this.registry.getSupportedTargets(effectName)
+    const supportedTargets: readonly StoryVisualEffectTarget['type'][] =
+      this.registry.getSupportedTargets(effectName)
     if (!supportedTargets.includes(target.type)) {
       throw new Error(
         `VFX ${effectName} 不支持 ${target.type} target，仅支持: ${supportedTargets.join(', ')}`
@@ -73,13 +102,20 @@ export class StoryVisualEffectManager {
       app: this.pixi.app,
       pixi: this.pixi,
       target,
-      animateLinear: this.animateLinear
+      animateLinear: this.animateLinear,
+      random: this.random
     }
     const effects: StoryVisualEffect[] = registrations.map(
       (registration: StoryVisualEffectFactoryRegistration): StoryVisualEffect =>
         registration.factory(context, config)
     )
-    const managed: ManagedVisualEffect = { effectId, target, effects, progress: 0 }
+    const managed: ManagedVisualEffect = {
+      effectId,
+      target,
+      effects,
+      progress: 0,
+      transitionAbort: null
+    }
     this.effects.set(effectId, managed)
 
     for (const effect of effects) {
@@ -88,7 +124,35 @@ export class StoryVisualEffectManager {
       effect.setProgress?.(0)
     }
 
-    await this.animateProgress(managed, 1, durationMs)
+    // The first frame should already show the effect, not an empty container.
+    try {
+      await waitWithSignal(
+        Promise.all(
+          effects.map((effect: StoryVisualEffect): Promise<void> | undefined => effect.ready)
+        ),
+        signal
+      )
+    } catch (error: unknown) {
+      if (this.effects.get(effectId) === managed) {
+        this.effects.delete(effectId)
+        destroyManagedEffect(managed)
+      }
+      throw error
+    }
+    if (this.destroyed || this.effects.get(effectId) !== managed) return
+    if (signal?.aborted) {
+      this.effects.delete(effectId)
+      destroyManagedEffect(managed)
+      throw new StoryAbortError()
+    }
+
+    const transition: Promise<void> = this.animateProgress(managed, 1, durationMs, signal)
+    if (blocking) {
+      await transition
+      return
+    }
+    // A cancelled playback aborts the transition; there is nobody left to report that to.
+    transition.catch((): void => undefined)
   }
 
   async remove(effectId: string, durationMs = 0): Promise<void> {
@@ -96,8 +160,10 @@ export class StoryVisualEffectManager {
     if (!managed) return
 
     await this.animateProgress(managed, 0, durationMs)
-    this.effects.delete(effectId)
-    destroyManagedEffect(managed)
+    if (this.effects.get(effectId) === managed) {
+      this.effects.delete(effectId)
+      destroyManagedEffect(managed)
+    }
   }
 
   async removeMatching(predicate: (effectId: string) => boolean, durationMs = 0): Promise<void> {
@@ -114,31 +180,74 @@ export class StoryVisualEffectManager {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
-    this.ticker.remove(this.update)
-    for (const effect of this.effects.values()) {
-      destroyManagedEffect(effect)
+    if (!this.offlineMode) {
+      this.ticker.remove(this.update)
     }
+    this.effects.forEach((effect: ManagedVisualEffect): void => {
+      destroyManagedEffect(effect)
+    })
     this.effects.clear()
+  }
+
+  stepMs(deltaMs: number): void {
+    if (this.destroyed) return
+    this.updateAll(deltaMs * 0.06)
+  }
+
+  waitUntilReady(): Promise<void> | void {
+    if (this.effects.size === 0) return
+    let pending: Promise<void>[] | null = null
+    this.effects.forEach((managed: ManagedVisualEffect): void => {
+      managed.effects.forEach((effect: StoryVisualEffect): void => {
+        if (effect.ready) {
+          if (!pending) pending = []
+          pending.push(effect.ready)
+        }
+      })
+    })
+    if (pending) {
+      return Promise.all(pending).then((): void => undefined)
+    }
   }
 
   private async animateProgress(
     managed: ManagedVisualEffect,
     targetProgress: number,
-    durationMs: number
+    durationMs: number,
+    signal?: AbortSignal
   ): Promise<void> {
+    managed.transitionAbort?.abort()
+    managed.transitionAbort = null
+
     const startProgress: number = managed.progress
     const applyProgress = (progress: number): void => {
+      if (this.destroyed || this.effects.get(managed.effectId) !== managed) return
       managed.progress = startProgress + (targetProgress - startProgress) * progress
       for (const effect of managed.effects) {
         effect.setProgress?.(managed.progress)
       }
     }
 
+    if (signal?.aborted) throw new StoryAbortError()
     if (durationMs <= 0) {
       applyProgress(1)
       return
     }
-    await this.animateLinear(applyProgress, durationMs)
+
+    const controller: AbortController = new AbortController()
+    managed.transitionAbort = controller
+    const forwardAbort = (): void => {
+      controller.abort()
+    }
+    signal?.addEventListener('abort', forwardAbort, { once: true })
+    try {
+      await this.animateLinear(applyProgress, durationMs, controller.signal)
+    } finally {
+      signal?.removeEventListener('abort', forwardAbort)
+      if (managed.transitionAbort === controller) {
+        managed.transitionAbort = null
+      }
+    }
   }
 
   private updateAll(delta: number): void {
@@ -161,6 +270,8 @@ function attachEffect(target: Container, effect: StoryVisualEffect): void {
 }
 
 function destroyManagedEffect(managed: ManagedVisualEffect): void {
+  managed.transitionAbort?.abort()
+  managed.transitionAbort = null
   for (const effect of managed.effects) {
     effect.enabled = false
     effect.container?.removeFromParent()
@@ -172,6 +283,33 @@ function destroyManagedEffect(managed: ManagedVisualEffect): void {
     }
     effect.destroyEffect()
   }
+}
+
+function waitWithSignal(promise: Promise<unknown>, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    return promise.then((): void => undefined)
+  }
+  if (signal.aborted) {
+    promise.catch((): void => undefined)
+    return Promise.reject(new StoryAbortError())
+  }
+  return new Promise<void>((resolve, reject): void => {
+    const onAbort = (): void => {
+      promise.catch((): void => undefined)
+      reject(new StoryAbortError())
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (): void => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      },
+      (error: unknown): void => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
+  })
 }
 
 function toFilterArray(filters: readonly Filter[] | Filter | null | undefined): Filter[] {

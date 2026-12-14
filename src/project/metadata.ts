@@ -6,18 +6,29 @@ export const AssetsSummarySchema = z.object({
   voices: z.number().int().nonnegative()
 })
 
+export const ProjectExtensionRequirementSchema = z.object({
+  id: z.string().min(1),
+  range: z.string().min(1)
+})
+
 export const ProjectMetadataSchema = z.object({
   title: z.string(),
   lastModified: z.number(),
-  assetsSummary: AssetsSummarySchema.optional()
+  pinned: z.boolean().optional(),
+  assetsSummary: AssetsSummarySchema.optional(),
+  requires: z.array(ProjectExtensionRequirementSchema).optional()
 })
 
 export type AssetsSummary = z.infer<typeof AssetsSummarySchema>
+
+export type ProjectExtensionRequirement = z.infer<typeof ProjectExtensionRequirementSchema>
 
 export type ProjectMetadata = z.infer<typeof ProjectMetadataSchema>
 
 export type ProjectMetadataInput = {
   title: string
   lastModified: number
+  pinned?: boolean
   assetsSummary?: AssetsSummary
+  requires?: ProjectExtensionRequirement[]
 }

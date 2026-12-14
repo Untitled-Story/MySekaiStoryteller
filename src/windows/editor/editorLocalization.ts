@@ -1,5 +1,12 @@
 import { i18n } from '@/i18n'
-import type { BuiltinSnippetDefinition, SnippetData } from '@/story'
+import type { ExtensionSnippetHandler } from '@/story/extensionHooks'
+import { richTextPlainText } from '@/story/richTextMarkup'
+import {
+  formatExtensionSnippetKey,
+  getExtensionSnippetHandler,
+  type BuiltinSnippetDefinition,
+  type SnippetData
+} from '@/story'
 import type { ProjectAssetKind } from '@/project/assets'
 
 const CATEGORY_KEYS: Record<BuiltinSnippetDefinition['category'], string> = {
@@ -25,6 +32,7 @@ const FIELD_KEYS: Readonly<Record<string, string>> = {
   时长: 'duration',
   效果配置: 'effectConfiguration',
   过渡时长: 'transitionDuration',
+  等待过渡完成: 'waitForTransition',
   '内部 Effect ID': 'internalEffectId',
   要移除的效果: 'effectToRemove',
   出现位置: 'appearPosition',
@@ -58,7 +66,8 @@ const PLACEHOLDER_KEYS: Readonly<Record<string, string>> = {
 const ASSET_KIND_KEYS: Record<ProjectAssetKind, string> = {
   models: 'assetModels',
   backgrounds: 'assetBackgrounds',
-  voices: 'assetVoices'
+  voices: 'assetVoices',
+  effects: 'assetEffects'
 }
 
 export function localizeSnippetCategory(category: BuiltinSnippetDefinition['category']): string {
@@ -105,7 +114,7 @@ export function localizeSnippetSummary(snippet: SnippetData): string {
     case 'LayoutClear':
       return snippet.data.model || i18n.t('editor.noModelSelected')
     case 'Talk':
-      return `${snippet.data.speaker || i18n.t('editor.unnamed')}: ${truncateSummary(snippet.data.content)}`
+      return `${snippet.data.speaker || i18n.t('editor.unnamed')}: ${truncateSummary(richTextPlainText(snippet.data.content))}`
     case 'HideTalk':
       return i18n.t('editor.hideTalkSummary')
     case 'Move':
@@ -124,6 +133,26 @@ export function localizeSnippetSummary(snippet: SnippetData): string {
       return `${localizeEffectType(snippet.data.effect.type)} · ${localizeEffectTarget(snippet.data.target)}`
     case 'RemoveEffect':
       return `${snippet.data.effectId} · ${snippet.data.duration}s`
+    case 'ext': {
+      const handler: ExtensionSnippetHandler | undefined = getExtensionSnippetHandler(
+        snippet.extension,
+        snippet.name
+      )
+      if (handler?.summary) {
+        try {
+          return handler.summary(snippet)
+        } catch {
+          // Fall back to qualified name if extension summary throws.
+        }
+      }
+      const qualified: string = formatExtensionSnippetKey(snippet.extension, snippet.name)
+      return handler
+        ? qualified
+        : i18n.t('extensions.missingSnippetPlaceholder', {
+            name: qualified,
+            defaultValue: `${qualified} (missing)`
+          })
+    }
   }
 }
 
@@ -142,7 +171,8 @@ function localizeEffectType(
     CRT: 'effectCrt',
     ColorOverlay: 'effectColorOverlay',
     Hologram: 'effectHologram',
-    TriangleParticles: 'effectTriangleParticles'
+    TriangleParticles: 'effectTriangleParticles',
+    Natsume: 'effectNatsume'
   }
   return i18n.t(`editor.${keys[type] ?? type}`)
 }

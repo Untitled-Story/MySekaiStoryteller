@@ -1,0 +1,241 @@
+import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Command, Search } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/Dialog'
+import { Input } from '@/components/ui/Input'
+import { describeError, logger } from '@/lib/logger'
+import { cn } from '@/lib/style'
+import type { ActiveExtensionDialog } from './host'
+import { useExtensionHost, useExtensionSnapshot } from './hooks'
+import type { DisposeFn, RegisteredCommand } from './types'
+
+export function ExtensionUiHost(): JSX.Element {
+  const snapshot = useExtensionSnapshot()
+  return (
+    <>
+      <ExtensionDialogRenderer dialog={snapshot.activeDialog} />
+      <ExtensionCommandPalette commands={snapshot.commands} />
+    </>
+  )
+}
+
+function ExtensionDialogRenderer({
+  dialog
+}: {
+  dialog: ActiveExtensionDialog | null
+}): JSX.Element {
+  const host = useExtensionHost()
+  const sizeClass: string =
+    dialog?.options.size === 'lg'
+      ? 'sm:max-w-4xl'
+      : dialog?.options.size === 'sm'
+        ? 'sm:max-w-md'
+        : 'sm:max-w-2xl'
+
+  return (
+    <Dialog
+      open={dialog !== null}
+      onOpenChange={(open: boolean): void => {
+        if (!open) host.closeActiveDialog()
+      }}
+    >
+      <DialogContent
+        className={cn('flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0', sizeClass)}
+      >
+        {dialog ? (
+          <>
+            <DialogHeader className="shrink-0 border-b px-6 py-4">
+              <DialogTitle>{dialog.options.title}</DialogTitle>
+              {dialog.options.description ? (
+                <DialogDescription>{dialog.options.description}</DialogDescription>
+              ) : (
+                <DialogDescription className="sr-only">{dialog.options.title}</DialogDescription>
+              )}
+            </DialogHeader>
+            <ExtensionDialogBody key={dialog.id} dialog={dialog} />
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ExtensionDialogBody({ dialog }: { dialog: ActiveExtensionDialog }): JSX.Element {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+
+  useLayoutEffect((): (() => void) => {
+    const container: HTMLDivElement | null = containerRef.current
+    if (!container) return (): void => undefined
+
+    let cleanup: DisposeFn | void
+    try {
+      cleanup = dialog.options.mount(container, { close: dialog.close })
+    } catch (error: unknown) {
+      logger.error('extensions.dialog_mount_failed', {
+        extensionId: dialog.extensionId,
+        error: describeError(error)
+      })
+    }
+
+    return (): void => {
+      try {
+        if (typeof cleanup === 'function') cleanup()
+      } catch (error: unknown) {
+        logger.warn('extensions.dialog_unmount_failed', {
+          extensionId: dialog.extensionId,
+          error: describeError(error)
+        })
+      }
+      container.replaceChildren()
+    }
+  }, [dialog])
+
+  return (
+    <div
+      ref={containerRef}
+      data-ext-dialog={dialog.id}
+      data-ext-id={dialog.extensionId}
+      className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+    />
+  )
+}
+
+function ExtensionCommandPalette({
+  commands
+}: {
+  commands: readonly RegisteredCommand[]
+}): JSX.Element {
+  const { t } = useTranslation()
+  const host = useExtensionHost()
+  const [open, setOpen] = useState<boolean>(false)
+  const [query, setQuery] = useState<string>('')
+  const [activeIndex, setActiveIndex] = useState<number>(0)
+
+  const filtered: readonly RegisteredCommand[] = useMemo((): readonly RegisteredCommand[] => {
+    const q: string = query.trim().toLocaleLowerCase()
+    if (!q) return commands
+    return commands.filter((cmd: RegisteredCommand): boolean =>
+      `${cmd.title} ${cmd.description ?? ''} ${cmd.extensionId} ${cmd.name}`
+        .toLocaleLowerCase()
+        .includes(q)
+    )
+  }, [commands, query])
+
+  const clampedIndex: number =
+    filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
+
+  useEffect((): (() => void) => {
+    function onKeyDown(event: KeyboardEvent): void {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        if (commands.length === 0) return
+        event.preventDefault()
+        setOpen((prev: boolean): boolean => {
+          const next = !prev
+          if (next) {
+            setQuery('')
+            setActiveIndex(0)
+          }
+          return next
+        })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return (): void => window.removeEventListener('keydown', onKeyDown)
+  }, [commands.length])
+
+  function runCommand(command: RegisteredCommand): void {
+    setOpen(false)
+    void host.executeCommand(command.id).catch((error: unknown): void => {
+      logger.error('extensions.palette_command_failed', {
+        commandId: command.id,
+        error: describeError(error)
+      })
+    })
+  }
+
+  function handleInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>): void {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (filtered.length > 0) {
+        setActiveIndex((idx: number): number => (idx + 1) % filtered.length)
+      }
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (filtered.length > 0) {
+        setActiveIndex((idx: number): number => (idx - 1 + filtered.length) % filtered.length)
+      }
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      const target: RegisteredCommand | undefined = filtered[clampedIndex]
+      if (target) runCommand(target)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-lg">
+        <DialogHeader className="sr-only">
+          <DialogTitle>{t('extensions.commandPaletteTitle')}</DialogTitle>
+          <DialogDescription>{t('extensions.commandPalettePlaceholder')}</DialogDescription>
+        </DialogHeader>
+        <div className="flex items-center gap-2 border-b px-3.5 py-2.5">
+          <Search className="size-4 shrink-0 text-muted-foreground" />
+          <Input
+            autoFocus
+            value={query}
+            onChange={(event): void => {
+              setQuery(event.target.value)
+              setActiveIndex(0)
+            }}
+            onKeyDown={handleInputKeyDown}
+            placeholder={t('extensions.commandPalettePlaceholder')}
+            className="h-8 border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0"
+          />
+        </div>
+        <div className="max-h-72 overflow-y-auto p-1.5">
+          {filtered.length === 0 ? (
+            <div className="px-3 py-8 text-center text-xs text-muted-foreground">
+              {t('extensions.commandPaletteEmpty')}
+            </div>
+          ) : (
+            filtered.map((command: RegisteredCommand, index: number): JSX.Element => {
+              const selected: boolean = index === clampedIndex
+              return (
+                <button
+                  key={command.id}
+                  type="button"
+                  onMouseEnter={(): void => setActiveIndex(index)}
+                  onClick={(): void => runCommand(command)}
+                  className={cn(
+                    'flex w-full items-center gap-3 rounded-md px-3 py-2 text-left transition-colors duration-150 ease-out motion-reduce:transition-none',
+                    selected ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/50'
+                  )}
+                >
+                  <Command className="size-3.5 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{command.title}</p>
+                    {command.description ? (
+                      <p className="truncate text-xs text-muted-foreground">
+                        {command.description}
+                      </p>
+                    ) : null}
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                    {command.extensionId}
+                  </span>
+                </button>
+              )
+            })
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}

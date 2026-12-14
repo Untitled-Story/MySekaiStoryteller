@@ -11,13 +11,11 @@
   </p>
 </div>
 
-**English** | [简体中文](README-ZH.md)
+**English** | [简体中文](README-ZH.md) | [日本語](README-JA.md)
 
 ---
 
 MySekaiStoryteller lets you build fan stories using Live2D models, backgrounds, voices, transitions, and visual effects — then preview them in real time. Available on desktop and Android.
-
-> This project is in beta. Back up your project data before upgrading.
 
 ## Features
 
@@ -26,6 +24,12 @@ MySekaiStoryteller lets you build fan stories using Live2D models, backgrounds, 
 - Parallel snippets for running animations simultaneously
 - Drag-and-drop snippet ordering
 - Lip-sync support
+- Color and size markup in dialogue text
+- Visual effects, including Natsume-based effect packages (`.msfx`)
+- Extensions (`.mssx`) that add pages, snippets, effects and commands — see the [extension development guide](docs/extension-development.md) (Chinese)
+- Video export to MP4, WebM or MOV (H.264, HEVC, VP9, AV1, ProRes) with mixed audio, using WebCodecs or FFmpeg
+- Built-in Live2D model downloads
+- Guided onboarding tours; the interface is available in English, 日本語, 简体中文 and 繁體中文
 - Real-time preview in the editor; full playback via a dedicated player window
 
 ## Download
@@ -37,9 +41,17 @@ Get the latest release from [GitHub Releases](https://github.com/Untitled-Story/
 - Discord: [Join the server](https://discord.gg/cGWNG6fFdP)
 - QQ group: [753850881](https://qm.qq.com/q/TIFODIZkKk)
 
+## Tech Stack
+
+- [Tauri v2](https://v2.tauri.app/) (Rust) for the app shell and backend
+- React, TypeScript, Vite and Tailwind CSS for the UI
+- [PixiJS v8](https://pixijs.com/) for rendering
+- [untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine): Live2D (Cubism 2–5) on PixiJS v8
+- [Natsume](https://github.com/Untitled-Story/Natsume): Unity particle effects, animation and Timeline on PixiJS v8
+
 ## Development
 
-Requirements: Node.js 22, pnpm 10, Rust, and the [Tauri v2 system dependencies](https://v2.tauri.app/start/prerequisites/) for your platform.
+Requirements: Node.js 22.15+, pnpm 10, Rust, and the [Tauri v2 system dependencies](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
 pnpm install
@@ -49,6 +61,7 @@ pnpm tauri dev
 Common checks:
 
 ```bash
+pnpm test
 pnpm typecheck
 pnpm lint
 pnpm build
@@ -86,9 +99,13 @@ Notes:
 ## Acknowledgements
 
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
+- [sekai.best](https://sekai.best): the built-in model downloads use its Live2D model assets
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
+- Built with [Tauri](https://tauri.app), [React](https://react.dev), [PixiJS](https://pixijs.com), [untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine), and the [Live2D Cubism SDK](https://www.live2d.com/en/sdk/)
 - Everyone who tests, contributes, and creates stories with MySekaiStoryteller
 
-## Support
+## Licenses
 
-If you'd like to support development, you can do so on [Afdian](https://afdian.com/a/devguangchen). Either way, thanks for being here.
+- Source code: [GNU GPL v3.0](LICENSE)
+- Project-owned materials and project outputs: [POMOLA](POMOLA.md)
+- Third-party software: the licenses of the bundled open-source packages are listed under About → Open-source licenses in the app. Regenerate the list with `pnpm licenses:generate` after changing dependencies.
