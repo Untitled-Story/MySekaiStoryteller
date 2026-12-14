@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Plus, Edit3, Play, Clock, Folder, Settings } from 'lucide-react'
 import { CreateProjectDialog } from '@/windows/main/components/CreateProjectDialog'
 import { useProjectsMetadata } from '@/windows/main/hooks/useProjectsMetadata'
@@ -8,7 +8,6 @@ import { timeAgo } from '@/windows/main/utils/time'
 import { useNavigate } from 'react-router'
 import { openEditorWindow, openPlayerWindow } from '@/windows/api'
 import { useSettings } from '@/settings/useSettings'
-import { ExploreProductTour } from '@/onboarding/ExploreProductTour'
 import { MainProductTour } from '@/onboarding/MainProductTour'
 import { isTourDue, markTourCompleted } from '@/onboarding/types'
 import { useTranslation } from 'react-i18next'
@@ -29,17 +28,6 @@ export default function HomePage(): JSX.Element {
   function completeMainTour(): void {
     setOnboarding(markTourCompleted(onboarding, 'main'))
   }
-
-  function completeExploreTour(): void {
-    setOnboarding(markTourCompleted(onboarding, 'explore'))
-  }
-
-  // Whether the main tour was already done when the settings loaded. Someone who has just finished
-  // it gets the explore tour the next time, so the two tours do not run back to back.
-  const [mainTourDoneOnLoad, setMainTourDoneOnLoad] = useState<boolean | null>(null)
-  useEffect((): void => {
-    if (loaded && mainTourDoneOnLoad === null) setMainTourDoneOnLoad(!isTourDue(onboarding, 'main'))
-  }, [loaded, mainTourDoneOnLoad, onboarding])
 
   const latest: ProjectMetadata | null =
     projects.length > 0 ? [...projects].sort((a, b) => b.lastModified - a.lastModified)[0] : null
@@ -175,10 +163,9 @@ export default function HomePage(): JSX.Element {
         onOpenChange={setCreateDialogOpen}
         onSuccess={handleProjectCreated}
       />
-      <MainProductTour active={isTourDue(onboarding, 'main')} onComplete={completeMainTour} />
-      <ExploreProductTour
-        active={mainTourDoneOnLoad === true && isTourDue(onboarding, 'explore')}
-        onComplete={completeExploreTour}
+      <MainProductTour
+        active={loaded && isTourDue(onboarding, 'main')}
+        onComplete={completeMainTour}
       />
     </div>
   )

@@ -1,5 +1,5 @@
 /** The product tours. Each one has a version, kept in {@link TOUR_VERSIONS}. */
-export type TourId = 'main' | 'editor' | 'explore' | 'gesture'
+export type TourId = 'main' | 'editor' | 'gesture'
 
 /**
  * The current version of each tour. A tour is shown to someone who has not completed it, or who
@@ -7,9 +7,8 @@ export type TourId = 'main' | 'editor' | 'explore' | 'gesture'
  * it again, and leave it alone for small fixes.
  */
 export const TOUR_VERSIONS: Readonly<Record<TourId, number>> = {
-  main: 1,
+  main: 2,
   editor: 1,
-  explore: 1,
   gesture: 1
 }
 

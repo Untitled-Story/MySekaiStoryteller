@@ -306,8 +306,6 @@ export const zhCN = {
     agree: '同意并继续'
   },
   onboarding: {
-    exploreTitle: '值得一看',
-    exploreDescription: '介绍几个值得了解的功能，只需要一点时间。',
     exploreModelsTitle: '模型管理',
     exploreModelsDescription: '所有项目共用的模型都在这里，可以导入、预览、重命名或删除。',
     exploreDownloadTitle: '模型下载',

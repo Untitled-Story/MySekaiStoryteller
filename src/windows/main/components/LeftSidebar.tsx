@@ -35,11 +35,13 @@ export type LeftSidebarMode = 'rail' | 'drawer' | 'bottom'
  * point at the menu button instead.
  */
 function navTourTarget(to: string, mode: LeftSidebarMode): string | undefined {
-  if (to === '/projects') return 'main-projects'
-  if (to === '/settings') return 'main-settings'
   if (mode === 'drawer') return undefined
 
   switch (to) {
+    case '/projects':
+      return 'main-projects'
+    case '/settings':
+      return 'main-settings'
     case '/models':
       return 'main-models'
     case '/model-download':
