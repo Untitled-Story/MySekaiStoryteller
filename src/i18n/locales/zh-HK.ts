@@ -310,8 +310,6 @@ export const zhHK: LocaleShape = {
     agree: '同意並繼續'
   },
   onboarding: {
-    exploreTitle: '值得一看',
-    exploreDescription: '介紹幾個值得了解的功能，只需要一點時間。',
     exploreModelsTitle: '模型管理',
     exploreModelsDescription: '所有專案共用的模型都在這裡，可以匯入、預覽、重新命名或刪除。',
     exploreDownloadTitle: '模型下載',

@@ -327,8 +327,6 @@ export const en: LocaleShape = {
     agree: 'Agree and continue'
   },
   onboarding: {
-    exploreTitle: 'Worth a look',
-    exploreDescription: 'A few features worth knowing about. It only takes a moment.',
     exploreModelsTitle: 'Model management',
     exploreModelsDescription:
       'All the models your projects share live here. Import, preview, rename or delete them.',

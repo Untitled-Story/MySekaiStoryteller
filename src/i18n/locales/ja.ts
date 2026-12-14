@@ -322,8 +322,6 @@ export const ja: typeof en = {
   },
   onboarding: {
     ...en.onboarding,
-    exploreTitle: 'ぜひチェックしてほしい機能',
-    exploreDescription: '知っておくと便利な機能をいくつかご紹介します。すぐに終わります。',
     exploreModelsTitle: 'モデル管理',
     exploreModelsDescription:
       'すべてのプロジェクトで共有するモデルはここにあります。インポート、プレビュー、名前の変更、削除ができます。',
