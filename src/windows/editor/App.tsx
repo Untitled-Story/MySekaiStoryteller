@@ -118,6 +118,7 @@ import {
   findEditorNodePath,
   insertNewSnippet,
   removeSnippetSubtree,
+  selectionAfterRemoval,
   repairLegacyAssetDefaults,
   renameAssetReferences,
   storiesEqual,
@@ -971,9 +972,13 @@ export default function App({
 
   function deleteSelectedSnippet(): void {
     if (!deleteSnippetNode) return
-    const nextStory = removeSnippetSubtree(story, deleteSnippetNode.id)
-    commitStory(nextStory)
-    setSelectedNodeId(nextStory.snippets[0]?.id ?? null)
+    const nextSelectedId: string | null = selectionAfterRemoval(
+      story,
+      deleteSnippetNode.id,
+      selectedNodeId
+    )
+    commitStory(removeSnippetSubtree(story, deleteSnippetNode.id))
+    setSelectedNodeId(nextSelectedId)
     setDeleteSnippetId(null)
   }
 
