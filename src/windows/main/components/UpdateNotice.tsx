@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { ArrowUpCircle, X } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { useTranslation } from 'react-i18next'
@@ -8,11 +8,15 @@ import { cn } from '@/lib/style'
 import { useUpdates } from '@/windows/main/hooks/useUpdates'
 
 const EXIT_DURATION_MS: number = 200
+const TOAST_GAP_PX: number = 12
 
 export function UpdateNotice(): JSX.Element | null {
   const { t } = useTranslation()
   const { update, noticeVisible, dismissNotice, skipUpdate } = useUpdates()
   const [mounted, setMounted] = useState<boolean>(noticeVisible)
+  const noticeRef = useRef<HTMLDivElement>(null)
+  // Rendered, including during the exit animation, so toasts stay clear of it until it is gone.
+  const present: boolean = mounted && update !== null
 
   useEffect((): (() => void) | void => {
     if (noticeVisible) {
@@ -22,6 +26,30 @@ export function UpdateNotice(): JSX.Element | null {
     const timer: number = window.setTimeout((): void => setMounted(false), EXIT_DURATION_MS)
     return (): void => window.clearTimeout(timer)
   }, [noticeVisible])
+
+  // Toasts share this corner, so tell them where the notice starts. Its bottom edge depends on the
+  // layout (it clears the bottom nav below the md breakpoint), so publish the edge, not the height.
+  useLayoutEffect((): (() => void) | void => {
+    const element: HTMLDivElement | null = noticeRef.current
+    if (!present || !element) return
+    const root: HTMLElement = document.documentElement
+    const publish = (): void => {
+      const bottom: number = Number.parseFloat(getComputedStyle(element).bottom) || 0
+      root.style.setProperty(
+        '--update-notice-top',
+        `${bottom + element.offsetHeight + TOAST_GAP_PX}px`
+      )
+    }
+    publish()
+    const observer: ResizeObserver = new ResizeObserver(publish)
+    observer.observe(element)
+    window.addEventListener('resize', publish)
+    return (): void => {
+      observer.disconnect()
+      window.removeEventListener('resize', publish)
+      root.style.removeProperty('--update-notice-top')
+    }
+  }, [present])
 
   if (!mounted || !update) return null
 
@@ -36,6 +64,7 @@ export function UpdateNotice(): JSX.Element | null {
 
   return (
     <div
+      ref={noticeRef}
       role="status"
       data-state={noticeVisible ? 'open' : 'closed'}
       className={cn(

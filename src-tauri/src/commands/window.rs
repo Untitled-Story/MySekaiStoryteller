@@ -102,6 +102,11 @@ async fn open_labeled_window(
                 log::error!(target: "backend::window", "{label} emit failed: {error}");
                 error.to_string()
             })?;
+        // The main window can have been brought back (for example by opening a project file
+        // from the OS), so hide it again when another project goes into the editor.
+        if matches!(chrome, WindowChrome::Editor) {
+            hide_main_window(app);
+        }
         log::info!(target: "backend::window", "{label} reused existing window");
         return Ok(());
     }
@@ -120,13 +125,43 @@ async fn open_labeled_window(
             .decorations(false),
     };
 
-    builder.build().map_err(|error: tauri::Error| {
+    let window = builder.build().map_err(|error: tauri::Error| {
         log::error!(target: "backend::window", "{label} build failed: {error}");
         error.to_string()
     })?;
 
+    // Edits made in the main window (models, settings) are not synced into a running editor,
+    // so the main window stays out of the way until the editor is closed.
+    if matches!(chrome, WindowChrome::Editor) {
+        hide_main_window(app);
+        let app_handle = app.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                show_main_window(&app_handle);
+            }
+        });
+    }
+
     log::info!(target: "backend::window", "{label} created window");
     Ok(())
+}
+
+#[cfg(desktop)]
+fn hide_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = window.hide() {
+            log::warn!(target: "backend::window", "main window hide failed: {error}");
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = window.show().and_then(|()| window.set_focus()) {
+            log::warn!(target: "backend::window", "main window show failed: {error}");
+        }
+    }
 }
 
 #[cfg(desktop)]
