@@ -43,6 +43,22 @@ pub struct ShortcutBinding {
     pub shift: bool,
 }
 
+/// The modifier keys held while clicking, for actions that have no key of their own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClickModifierBinding {
+    #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
+    pub control: bool,
+    #[serde(default)]
+    pub meta: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub shift: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorShortcutSettings {
@@ -52,6 +68,8 @@ pub struct EditorShortcutSettings {
     pub undo: ShortcutBinding,
     #[serde(default = "default_editor_redo_shortcut")]
     pub redo: ShortcutBinding,
+    #[serde(default = "default_editor_range_select_modifier")]
+    pub range_select: ClickModifierBinding,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,6 +257,7 @@ impl Default for EditorShortcutSettings {
             save: default_editor_save_shortcut(),
             undo: default_editor_undo_shortcut(),
             redo: default_editor_redo_shortcut(),
+            range_select: default_editor_range_select_modifier(),
         }
     }
 }
@@ -313,6 +332,16 @@ fn default_editor_redo_shortcut() -> ShortcutBinding {
     ShortcutBinding {
         shift: true,
         ..shortcut("z", true)
+    }
+}
+
+fn default_editor_range_select_modifier() -> ClickModifierBinding {
+    ClickModifierBinding {
+        primary: false,
+        control: false,
+        meta: false,
+        alt: false,
+        shift: true,
     }
 }
 
@@ -420,6 +449,11 @@ mod tests {
         assert_eq!(settings.shortcuts.editor.redo.key, "z");
         assert!(settings.shortcuts.editor.redo.primary);
         assert!(settings.shortcuts.editor.redo.shift);
+        assert!(settings.shortcuts.editor.range_select.shift);
+        assert!(!settings.shortcuts.editor.range_select.primary);
+        assert!(!settings.shortcuts.editor.range_select.control);
+        assert!(!settings.shortcuts.editor.range_select.meta);
+        assert!(!settings.shortcuts.editor.range_select.alt);
         assert_eq!(settings.shortcuts.player.reload.key, "r");
         assert_eq!(settings.shortcuts.player.enter_fullscreen.key, "F11");
         assert_eq!(settings.shortcuts.player.exit_fullscreen.key, "Escape");

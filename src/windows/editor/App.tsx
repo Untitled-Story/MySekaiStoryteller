@@ -111,21 +111,39 @@ import { EditorPreview, type EditorPreviewInput } from './EditorPreview'
 import { EditorSidebar, type EditorSidebarTab } from './EditorSidebar'
 import {
   createDocumentHistory,
+  countSnippetSubtree,
   duplicateSnippetSubtree,
+  duplicateSnippetSubtrees,
   editorHistoryReducer,
   findAssetReferences,
   findEditorNode,
   findEditorNodePath,
   insertNewSnippet,
-  removeSnippetSubtree,
+  normalizeSnippetRoots,
+  removeSnippetSubtrees,
   repairLegacyAssetDefaults,
   renameAssetReferences,
   selectionAfterRemoval,
   storiesEqual,
   type AddableSnippetType,
+  type EditorNode,
   type EditorStory
 } from './editorDocument'
-import { moveSnippetSubtree, type SnippetDropPlacement } from './editorTree'
+import {
+  applySelection,
+  clearMultiSelection,
+  EMPTY_SELECTION,
+  pruneSelection,
+  selectMany,
+  selectOnly,
+  type SelectionState,
+  type SelectMode
+} from './editorSelection'
+import {
+  collectSnippetIdsInDocumentOrder,
+  moveSnippetSubtrees,
+  type SnippetDropPlacement
+} from './editorTree'
 import { localizeAssetKind } from './editorLocalization'
 import { EditorProductTour } from '@/onboarding/EditorProductTour'
 import { GestureProductTour } from '@/onboarding/GestureProductTour'
@@ -225,7 +243,10 @@ export default function App({
   const [activeProjectName, setActiveProjectName] = useState<string | null>(null)
   const [loadedProject, setLoadedProject] = useState<LoadedEditorProject | null>(null)
   const [loadState, setLoadState] = useState<LoadState>({ status: 'idle' })
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION)
+  const selectedNodeId: string | null = selection.primary
+  const selectedNodeIds: readonly string[] = selection.ids
+  const multiSelectActive: boolean = selection.multi
   const [activePanel, setActivePanel] = useState<EditorSidebarTab>('story')
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [expandedParallelIds, setExpandedParallelIds] = useState<ReadonlySet<string>>(
@@ -305,10 +326,35 @@ export default function App({
   const selectedNodePath = findEditorNodePath(story, selectedNodeId)
   const displayedNodePath: string = formatNodePath(selectedNodePath ?? [])
   const deleteSnippetNode = findEditorNode(story, deleteSnippetId)
+  // What the dialog is about: the outermost snippets of the selection, since a selected Parallel
+  // snippet and its selected child are removed as one.
+  const deleteRoots: readonly EditorNode[] = deleteSnippetNode
+    ? normalizeSnippetRoots(story, snippetsToDelete(deleteSnippetNode.id))
+    : []
+  const deleteNestedCount: number = deleteRoots.reduce(
+    (count: number, root: EditorNode): number => count + countSnippetSubtree(root) - 1,
+    0
+  )
   const treeNodes: readonly FlatTreeNode[] = useMemo(
     (): readonly FlatTreeNode[] =>
       filterTreeNodes(flattenTreeNodes(story, expandedParallelIds), searchQuery),
     [expandedParallelIds, searchQuery, story]
+  )
+  const visibleNodeIds: readonly string[] = useMemo(
+    (): readonly string[] => treeNodes.map((flatNode: FlatTreeNode): string => flatNode.node.id),
+    [treeNodes]
+  )
+  const selectedIdSet: ReadonlySet<string> = useMemo(
+    (): ReadonlySet<string> => new Set(selection.ids),
+    [selection.ids]
+  )
+  const selectedNodes: readonly EditorNode[] = useMemo(
+    (): readonly EditorNode[] =>
+      selection.ids.flatMap((id: string): EditorNode[] => {
+        const node: EditorNode | null = findEditorNode(story, id)
+        return node ? [node] : []
+      }),
+    [selection.ids, story]
   )
   const previewInput: EditorPreviewInput | null = useMemo(
     (): EditorPreviewInput | null => loadedProject?.previewInput ?? null,
@@ -335,7 +381,7 @@ export default function App({
         dispatchHistory({ type: 'commit', story: nextStory })
       },
       selectSnippet: (snippetId: string | null): void => {
-        setSelectedNodeId(snippetId)
+        setSelection(selectOnly(snippetId))
       }
     })
     const disposeUi = extensionHost.setUiBridge({
@@ -431,6 +477,22 @@ export default function App({
     return (): void => window.removeEventListener('keydown', runEditorShortcut, true)
   }, [editorShortcuts, videoExportOpen])
 
+  // Escape drops a multi-selection down to one snippet. Dialogs and text fields get the key first.
+  const hasMultiSelection: boolean = selection.ids.length > 1 || selection.multi
+  useEffect((): (() => void) | undefined => {
+    if (!hasMultiSelection) return undefined
+
+    function clearOnEscape(event: KeyboardEvent): void {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (isTextEntryTarget(event.target)) return
+      event.preventDefault()
+      setSelection(clearMultiSelection)
+    }
+
+    window.addEventListener('keydown', clearOnEscape)
+    return (): void => window.removeEventListener('keydown', clearOnEscape)
+  }, [hasMultiSelection])
+
   useEffect((): (() => void) | undefined => {
     if (embedInShell) return undefined
 
@@ -516,7 +578,7 @@ export default function App({
         beginStorySaveSessionRef.current(project.previewInput.projectName, nextHistory.present)
         dispatchHistory({ type: 'load', story: nextHistory.present })
         setLoadedProject(project)
-        setSelectedNodeId(nextHistory.present.snippets[0]?.id ?? null)
+        setSelection(selectOnly(nextHistory.present.snippets[0]?.id ?? null))
         setActiveSnippetIds(new Set())
         setPreviewTargetNodeId(null)
         setPauseAfterPreviewTarget(false)
@@ -553,11 +615,14 @@ export default function App({
     }
   }, [activeProjectName, t])
 
+  // Undo, redo and edits from extensions can remove snippets that are selected.
   useEffect((): void => {
-    if (selectedNodeId && !selectedNode) {
-      setSelectedNodeId(story.snippets[0]?.id ?? null)
-    }
-  }, [selectedNode, selectedNodeId, story.snippets])
+    const validIds: ReadonlySet<string> = new Set(collectSnippetIdsInDocumentOrder(story))
+    setSelection(
+      (current: SelectionState): SelectionState =>
+        pruneSelection(current, validIds, story.snippets[0]?.id ?? null)
+    )
+  }, [story])
 
   useEffect((): void => {
     if (previewTargetNodeId && !previewTargetNode) {
@@ -959,6 +1024,10 @@ export default function App({
     }
   }
 
+  function setSelectedNodeId(nodeId: string | null): void {
+    setSelection(selectOnly(nodeId))
+  }
+
   function duplicateSnippet(nodeId: string): void {
     const duplication = duplicateSnippetSubtree(story, nodeId)
     if (!duplication) return
@@ -967,28 +1036,48 @@ export default function App({
   }
 
   function duplicateSelectedSnippet(): void {
-    if (selectedNode) duplicateSnippet(selectedNode.id)
+    if (selectedNodeIds.length <= 1) {
+      if (selectedNode) duplicateSnippet(selectedNode.id)
+      return
+    }
+    const duplication = duplicateSnippetSubtrees(story, selectedNodeIds)
+    if (!duplication) return
+    commitStory(duplication.story)
+    setSelection(selectMany(duplication.duplicatedIds))
+  }
+
+  /** What deleting `nodeId` removes: the whole selection when it is part of it, else just it. */
+  function snippetsToDelete(nodeId: string): readonly string[] {
+    return selectedNodeIds.length > 1 && selectedNodeIds.includes(nodeId)
+      ? selectedNodeIds
+      : [nodeId]
   }
 
   function deleteSelectedSnippet(): void {
     if (!deleteSnippetNode) return
-    const nextSelectedId: string | null = selectionAfterRemoval(
-      story,
-      deleteSnippetNode.id,
-      selectedNodeId
-    )
-    commitStory(removeSnippetSubtree(story, deleteSnippetNode.id))
-    setSelectedNodeId(nextSelectedId)
+    const removedIds: readonly string[] = snippetsToDelete(deleteSnippetNode.id)
+    const nextSelectedId: string | null = selectionAfterRemoval(story, removedIds, selectedNodeId)
+    commitStory(removeSnippetSubtrees(story, removedIds))
+    // A selection that survives stays as it is, minus the removed ids, which the pruning drops.
+    if (nextSelectedId !== selectedNodeId) setSelectedNodeId(nextSelectedId)
     setDeleteSnippetId(null)
   }
 
-  function moveSnippet(sourceId: string, targetId: string, placement: SnippetDropPlacement): void {
-    const nextStory: EditorStory | null = moveSnippetSubtree(story, sourceId, targetId, placement)
+  function moveSnippet(
+    sourceIds: readonly string[],
+    targetId: string,
+    placement: SnippetDropPlacement
+  ): void {
+    const nextStory: EditorStory | null = moveSnippetSubtrees(story, sourceIds, targetId, placement)
     if (!nextStory) return
 
     commitStory(nextStory)
-    setSelectedNodeId(sourceId)
-    requestPreview(sourceId, true)
+    const movedSelection: boolean =
+      sourceIds.length === selectedNodeIds.length &&
+      sourceIds.every((id: string): boolean => selectedNodeIds.includes(id))
+    if (!movedSelection)
+      setSelection(sourceIds.length === 1 ? selectOnly(sourceIds[0]) : selectMany(sourceIds))
+    if (sourceIds.length === 1) requestPreview(sourceIds[0], true)
     if (placement === 'inside') {
       setExpandedParallelIds((current: ReadonlySet<string>): ReadonlySet<string> => {
         const next: Set<string> = new Set(current)
@@ -996,6 +1085,14 @@ export default function App({
         return next
       })
     }
+  }
+
+  function selectSnippet(nodeId: string, mode: SelectMode): void {
+    setSelection(
+      (current: SelectionState): SelectionState =>
+        applySelection(current, mode, nodeId, visibleNodeIds)
+    )
+    if (mode === 'replace') requestPreview(nodeId, true)
   }
 
   function toggleParallel(nodeId: string): void {
@@ -1279,7 +1376,6 @@ export default function App({
   const phoneLayout: boolean = viewportMode === 'phone' && !mobileLandscapeLayout
   const tabletLayout: boolean = viewportMode === 'tablet' && !mobileLandscapeLayout
   const compactChrome: boolean = phoneLayout || tabletLayout || mobileLandscapeLayout
-
   const touchMode: boolean = isMobileRuntime()
   const sidebarNode: JSX.Element = (
     <EditorSidebar
@@ -1289,6 +1385,9 @@ export default function App({
       touchMode={touchMode}
       treeNodes={treeNodes}
       selectedNodeId={selectedNode?.id ?? null}
+      selectedNodeIds={selectedIdSet}
+      multiSelectActive={multiSelectActive}
+      rangeSelect={editorShortcuts.rangeSelect}
       activeSnippetIds={activeSnippetIds}
       expandedParallelIds={expandedParallelIds}
       assets={previewInput.assets}
@@ -1297,13 +1396,12 @@ export default function App({
       projectPath={previewInput.projectPath}
       onActivePanelChange={setActivePanel}
       onSearchQueryChange={setSearchQuery}
-      onSelectNode={(nodeId: string): void => {
-        setSelectedNodeId(nodeId)
+      onSelectNode={(nodeId: string, mode: SelectMode): void => {
+        selectSnippet(nodeId, mode)
         setActivePanel('story')
-        requestPreview(nodeId, true)
       }}
       onContextSelectSnippet={(nodeId: string): void => {
-        setSelectedNodeId(nodeId)
+        if (!selectedIdSet.has(nodeId)) setSelectedNodeId(nodeId)
         setActivePanel('story')
       }}
       onEditSnippet={
@@ -1316,15 +1414,22 @@ export default function App({
           : undefined
       }
       onPreviewSnippet={(nodeId: string): void => {
-        setSelectedNodeId(nodeId)
+        if (!selectedIdSet.has(nodeId)) setSelectedNodeId(nodeId)
         setActivePanel('story')
         requestPreview(nodeId, false)
       }}
-      onDuplicateSnippet={duplicateSnippet}
+      onDuplicateSnippet={(nodeId: string): void => {
+        if (selectedNodeIds.length > 1 && selectedIdSet.has(nodeId)) {
+          duplicateSelectedSnippet()
+        } else {
+          duplicateSnippet(nodeId)
+        }
+      }}
       onDeleteSnippet={(nodeId: string): void => {
-        setSelectedNodeId(nodeId)
+        if (!selectedIdSet.has(nodeId)) setSelectedNodeId(nodeId)
         setDeleteSnippetId(nodeId)
       }}
+      onClearSelection={(): void => setSelection(clearMultiSelection)}
       onToggleParallel={toggleParallel}
       onMoveSnippet={moveSnippet}
       onSelectAsset={(selection: EditorAssetSelection): void => {
@@ -1380,6 +1485,7 @@ export default function App({
       <EditorInspector
         story={story}
         selectedNode={selectedNode}
+        selectedNodes={selectedNodes}
         selectedNodePath={displayedNodePath}
         assets={previewInput.assets}
         modelRegistry={previewInput.modelRegistry}
@@ -1387,7 +1493,7 @@ export default function App({
         onInputBlur={flushInputMerge}
         onSaveEffectPlacement={saveEffectPlacement}
         onDuplicate={duplicateSelectedSnippet}
-        onDelete={(): void => setDeleteSnippetId(selectedNode?.id ?? null)}
+        onDelete={(): void => setDeleteSnippetId(selectedNode?.id ?? selectedNodeIds[0] ?? null)}
       />
     )
 
@@ -1826,16 +1932,20 @@ export default function App({
         <AlertDialogContent className="select-none">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t('editor.deleteSnippetTitle', {
-                type: deleteSnippetNode?.type ?? t('editor.unknownSnippet')
-              })}
+              {deleteRoots.length > 1
+                ? t('editor.deleteSnippetsTitle', { count: deleteRoots.length })
+                : t('editor.deleteSnippetTitle', {
+                    type: deleteRoots[0]?.type ?? t('editor.unknownSnippet')
+                  })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteSnippetNode && countDescendants(deleteSnippetNode) > 1
-                ? t('editor.deleteSnippetNested', {
-                    count: countDescendants(deleteSnippetNode)
-                  })
-                : t('editor.deleteSnippetSingle')}
+              {deleteRoots.length > 1
+                ? deleteNestedCount > 0
+                  ? t('editor.deleteSnippetsNestedBody', { nested: deleteNestedCount })
+                  : t('editor.deleteSnippetsBody')
+                : deleteNestedCount > 0
+                  ? t('editor.deleteSnippetNested', { count: deleteNestedCount })
+                  : t('editor.deleteSnippetSingle')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -2332,6 +2442,17 @@ async function loadEditorProject(projectName: string): Promise<LoadedEditorProje
   }
 }
 
+/** Whether a key press is meant for a text field, where Escape belongs to the field. */
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    target.isContentEditable
+  )
+}
+
 function collectParallelIds(story: EditorStory): ReadonlySet<string> {
   const ids: Set<string> = new Set()
   function collect(nodes: readonly EditorStory['snippets'][number][]): void {
@@ -2352,13 +2473,6 @@ function firstAssetSelection(assets: ProjectAssets): EditorAssetSelection | null
     if (key) return { kind, key }
   }
   return null
-}
-
-function countDescendants(node: NonNullable<ReturnType<typeof findEditorNode>>): number {
-  if (node.type !== 'Parallel') return 1
-  return (
-    1 + node.snippets.reduce((count: number, child): number => count + countDescendants(child), 0)
-  )
 }
 
 function describeError(error: unknown, fallback: string): string {

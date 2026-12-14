@@ -37,11 +37,22 @@ export type ShortcutBinding = {
   shift: boolean
 }
 
+/** The modifier keys held while clicking, for actions that have no key of their own. */
+export type ClickModifierBinding = {
+  primary: boolean
+  control: boolean
+  meta: boolean
+  alt: boolean
+  shift: boolean
+}
+
 export type ShortcutSettings = {
   editor: {
     save: ShortcutBinding
     undo: ShortcutBinding
     redo: ShortcutBinding
+    /** Held while clicking a snippet to select everything from the last one picked up to it. */
+    rangeSelect: ClickModifierBinding
   }
   player: {
     reload: ShortcutBinding

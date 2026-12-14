@@ -251,6 +251,14 @@ export const en: LocaleShape = {
     player: 'Player',
     recording: 'Recording…',
     resetShortcut: 'Restore default shortcut',
+    rangeSelect: 'Select a range',
+    rangeSelectDescription:
+      'Hold while clicking a snippet to select everything between it and the last one you picked.',
+    toggleSelect: 'Add or remove from selection',
+    toggleSelectDescription:
+      'Hold while clicking a snippet to add it to the selection or take it out. Together with the range key, it adds the whole range.',
+    clickKey: 'Click',
+    recordingModifiers: 'Hold the keys…',
     conflict: 'Shortcut conflicts with “{{title}}”',
     saveProject: 'Save project',
     saveProjectDescription: 'Save the current project now',
@@ -351,6 +359,9 @@ export const en: LocaleShape = {
     gestureDragTitle: 'Long press, then drag',
     gestureDragDescription:
       'Without lifting your finger, drag the snippet to reorder it. Drop it on a Parallel snippet to put it inside.',
+    gestureSwipeTitle: 'Swipe sideways',
+    gestureSwipeDescription:
+      'Swipe a snippet left or right to start selecting several. Swipe another snippet to add everything in between, or a selected one to take it out. Taps then toggle snippets, and Done leaves selecting.',
     welcomeTitle: 'Welcome to MySekaiStoryteller',
     welcomeDescription:
       'A fan story editor made for Project SEKAI.<br />Let’s take a minute to look around.',
@@ -401,6 +412,7 @@ export const en: LocaleShape = {
     emptyStory: 'No snippets in this scene',
     previewFromHere: 'Preview from here',
     copySnippet: 'Duplicate snippet',
+    copySnippets: 'Duplicate snippets',
     richTextToolbar: 'Text formatting',
     richTextColor: 'Text color',
     richTextSize: 'Text size',
@@ -426,6 +438,12 @@ export const en: LocaleShape = {
     moveIntoParallel: 'Move into Parallel above',
     moveOutParallel: 'Move out of Parallel',
     deleteSnippet: 'Delete snippet',
+    deleteSnippets: 'Delete snippets',
+    exitMultiSelect: 'Done',
+    clearSelection: 'Clear selection',
+    snippetsSelected: '{{count}} selected',
+    multiSelectInspectorDetail:
+      'Move, duplicate or delete them together. Select a single snippet to edit its fields.',
     dragHint: 'Drag to reorder or nest snippets',
     dragDisabledHint: 'Clear search to drag snippets',
     dragHandle: 'Drag snippet',
@@ -575,6 +593,10 @@ export const en: LocaleShape = {
     deleteSnippetTitle: 'Delete {{type}}?',
     deleteSnippetNested: 'This also deletes {{count}} nested snippets.',
     deleteSnippetSingle: 'This removes the snippet from the current story.',
+    deleteSnippetsTitle: 'Delete {{count}} snippets?',
+    deleteSnippetsBody: 'This removes the selected snippets from the current story.',
+    deleteSnippetsNestedBody:
+      'This removes the selected snippets and {{nested}} nested snippets from the current story.',
     autosaveFailed: 'Autosave failed',
     projectSwitchSaveFailed:
       'Changes could not be saved before switching to “{{name}}”. Retry, discard them, or cancel.',

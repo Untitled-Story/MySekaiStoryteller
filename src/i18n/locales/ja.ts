@@ -245,6 +245,14 @@ export const ja: typeof en = {
     player: 'プレイヤー',
     recording: '入力待ち…',
     resetShortcut: '既定のショートカットに戻す',
+    rangeSelect: '範囲を選択',
+    rangeSelectDescription:
+      '押したままスニペットをクリックすると、最後に選んだスニペットとの間をすべて選択します。',
+    toggleSelect: '選択の追加・解除',
+    toggleSelectDescription:
+      '押したままスニペットをクリックすると、選択に追加または解除します。範囲選択のキーと一緒に押すと、範囲ごと追加します。',
+    clickKey: 'クリック',
+    recordingModifiers: 'キーを押し続けてください…',
     conflict: '「{{title}}」のショートカットと競合しています',
     saveProject: 'プロジェクトを保存',
     saveProjectDescription: '現在のプロジェクトをすぐに保存します',
@@ -347,6 +355,9 @@ export const ja: typeof en = {
     gestureDragTitle: '長押ししてドラッグ',
     gestureDragDescription:
       '指を離さずにドラッグすると並べ替えられます。Parallelスニペットの上にドロップすると、その中に入れられます。',
+    gestureSwipeTitle: '横にスワイプ',
+    gestureSwipeDescription:
+      'スニペットを左右どちらかにスワイプすると、複数選択を始められます。ほかのスニペットをスワイプすると間をまとめて追加し、選択済みのものをスワイプすると解除します。以降はタップで切り替え、「完了」で終了します。',
     welcomeTitle: 'MySekaiStorytellerへようこそ',
     welcomeDescription:
       '「プロジェクトセカイ」向けのファンストーリーエディターです。<br />少しだけ機能を見てみましょう。',
@@ -396,6 +407,7 @@ export const ja: typeof en = {
     emptyStory: 'スニペットがありません',
     previewFromHere: 'ここからプレビュー',
     copySnippet: 'スニペットを複製',
+    copySnippets: 'スニペットをまとめて複製',
     richTextToolbar: '文字の書式',
     richTextColor: '文字色',
     richTextSize: '文字サイズ',
@@ -421,6 +433,12 @@ export const ja: typeof en = {
     moveIntoParallel: '上のParallelへ移動',
     moveOutParallel: 'Parallelの外へ移動',
     deleteSnippet: 'スニペットを削除',
+    deleteSnippets: 'スニペットをまとめて削除',
+    exitMultiSelect: '完了',
+    clearSelection: '選択を解除',
+    snippetsSelected: '{{count}} 個を選択中',
+    multiSelectInspectorDetail:
+      '選択したスニペットをまとめて移動・複製・削除できます。プロパティを編集するには 1 つだけ選択してください。',
     dragHint: 'ドラッグしてスニペットの順序や階層を変更',
     dragDisabledHint: '検索を解除するとドラッグできます',
     dragHandle: 'ドラッグしてスニペットを移動',
@@ -570,6 +588,10 @@ export const ja: typeof en = {
     deleteSnippetTitle: '{{type}}を削除しますか？',
     deleteSnippetNested: '{{count}}個の子スニペットも削除されます。',
     deleteSnippetSingle: '現在のストーリーからこのスニペットを削除します。',
+    deleteSnippetsTitle: '{{count}} 個のスニペットを削除しますか？',
+    deleteSnippetsBody: '選択したスニペットを現在のストーリーから削除します。',
+    deleteSnippetsNestedBody:
+      '選択したスニペットと {{nested}} 個の入れ子スニペットを現在のストーリーから削除します。',
     autosaveFailed: '自動保存に失敗しました',
     projectSwitchSaveFailed:
       '「{{name}}」へ切り替える前に変更を保存できませんでした。再試行、破棄、またはキャンセルしてください。',

@@ -1,10 +1,11 @@
-import type { ShortcutBinding, ShortcutSettings } from './types'
+import type { ClickModifierBinding, ShortcutBinding, ShortcutSettings } from './types'
 
 export const DEFAULT_SHORTCUTS: ShortcutSettings = {
   editor: {
     save: createShortcutBinding('s', true),
     undo: createShortcutBinding('z', true),
-    redo: createShortcutBinding('z', true, true)
+    redo: createShortcutBinding('z', true, true),
+    rangeSelect: createClickModifierBinding({ shift: true })
   },
   player: {
     reload: createShortcutBinding('r', true),
@@ -19,7 +20,8 @@ export function defaultShortcutSettings(): ShortcutSettings {
     editor: {
       save: { ...DEFAULT_SHORTCUTS.editor.save },
       undo: { ...DEFAULT_SHORTCUTS.editor.undo },
-      redo: { ...DEFAULT_SHORTCUTS.editor.redo }
+      redo: { ...DEFAULT_SHORTCUTS.editor.redo },
+      rangeSelect: { ...DEFAULT_SHORTCUTS.editor.rangeSelect }
     },
     player: {
       reload: { ...DEFAULT_SHORTCUTS.player.reload },
@@ -35,7 +37,11 @@ export function normalizeShortcutSettings(value?: ShortcutSettings): ShortcutSet
     editor: {
       save: normalizeShortcutBinding(value?.editor?.save, DEFAULT_SHORTCUTS.editor.save),
       undo: normalizeShortcutBinding(value?.editor?.undo, DEFAULT_SHORTCUTS.editor.undo),
-      redo: normalizeShortcutBinding(value?.editor?.redo, DEFAULT_SHORTCUTS.editor.redo)
+      redo: normalizeShortcutBinding(value?.editor?.redo, DEFAULT_SHORTCUTS.editor.redo),
+      rangeSelect: normalizeClickModifierBinding(
+        value?.editor?.rangeSelect,
+        DEFAULT_SHORTCUTS.editor.rangeSelect
+      )
     },
     player: {
       reload: normalizeShortcutBinding(value?.player?.reload, DEFAULT_SHORTCUTS.player.reload),
@@ -105,6 +111,104 @@ export function shortcutBindingsEqual(left: ShortcutBinding, right: ShortcutBind
   )
 }
 
+/**
+ * Adding to or removing from a selection with the click. It is not configurable: it is the same
+ * modifier every file manager uses, Ctrl on Windows and Linux and ⌘ on macOS.
+ */
+export type ModifierState = Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>
+
+export const TOGGLE_SELECT_MODIFIER: ClickModifierBinding = {
+  primary: true,
+  control: false,
+  meta: false,
+  alt: false,
+  shift: false
+}
+
+/** The modifier keys held in a mouse or keyboard event. */
+export function clickModifiersFromEvent(event: ModifierState): ClickModifierBinding {
+  return {
+    primary: false,
+    control: event.ctrlKey,
+    meta: event.metaKey,
+    alt: event.altKey,
+    shift: event.shiftKey
+  }
+}
+
+export function hasClickModifier(binding: ClickModifierBinding): boolean {
+  return binding.primary || binding.control || binding.meta || binding.alt || binding.shift
+}
+
+/** Whether exactly the keys of the binding are held. */
+export function matchesClickModifiers(
+  event: ModifierState,
+  binding: ClickModifierBinding
+): boolean {
+  return (
+    hasClickModifier(binding) &&
+    shortcutModifiersMatch(binding, event.ctrlKey, event.metaKey) &&
+    event.altKey === binding.alt &&
+    event.shiftKey === binding.shift
+  )
+}
+
+/** Whether some combination of held keys would match both bindings. */
+export function clickModifierBindingsConflict(
+  left: ClickModifierBinding,
+  right: ClickModifierBinding
+): boolean {
+  if (left.alt !== right.alt || left.shift !== right.shift) return false
+
+  return [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true]
+  ].some(
+    ([control, meta]: readonly boolean[]): boolean =>
+      hasClickModifier(left) &&
+      hasClickModifier(right) &&
+      shortcutModifiersMatch(left, control, meta) &&
+      shortcutModifiersMatch(right, control, meta)
+  )
+}
+
+export function clickModifierBindingsEqual(
+  left: ClickModifierBinding,
+  right: ClickModifierBinding
+): boolean {
+  return (
+    left.primary === right.primary &&
+    left.control === right.control &&
+    left.meta === right.meta &&
+    left.alt === right.alt &&
+    left.shift === right.shift
+  )
+}
+
+/** The keys of the binding, without the click itself. */
+export function clickModifierLabels(binding: ClickModifierBinding): readonly string[] {
+  const labels: string[] = []
+  if (binding.primary) labels.push('Ctrl / ⌘')
+  if (binding.control) labels.push('Ctrl')
+  if (binding.meta) labels.push('⌘')
+  if (binding.alt) labels.push('Alt')
+  if (binding.shift) labels.push('Shift')
+  return labels
+}
+
+/** The keys that must be held for a click to select a range and keep the earlier selection. */
+export function extendClickModifiers(range: ClickModifierBinding): ClickModifierBinding {
+  return {
+    primary: true,
+    control: range.control,
+    meta: range.meta,
+    alt: range.alt,
+    shift: range.shift
+  }
+}
+
 export function shortcutBindingLabels(binding: ShortcutBinding): readonly string[] {
   const labels: string[] = []
   if (binding.primary) labels.push('Ctrl / ⌘')
@@ -122,6 +226,26 @@ function createShortcutBinding(
   shift: boolean = false
 ): ShortcutBinding {
   return { key, primary, control: false, meta: false, alt: false, shift }
+}
+
+function createClickModifierBinding(keys: Partial<ClickModifierBinding>): ClickModifierBinding {
+  return { primary: false, control: false, meta: false, alt: false, shift: false, ...keys }
+}
+
+function normalizeClickModifierBinding(
+  value: ClickModifierBinding | undefined,
+  fallback: ClickModifierBinding
+): ClickModifierBinding {
+  if (!value || typeof value !== 'object') return { ...fallback }
+  const binding: ClickModifierBinding = {
+    primary: value.primary === true,
+    control: value.control === true,
+    meta: value.meta === true,
+    alt: value.alt === true,
+    shift: value.shift === true
+  }
+  // Nothing held would turn every plain click into a range selection.
+  return hasClickModifier(binding) ? binding : { ...fallback }
 }
 
 function normalizeShortcutBinding(
@@ -157,7 +281,7 @@ function isModifierKey(key: string): boolean {
 }
 
 function shortcutModifiersMatch(
-  binding: ShortcutBinding,
+  binding: Pick<ShortcutBinding, 'primary' | 'control' | 'meta'>,
   control: boolean,
   meta: boolean
 ): boolean {

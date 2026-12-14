@@ -1,4 +1,4 @@
-import type { ChangeEvent, JSX, MouseEvent as ReactMouseEvent } from 'react'
+import type { ChangeEvent, JSX, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/ui/Input'
 import { Switch } from '@/components/ui/Switch'
@@ -7,6 +7,7 @@ import { useSettings } from '@/settings/useSettings'
 import type { SettingsHook } from '@/settings/useSettingsState'
 import type {
   AppLanguage,
+  ClickModifierBinding,
   PlaybackFontSettings,
   ShortcutBinding,
   ShortcutSettings
@@ -17,11 +18,17 @@ import {
   type DataFontInfo
 } from '@/settings/fonts'
 import {
+  clickModifierBindingsConflict,
+  clickModifierBindingsEqual,
+  clickModifierLabels,
+  clickModifiersFromEvent,
   DEFAULT_SHORTCUTS,
+  hasClickModifier,
   shortcutBindingFromEvent,
   shortcutBindingLabels,
   shortcutBindingsConflict,
-  shortcutBindingsEqual
+  shortcutBindingsEqual,
+  TOGGLE_SELECT_MODIFIER
 } from '@/settings/shortcuts'
 import { useUpdates } from '@/windows/main/hooks/useUpdates'
 import { SettingRow } from '@/windows/main/components/SettingRow'
@@ -80,6 +87,9 @@ export default function SettingsPage(): JSX.Element {
   const [dataFonts, setDataFonts] = useState<DataFontInfo[]>([])
   const [logPath, setLogPath] = useState<string>(() => t('settings.logDefault'))
   const [shortcutConflict, setShortcutConflict] = useState<ShortcutConflict | null>(null)
+  const [recordingRangeSelect, setRecordingRangeSelect] = useState<boolean>(false)
+  const [heldModifiers, setHeldModifiers] = useState<ClickModifierBinding | null>(null)
+  const [rangeSelectError, setRangeSelectError] = useState<string | null>(null)
   const [recordingShortcutId, setRecordingShortcutId] = useState<ShortcutCommandId | null>(null)
   const [diagnosticExportStatus, setDiagnosticExportStatus] =
     useState<DiagnosticExportStatus>('idle')
@@ -249,7 +259,35 @@ export default function SettingsPage(): JSX.Element {
 
   function handleRecordingShortcutIdChange(id: ShortcutCommandId | null): void {
     setShortcutConflict(null)
+    setRecordingRangeSelect(false)
     setRecordingShortcutId(id)
+  }
+
+  const handleRangeSelectChange = useCallback(
+    (binding: ClickModifierBinding): boolean => {
+      if (clickModifierBindingsConflict(binding, TOGGLE_SELECT_MODIFIER)) {
+        setRangeSelectError(t('settings.conflict', { title: t('settings.toggleSelect') }))
+        return false
+      }
+
+      setRangeSelectError(null)
+      setShortcuts({ ...shortcuts, editor: { ...shortcuts.editor, rangeSelect: binding } })
+      return true
+    },
+    [setShortcuts, shortcuts, t]
+  )
+
+  function handleRangeSelectRecordingChange(recording: boolean): void {
+    setRangeSelectError(null)
+    setHeldModifiers(null)
+    setShortcutConflict(null)
+    setRecordingShortcutId(null)
+    setRecordingRangeSelect(recording)
+  }
+
+  function handleRangeSelectReset(): void {
+    handleRangeSelectRecordingChange(false)
+    handleRangeSelectChange(DEFAULT_SHORTCUTS.editor.rangeSelect)
   }
 
   useEffect((): (() => void) | undefined => {
@@ -271,6 +309,55 @@ export default function SettingsPage(): JSX.Element {
     window.addEventListener('keydown', captureShortcut, true)
     return (): void => window.removeEventListener('keydown', captureShortcut, true)
   }, [handleShortcutChange, recordingShortcutId])
+
+  // The range key is only modifier keys, so it is recorded by holding them and letting go: the
+  // most keys held together are what is kept.
+  useEffect((): (() => void) | undefined => {
+    if (!recordingRangeSelect) return undefined
+
+    let held: ClickModifierBinding | null = null
+    const count = (binding: ClickModifierBinding): number => clickModifierLabels(binding).length
+
+    function stop(): void {
+      setHeldModifiers(null)
+      setRecordingRangeSelect(false)
+    }
+
+    function captureKeyDown(event: KeyboardEvent): void {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (event.key === 'Escape') {
+        stop()
+        return
+      }
+
+      const current: ClickModifierBinding = clickModifiersFromEvent(event)
+      if (hasClickModifier(current) && (held === null || count(current) >= count(held))) {
+        held = current
+        setHeldModifiers(current)
+      }
+    }
+
+    function captureKeyUp(event: KeyboardEvent): void {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (hasClickModifier(clickModifiersFromEvent(event)) || held === null) return
+
+      const chosen: ClickModifierBinding = held
+      held = null
+      setHeldModifiers(null)
+      if (handleRangeSelectChange(chosen)) setRecordingRangeSelect(false)
+    }
+
+    window.addEventListener('keydown', captureKeyDown, true)
+    window.addEventListener('keyup', captureKeyUp, true)
+    window.addEventListener('blur', stop)
+    return (): void => {
+      window.removeEventListener('keydown', captureKeyDown, true)
+      window.removeEventListener('keyup', captureKeyUp, true)
+      window.removeEventListener('blur', stop)
+    }
+  }, [handleRangeSelectChange, recordingRangeSelect])
 
   return (
     <div
@@ -691,7 +778,44 @@ export default function SettingsPage(): JSX.Element {
             recordingShortcutId={recordingShortcutId}
             onRecordingShortcutIdChange={handleRecordingShortcutIdChange}
             onReset={handleShortcutReset}
-          />
+          >
+            <SettingRow
+              title={t('settings.rangeSelect')}
+              description={t('settings.rangeSelectDescription')}
+            >
+              <ShortcutBindingEditor
+                labels={[
+                  ...clickModifierLabels(shortcuts.editor.rangeSelect),
+                  t('settings.clickKey')
+                ]}
+                isDefault={clickModifierBindingsEqual(
+                  shortcuts.editor.rangeSelect,
+                  DEFAULT_SHORTCUTS.editor.rangeSelect
+                )}
+                error={rangeSelectError}
+                recording={recordingRangeSelect}
+                recordingLabels={
+                  heldModifiers
+                    ? [...clickModifierLabels(heldModifiers), t('settings.clickKey')]
+                    : null
+                }
+                recordingHint={t('settings.recordingModifiers')}
+                onRecordingChange={handleRangeSelectRecordingChange}
+                onReset={handleRangeSelectReset}
+              />
+            </SettingRow>
+            <SettingRow
+              title={t('settings.toggleSelect')}
+              description={t('settings.toggleSelectDescription')}
+            >
+              {/* Right padding of a reset button and its gap, so the keys line up with the rows above. */}
+              <div className="flex h-8 items-center md:pr-9.5">
+                <ShortcutKeys
+                  labels={[...clickModifierLabels(TOGGLE_SELECT_MODIFIER), t('settings.clickKey')]}
+                />
+              </div>
+            </SettingRow>
+          </ShortcutGroup>
           <ShortcutGroup
             title={t('settings.player')}
             commands={PLAYER_SHORTCUT_COMMANDS}
@@ -881,7 +1005,8 @@ function ShortcutGroup({
   conflict,
   recordingShortcutId,
   onRecordingShortcutIdChange,
-  onReset
+  onReset,
+  children
 }: {
   title: string
   commands: readonly ShortcutCommandDefinition[]
@@ -890,6 +1015,8 @@ function ShortcutGroup({
   recordingShortcutId: ShortcutCommandId | null
   onRecordingShortcutIdChange: (id: ShortcutCommandId | null) => void
   onReset: (id: ShortcutCommandId) => void
+  /** Rows that follow the commands. */
+  children?: ReactNode
 }): JSX.Element {
   const { t } = useTranslation()
   return (
@@ -908,7 +1035,7 @@ function ShortcutGroup({
               description={t(command.descriptionKey)}
             >
               <ShortcutBindingEditor
-                binding={binding}
+                labels={shortcutBindingLabels(binding)}
                 isDefault={shortcutBindingsEqual(binding, defaultBinding)}
                 error={conflict?.id === command.id ? conflict.message : null}
                 recording={recordingShortcutId === command.id}
@@ -920,23 +1047,31 @@ function ShortcutGroup({
             </SettingRow>
           )
         })}
+        {children}
       </div>
     </div>
   )
 }
 
 function ShortcutBindingEditor({
-  binding,
+  labels,
   isDefault,
   error,
   recording,
+  recordingLabels = null,
+  recordingHint,
   onRecordingChange,
   onReset
 }: {
-  binding: ShortcutBinding
+  /** The keys shown while the binding is not being recorded. */
+  labels: readonly string[]
   isDefault: boolean
   error: string | null
   recording: boolean
+  /** The keys held so far while recording, when there are any. */
+  recordingLabels?: readonly string[] | null
+  /** What to show while recording and nothing is held. Defaults to the shared recording text. */
+  recordingHint?: string
   onRecordingChange: (recording: boolean) => void
   onReset: () => void
 }): JSX.Element {
@@ -953,9 +1088,15 @@ function ShortcutBindingEditor({
           onClick={(): void => onRecordingChange(!recording)}
         >
           {recording ? (
-            <span className="text-xs text-muted-foreground">{t('settings.recording')}</span>
+            recordingLabels ? (
+              <ShortcutKeys labels={recordingLabels} />
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                {recordingHint ?? t('settings.recording')}
+              </span>
+            )
           ) : (
-            <ShortcutKeys binding={binding} />
+            <ShortcutKeys labels={labels} />
           )}
         </Button>
         <Button
@@ -977,18 +1118,15 @@ function ShortcutBindingEditor({
   )
 }
 
-function ShortcutKeys({ binding }: { binding: ShortcutBinding }): JSX.Element {
+function ShortcutKeys({ labels }: { labels: readonly string[] }): JSX.Element {
   return (
-    <span
-      className="flex items-center gap-1"
-      aria-label={shortcutBindingLabels(binding).join(' + ')}
-    >
-      {shortcutBindingLabels(binding).map(
+    <span className="flex items-center gap-1" aria-label={labels.join(' + ')}>
+      {labels.map(
         (key: string): JSX.Element => (
           <kbd
             key={key}
             aria-hidden="true"
-            className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted/55 px-1 font-mono text-[10px] font-medium text-foreground shadow-[0_1px_0_0_var(--border)]"
+            className="inline-flex h-5 min-w-5 items-center justify-center rounded border whitespace-nowrap border-border bg-muted/55 px-1 font-mono text-[10px] font-medium text-foreground shadow-[0_1px_0_0_var(--border)]"
           >
             {key}
           </kbd>

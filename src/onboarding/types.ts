@@ -9,7 +9,7 @@ export type TourId = 'main' | 'editor' | 'gesture'
 export const TOUR_VERSIONS: Readonly<Record<TourId, number>> = {
   main: 2,
   editor: 1,
-  gesture: 1
+  gesture: 2
 }
 
 export type OnboardingSettings = {

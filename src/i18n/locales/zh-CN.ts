@@ -233,6 +233,13 @@ export const zhCN = {
     player: '播放器',
     recording: '按下快捷键…',
     resetShortcut: '恢复默认快捷键',
+    rangeSelect: '选择范围',
+    rangeSelectDescription: '按住后点击片段，选中它与上次所选片段之间的全部内容。',
+    toggleSelect: '增减选中',
+    toggleSelectDescription:
+      '按住后点击片段，可单独加入或取消选中；与“选择范围”键一起按住，则追加整个范围。',
+    clickKey: '点击',
+    recordingModifiers: '按住按键…',
     conflict: '与“{{title}}”的快捷键冲突',
     saveProject: '保存项目',
     saveProjectDescription: '立即保存当前项目',
@@ -326,6 +333,9 @@ export const zhCN = {
     gestureDragTitle: '长按后拖动',
     gestureDragDescription:
       '手指不要抬起，直接拖动就能调整顺序；拖到“并行”片段上，就能放进它里面。',
+    gestureSwipeTitle: '左右滑动',
+    gestureSwipeDescription:
+      '向左或向右滑动片段即可开始多选。再滑动另一个片段会加入两者之间的全部片段，滑动已选中的片段则取消选中。此后点按可逐个切换，点“完成”结束多选。',
     welcomeTitle: '欢迎来到 MySekaiStoryteller',
     welcomeDescription:
       '这是一个专为《Project SEKAI》打造的同人故事编辑器。<br />花一分钟，我们一起熟悉一下吧。',
@@ -375,6 +385,7 @@ export const zhCN = {
     emptyStory: '当前场景没有片段',
     previewFromHere: '从此处预览',
     copySnippet: '复制片段',
+    copySnippets: '复制多个片段',
     richTextToolbar: '文字格式',
     richTextColor: '文字颜色',
     richTextSize: '文字大小',
@@ -400,6 +411,11 @@ export const zhCN = {
     moveIntoParallel: '移入上方 Parallel',
     moveOutParallel: '移出 Parallel',
     deleteSnippet: '删除片段',
+    deleteSnippets: '删除多个片段',
+    exitMultiSelect: '完成',
+    clearSelection: '取消选择',
+    snippetsSelected: '已选 {{count}} 项',
+    multiSelectInspectorDetail: '可批量移动、复制或删除所选片段。编辑属性时请只选中一个片段。',
     dragHint: '拖拽以调整片段顺序或层级',
     dragDisabledHint: '清除搜索后可拖拽片段',
     dragHandle: '拖拽调整片段',
@@ -546,6 +562,9 @@ export const zhCN = {
     deleteSnippetTitle: '删除 {{type}}？',
     deleteSnippetNested: '这会同时删除 {{count}} 个嵌套片段。',
     deleteSnippetSingle: '这会从当前故事中移除该片段。',
+    deleteSnippetsTitle: '删除 {{count}} 个片段？',
+    deleteSnippetsBody: '这会从当前故事中移除所选片段。',
+    deleteSnippetsNestedBody: '这会从当前故事中移除所选片段及 {{nested}} 个嵌套片段。',
     autosaveFailed: '自动保存失败',
     projectSwitchSaveFailed:
       '切换到「{{name}}」前无法保存当前修改。可以重试、放弃修改，或取消切换。',

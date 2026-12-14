@@ -62,6 +62,15 @@ export function GestureProductTour({
           side: 'bottom',
           align: 'center'
         }
+      },
+      {
+        element: '[data-tour="editor-story-first-row"]',
+        popover: {
+          title: t('onboarding.gestureSwipeTitle'),
+          description: t('onboarding.gestureSwipeDescription'),
+          side: 'bottom',
+          align: 'center'
+        }
       }
     ],
     [t]

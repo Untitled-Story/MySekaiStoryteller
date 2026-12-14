@@ -240,36 +240,115 @@ export function duplicateSnippetSubtree(
   }
 }
 
-export function removeSnippetSubtree(story: EditorStory, selectedId: string): EditorStory {
+export type DuplicateSnippetsResult = {
+  story: EditorStory
+  duplicatedIds: readonly string[]
+}
+
+/**
+ * Copies the selection as blocks. In every list the copies of its selected snippets form one run
+ * right after the last of them, in the same order, so duplicating b and c of a b c d gives
+ * a b c b' c' d. The copies share one effect id mapping, so a copied RemoveEffect removes the copied
+ * ApplyEffect and not the original.
+ */
+export function duplicateSnippetSubtrees(
+  story: EditorStory,
+  selectedIds: readonly string[]
+): DuplicateSnippetsResult | null {
+  const roots: readonly EditorNode[] = normalizeSnippetRoots(story, selectedIds)
+  if (roots.length === 0) return null
+
+  // Cloned in document order, so an ApplyEffect is copied before the RemoveEffect that refers to it.
+  const effectIds: Map<string, string> = new Map()
+  const copies: Map<string, EditorNode> = new Map()
+  for (const root of roots) copies.set(root.id, cloneNodeWithNewIds(root, effectIds))
+
+  const groups: Map<string | null, EditorNode[]> = new Map()
+  for (const root of roots) {
+    const parentId: string | null = findParentId(story.snippets, root.id)
+    groups.set(parentId, [...(groups.get(parentId) ?? []), root])
+  }
+
+  let snippets: EditorNode[] = story.snippets
+  for (const [parentId, group] of groups) {
+    let afterId: string = group[group.length - 1].id
+    for (const root of group) {
+      const copy: EditorNode = copies.get(root.id) as EditorNode
+      snippets = insertIntoList(snippets, parentId, afterId, copy)
+      afterId = copy.id
+    }
+  }
+
   return {
-    ...story,
-    snippets: removeFromList(story.snippets, selectedId)
+    story: { ...story, snippets },
+    duplicatedIds: roots.map((root: EditorNode): string => (copies.get(root.id) as EditorNode).id)
   }
 }
 
 /**
- * Picks the snippet to select once `removedId` has been removed from `story`. A selection outside
- * the removed subtree stays where it is. Otherwise it moves to whatever takes the removed
- * snippet's place: the next sibling, else the previous sibling, else the parent.
+ * The roots of a selection: the selected snippets that do not sit inside another selected snippet,
+ * in document order. Moving, copying or removing a root already covers everything inside it.
+ */
+export function normalizeSnippetRoots(
+  story: EditorStory,
+  selectedIds: readonly string[]
+): EditorNode[] {
+  const selected: Set<string> = new Set(selectedIds)
+  const roots: EditorNode[] = []
+
+  function visit(nodes: readonly EditorNode[], ancestorSelected: boolean): void {
+    for (const node of nodes) {
+      const isSelected: boolean = selected.has(node.id)
+      if (isSelected && !ancestorSelected) roots.push(node)
+      if (node.type === 'Parallel') visit(node.snippets, ancestorSelected || isSelected)
+    }
+  }
+
+  visit(story.snippets, false)
+  return roots
+}
+
+export function removeSnippetSubtrees(
+  story: EditorStory,
+  selectedIds: readonly string[]
+): EditorStory {
+  const roots: readonly EditorNode[] = normalizeSnippetRoots(story, selectedIds)
+  if (roots.length === 0) return story
+
+  const rootIds: Set<string> = new Set(roots.map((root: EditorNode): string => root.id))
+  return { ...story, snippets: removeFromList(story.snippets, rootIds) }
+}
+
+/**
+ * Picks the snippet to select once `removedIds` have been removed from `story`. A selection outside
+ * the removed snippets stays where it is. Otherwise it moves to whatever takes the place of the
+ * removed snippet that held it: the next sibling that survives, else the previous one, else the
+ * parent.
  */
 export function selectionAfterRemoval(
   story: EditorStory,
-  removedId: string,
+  removedIds: readonly string[],
   selectedId: string | null
 ): string | null {
   if (!selectedId) return null
 
-  const removed: EditorNode | null = findNodeInList(story.snippets, removedId)
-  if (!removed || !subtreeContains(removed, selectedId)) return selectedId
+  const roots: readonly EditorNode[] = normalizeSnippetRoots(story, removedIds)
+  const holder: EditorNode | undefined = roots.find((root: EditorNode): boolean =>
+    subtreeContains(root, selectedId)
+  )
+  if (!holder) return selectedId
 
-  const siblings: readonly EditorNode[] | null = findSiblingList(story.snippets, removedId)
+  const removed: Set<string> = new Set(roots.map((root: EditorNode): string => root.id))
+  const siblings: readonly EditorNode[] | null = findSiblingList(story.snippets, holder.id)
   if (siblings) {
-    const index: number = siblings.findIndex((node: EditorNode): boolean => node.id === removedId)
-    const neighbor: EditorNode | undefined = siblings[index + 1] ?? siblings[index - 1]
+    const index: number = siblings.findIndex((node: EditorNode): boolean => node.id === holder.id)
+    const survives = (node: EditorNode): boolean => !removed.has(node.id)
+    const neighbor: EditorNode | undefined =
+      siblings.slice(index + 1).find(survives) ?? siblings.slice(0, index).reverse().find(survives)
     if (neighbor) return neighbor.id
   }
 
-  return findParentId(story.snippets, removedId)
+  return findParentId(story.snippets, holder.id)
 }
 
 export function updateSnippet(
@@ -483,14 +562,14 @@ function insertAfter(
   return [...nodes.slice(0, index + 1), inserted, ...nodes.slice(index + 1)]
 }
 
-function removeFromList(nodes: readonly EditorNode[], selectedId: string): EditorNode[] {
+function removeFromList(
+  nodes: readonly EditorNode[],
+  removedIds: ReadonlySet<string>
+): EditorNode[] {
   return nodes.reduce((next: EditorNode[], node: EditorNode): EditorNode[] => {
-    if (node.id === selectedId) return next
+    if (removedIds.has(node.id)) return next
     if (node.type === 'Parallel') {
-      next.push({
-        ...node,
-        snippets: removeFromList(node.snippets, selectedId)
-      })
+      next.push({ ...node, snippets: removeFromList(node.snippets, removedIds) })
       return next
     }
 
