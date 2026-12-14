@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { ArrowUpCircle, X } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { useTranslation } from 'react-i18next'
@@ -8,11 +8,14 @@ import { cn } from '@/lib/style'
 import { useUpdates } from '@/windows/main/hooks/useUpdates'
 
 const EXIT_DURATION_MS: number = 200
+const TOAST_GAP_PX: number = 12
 
 export function UpdateNotice(): JSX.Element | null {
   const { t } = useTranslation()
   const { update, noticeVisible, dismissNotice, skipUpdate } = useUpdates()
   const [mounted, setMounted] = useState<boolean>(noticeVisible)
+  const noticeRef = useRef<HTMLDivElement>(null)
+  const shown: boolean = noticeVisible && update !== null
 
   useEffect((): (() => void) | void => {
     if (noticeVisible) {
@@ -22,6 +25,23 @@ export function UpdateNotice(): JSX.Element | null {
     const timer: number = window.setTimeout((): void => setMounted(false), EXIT_DURATION_MS)
     return (): void => window.clearTimeout(timer)
   }, [noticeVisible])
+
+  // Toasts share this corner, so tell them how far to move up while the notice is on screen.
+  useEffect((): (() => void) | void => {
+    const element: HTMLDivElement | null = noticeRef.current
+    if (!shown || !element) return
+    const root: HTMLElement = document.documentElement
+    const publish = (): void => {
+      root.style.setProperty('--update-notice-offset', `${element.offsetHeight + TOAST_GAP_PX}px`)
+    }
+    publish()
+    const observer: ResizeObserver = new ResizeObserver(publish)
+    observer.observe(element)
+    return (): void => {
+      observer.disconnect()
+      root.style.removeProperty('--update-notice-offset')
+    }
+  }, [shown, mounted])
 
   if (!mounted || !update) return null
 
@@ -36,6 +56,7 @@ export function UpdateNotice(): JSX.Element | null {
 
   return (
     <div
+      ref={noticeRef}
       role="status"
       data-state={noticeVisible ? 'open' : 'closed'}
       className={cn(
