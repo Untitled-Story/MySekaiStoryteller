@@ -408,7 +408,8 @@ export default function App({
         models: preloadedModels,
         effects: effectLibrary,
         fontFamily,
-        idleFloat: currentStoryInput.settings?.playback?.idleFloat ?? false
+        idleFloat: currentStoryInput.settings?.playback?.idleFloat ?? false,
+        textLipSync: currentStoryInput.settings?.playback?.textLipSync ?? true
       })
       // The runtime owns the library from here on.
       effectLibrary = null

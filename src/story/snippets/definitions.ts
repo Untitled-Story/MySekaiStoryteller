@@ -286,13 +286,20 @@ export const builtinSnippetDefinitions = [
         assetKind: 'models',
         optional: true
       },
-      { kind: 'asset', path: ['data', 'voice'], label: '语音', assetKind: 'voices', optional: true }
+      {
+        kind: 'asset',
+        path: ['data', 'voice'],
+        label: '语音',
+        assetKind: 'voices',
+        optional: true
+      },
+      { kind: 'boolean', path: ['data', 'lipSync'], label: '口型同步' }
     ],
     create: (id: string): SnippetData => ({
       id,
       type: 'Talk',
       delay: 0,
-      data: { speaker: '', content: '', model: undefined, voice: undefined }
+      data: { speaker: '', content: '', model: undefined, voice: undefined, lipSync: true }
     }),
     summary: (snippet: SnippetData): string =>
       snippet.type === 'Talk'

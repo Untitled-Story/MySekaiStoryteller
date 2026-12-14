@@ -234,6 +234,8 @@ export const en: LocaleShape = {
     idleFloat: 'Float static portraits',
     idleFloatDescription:
       'Gently moves static portraits up and down so they do not stand perfectly still.',
+    textLipSync: 'Lip-sync lines without voice',
+    textLipSyncDescription: 'Moves a model’s mouth along with its lines when they have no voice.',
     fontDescription:
       'Font used for playback text. Put custom fonts in the data folder’s fonts directory.',
     defaultFont: 'Default font',
@@ -715,6 +717,7 @@ export const en: LocaleShape = {
     text: 'Text',
     linkedModel: 'Linked model',
     voice: 'Voice',
+    lipSync: 'Lip sync',
     motion: 'Motion',
     facial: 'Expression',
     parameterAnimation: 'Parameter animation',

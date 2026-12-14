@@ -224,7 +224,8 @@ export function EditorPreview({
           models: preloadedModels,
           effects: effectLibrary,
           fontFamily,
-          idleFloat: input.settings?.playback?.idleFloat ?? false
+          idleFloat: input.settings?.playback?.idleFloat ?? false,
+          textLipSync: input.settings?.playback?.textLipSync ?? true
         })
         // The runtime owns the library from here on.
         effectLibrary = null

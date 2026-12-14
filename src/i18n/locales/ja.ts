@@ -228,6 +228,8 @@ export const ja: typeof en = {
     font: 'フォント',
     idleFloat: '静止画立ち絵のゆらぎ',
     idleFloatDescription: '静止画の立ち絵をゆっくり上下に動かし、固まって見えないようにします。',
+    textLipSync: '音声なしのセリフの口パク',
+    textLipSyncDescription: 'セリフに音声がないとき、文字に合わせてキャラクターの口を動かします。',
     fontDescription:
       '再生テキストに使うフォントです。カスタムフォントはデータフォルダーのfontsに置いてください。',
     defaultFont: '既定のフォント',
@@ -711,6 +713,7 @@ export const ja: typeof en = {
     text: 'テキスト',
     linkedModel: '関連モデル',
     voice: '音声',
+    lipSync: '口パク',
     motion: 'モーション',
     facial: '表情',
     parameterAnimation: 'パラメーターアニメーション',

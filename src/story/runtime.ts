@@ -30,6 +30,7 @@ export type CreateStoryRuntimeOptions = {
   random?: () => number
   speakModel?: StorySpeakHandler
   idleFloat?: boolean
+  textLipSync?: boolean
 }
 
 export function createStoryRuntime({
@@ -45,7 +46,8 @@ export function createStoryRuntime({
   offlineMode = false,
   random,
   speakModel,
-  idleFloat
+  idleFloat,
+  textLipSync
 }: CreateStoryRuntimeOptions): StoryRuntime {
   const ownedVisualEffects: boolean = !visualEffects
   const resolvedVisualEffects: StoryVisualEffectRegistry =
@@ -73,7 +75,8 @@ export function createStoryRuntime({
     offlineMode,
     random,
     speakModel,
-    idleFloat
+    idleFloat,
+    textLipSync
   })
   if (ownedVisualEffects) {
     const trackedExtensionEffects = new Set<string>(

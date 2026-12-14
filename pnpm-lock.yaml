@@ -37,6 +37,9 @@ importers:
       mediabunny:
         specifier: ^1.66.0
         version: 1.66.0
+      pinyin-pro:
+        specifier: ^3.29.5
+        version: 3.29.5
       pixi-filters:
         specifier: 6.1.5
         version: 6.1.5(pixi.js@8.23.0)
@@ -3269,6 +3272,12 @@ packages:
       }
     engines: { node: '>=12' }
 
+  pinyin-pro@3.29.5:
+    resolution:
+      {
+        integrity: sha512-Fk5YoRmtdHqJWqAuzYVG/NzvzeCbaG+ZEwbY6Nbps3QAIrvQQEtcm49frcyCM8i2b5najnzPDtYqrHRYTTiuwQ==
+      }
+
   pixi-filters@6.1.5:
     resolution:
       {
@@ -6041,6 +6050,8 @@ snapshots:
   picocolors@1.1.1: {}
 
   picomatch@4.0.4: {}
+
+  pinyin-pro@3.29.5: {}
 
   pixi-filters@6.1.5(pixi.js@8.23.0):
     dependencies:

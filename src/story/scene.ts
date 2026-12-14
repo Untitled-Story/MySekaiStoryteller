@@ -52,6 +52,15 @@ import { createInitialStorySceneState } from './state'
 import type { StoryModelSceneState, StorySceneState } from './state'
 import { composeLive2DEyeMotion } from './composeLive2DEyeMotion'
 import { RichDialogueText } from './RichDialogueText'
+import { richTextPlainText } from './richTextMarkup'
+import { driveMouth } from './mouthLayer'
+import { startTextLipSync, type TextLipSync } from './textLipSync'
+import {
+  createAnalyserLevelReader,
+  startVoiceLipSync,
+  type VoiceLipSync,
+  type VoiceModelLike
+} from './voiceLipSync'
 
 export type CreateStorySceneOptions = {
   app: Application
@@ -66,6 +75,8 @@ export type CreateStorySceneOptions = {
   speakModel?: StorySpeakHandler
   /** Floats static portraits up and down. */
   idleFloat?: boolean
+  /** Moves a model's mouth along with a line that has no voice. */
+  textLipSync?: boolean
 }
 
 // Inside the presentation root: the fade covers the stage and the dialogue UI, and whole-screen effects are
@@ -169,6 +180,7 @@ type Live2DCoreModelLike = {
   getParameterValueById?: (id: unknown) => number
   setParamFloat?: (id: string, value: number, weight?: number) => unknown
   setParameterValueById?: (id: unknown, value: number, weight?: number) => unknown
+  addParameterValueById?: (id: unknown, value: number, weight?: number) => void
   getParameterCount?: () => number
   getParameterId?: (index: number) => unknown
   getParameterIndex?: (id: unknown) => number
@@ -198,8 +210,14 @@ type Live2DInternalModelLike = {
   readonly coreModel?: Live2DCoreModelLike
   readonly settings?: Live2DSettingsLike
   readonly eyeBlink?: Live2DEyeBlinkLike
+  /** The engine's own lip sync, which this story turns off. */
+  lipSync?: boolean
+  readonly motionManager?: VoiceModelLike['motionManager']
   extendParallelMotionManager?(managerCount: number): void
-  on?(event: 'beforeMotionUpdate' | 'afterMotionUpdate', listener: () => void): unknown
+  on?(
+    event: 'beforeMotionUpdate' | 'afterMotionUpdate' | 'beforeModelUpdate',
+    listener: () => void
+  ): unknown
 }
 
 type SpeakableSekaiLive2DModel = SekaiLive2DModel & {
@@ -224,7 +242,8 @@ export function createStoryScene({
   offlineMode = false,
   random,
   speakModel,
-  idleFloat = false
+  idleFloat = false,
+  textLipSync = true
 }: CreateStorySceneOptions): StorySceneApi {
   app.stage.sortableChildren = true
   const alphaFilterResolution: number = Math.max(1, app.renderer.resolution)
@@ -254,6 +273,10 @@ export function createStoryScene({
   let fadeColor: string | null = null
   let destroyed = false
   let fastForwarding = false
+  let stopTextLipSync: () => void = (): void => undefined
+  // Counts the lines that were shown, hidden or restored, so a line that waited for the dialogue box to open
+  // while another one took over does not start a mouth after that.
+  let dialogueEpoch: number = 0
   let layoutMode: LayoutModeData = LayoutModes.Normal
   let restoredState: StorySceneState | null = createInitialStorySceneState()
   const positionedModelKeys = new Set<string>()
@@ -331,6 +354,9 @@ export function createStoryScene({
     },
     invalidateState(): void {
       restoredState = null
+      // The run was cancelled: a mouth that is still moving belongs to a line that will not finish.
+      dialogueEpoch += 1
+      stopTextLipSync()
     },
     stepVisualEffects(deltaMs: number): void {
       visualEffectManager.stepMs(deltaMs)
@@ -340,6 +366,8 @@ export function createStoryScene({
       return visualEffectManager.waitUntilReady()
     },
     async restoreState(state: StorySceneState): Promise<void> {
+      dialogueEpoch += 1
+      stopTextLipSync()
       const previousFastForwarding: boolean = fastForwarding
       fastForwarding = true
 
@@ -441,10 +469,12 @@ export function createStoryScene({
         }
 
         if (!sameValue(previousState.dialogue, state.dialogue) && state.dialogue) {
+          // A restored line is shown as it was left, without being said again.
           await this.showDialogue({
             speaker: state.dialogue.speaker,
             content: state.dialogue.content,
-            modelKey: state.dialogue.modelKey ?? undefined
+            modelKey: state.dialogue.modelKey ?? undefined,
+            lipSync: false
           })
         } else if (previousState.dialogue && !state.dialogue && (dialogueUi || dialogueUiPromise)) {
           await this.hideDialogue()
@@ -600,6 +630,8 @@ export function createStoryScene({
     },
     async showDialogue(options: StoryDialogueOptions): Promise<void> {
       const ui: DialogueUiState = await getDialogueUi()
+      const epoch: number = ++dialogueEpoch
+      stopTextLipSync()
 
       resetDialogueUi(ui)
       setDialogueUiData(ui, options.speaker, options.content)
@@ -618,26 +650,55 @@ export function createStoryScene({
       const modelInstance: StoryModelInstance | null = options.modelKey
         ? getModel(options.modelKey)
         : null
+      const lipSync: boolean = options.lipSync ?? true
+      const internalModel: Live2DInternalModelLike | null =
+        modelInstance && isLive2DModel(modelInstance.model)
+          ? getInternalModel(modelInstance.model)
+          : null
       if (modelInstance && options.voiceKey) {
         const resolvedVoice: ResolvedAsset<VoiceAsset> = resolveVoiceUrl(options.voiceKey)
-        waits.push(
-          speakModel
-            ? speakModel({
-                model: modelInstance.model,
-                modelKey: modelInstance.key,
-                voiceKey: options.voiceKey,
-                voiceUrl: resolvedVoice.url
-              })
-            : speakLive2DModel(modelInstance.model, resolvedVoice.url)
+        // The mouth follows the voice. The export plays its voices itself, so it moves the mouth itself too.
+        let voiceLipSync: VoiceLipSync | undefined
+        if (internalModel && !speakModel) {
+          if (lipSync) {
+            voiceLipSync = startVoiceLipSync(
+              internalModel,
+              createAnalyserLevelReader(internalModel),
+              (): number => clock.elapsedTimeMs
+            )
+          } else {
+            driveMouth(internalModel, null)
+          }
+        }
+        const speaking: Promise<void> = speakModel
+          ? speakModel({
+              model: modelInstance.model,
+              modelKey: modelInstance.key,
+              voiceKey: options.voiceKey,
+              voiceUrl: resolvedVoice.url,
+              lipSync
+            })
+          : speakLive2DModel(modelInstance.model, resolvedVoice.url)
+        waits.push(speaking.finally((): void => voiceLipSync?.finish()))
+      } else if (textLipSync && lipSync && internalModel && epoch === dialogueEpoch) {
+        // Without a voice the model "says" the text, at its own pace, and the line lasts until it has been
+        // said, which is longer than it takes to type.
+        const textMouth: TextLipSync = startTextLipSync(
+          internalModel,
+          richTextPlainText(options.content),
+          (): number => clock.elapsedTimeMs
         )
+        stopTextLipSync = textMouth.stop
+        waits.push(delayMs(textMouth.durationMs))
       }
-
       waits.push(startDisplayDialogueContent(ui, animateLinear))
 
       await Promise.all(waits)
     },
     async hideDialogue(): Promise<void> {
       const ui: DialogueUiState = await getDialogueUi()
+      dialogueEpoch += 1
+      stopTextLipSync()
       await hideDialogueBackground(ui, animateLinear)
     },
     async showTelop(options: StoryTelopOptions): Promise<void> {

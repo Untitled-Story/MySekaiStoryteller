@@ -1,75 +1,23 @@
 import type { ProjectAssets } from '@/project/assets'
 import { resolveVoiceUrl } from '@/story/runtime'
-import type { StoryModelDisplay, StorySpeakContext } from '@/story/types'
+import { computeVoiceLevel } from '@/lib/voiceLipSync'
+import { driveMouth, type MouthModelLike } from '@/story/mouthLayer'
+import type { StorySpeakContext } from '@/story/types'
+import { startVoiceLipSync, type VoiceLipSync } from '@/story/voiceLipSync'
 import type { ExportAudioEvent } from './types'
 
-const ANALYZER_MIN_DECIBELS: number = -90
-const ANALYZER_MAX_DECIBELS: number = -10
-const ANALYZER_MIN_RMS_DB: number = -100
-const ANALYZER_FFT_SIZE: number = 512
 const VOICE_VOLUME: number = 0.5
 export const EXPORT_AUDIO_SAMPLE_RATE: number = 48000
 
-type MotionManagerLike = {
-  currentAudio?: unknown
-  mouthSync?: () => number
-}
-
-type InternalModelWithLipSync = {
-  lipSync?: boolean
-  motionManager?: MotionManagerLike
-}
-
-type DummyAudioToken = {
-  pause(): void
-  destroy(): void
-  currentTime: number
-  duration: number
-}
-
 type ActiveSpeech = {
   modelKey: string
-  internalModel?: InternalModelWithLipSync
-  originalMouthSync?: () => number
   eventIndex: number
   buffer: AudioBuffer
   startMs: number
   durationMs: number
-  currentLipValue: number
+  lipSync?: VoiceLipSync
   settled: boolean
   resolve: () => void
-}
-
-export function computeMouthOpenFromSamples(
-  samples: Float32Array,
-  sampleRate: number,
-  elapsedSeconds: number,
-  windowSize: number = ANALYZER_FFT_SIZE
-): number {
-  if (samples.length === 0 || sampleRate <= 0 || elapsedSeconds < 0) return 0
-
-  const endSample: number = Math.min(
-    samples.length,
-    Math.max(1, Math.round(elapsedSeconds * sampleRate))
-  )
-  const startSample: number = Math.max(0, endSample - windowSize)
-  const count: number = endSample - startSample
-  if (count <= 0) return 0
-
-  let sumSquares: number = 0
-  for (let i = startSample; i < endSample; i += 1) {
-    const sample: number = samples[i]
-    sumSquares += sample * sample
-  }
-
-  const rms: number = Math.sqrt(sumSquares / count)
-  const minAmplitude: number = Math.pow(10, ANALYZER_MIN_RMS_DB / 20)
-  const db: number = 20 * Math.log10(rms || minAmplitude)
-  const scaledDb: number = Math.min(
-    Math.max((db - ANALYZER_MIN_DECIBELS) / (ANALYZER_MAX_DECIBELS - ANALYZER_MIN_DECIBELS), 0),
-    1
-  )
-  return Number.parseFloat(scaledDb.toFixed(1))
 }
 
 export async function decodeProjectVoices(
@@ -109,12 +57,6 @@ export class OfflineSpeechCoordinator {
   private readonly activeByModel: Map<string, ActiveSpeech> = new Map<string, ActiveSpeech>()
   private readonly events: ExportAudioEvent[] = []
   private readonly getElapsedTimeMs: () => number
-  private readonly dummyAudioToken: DummyAudioToken = {
-    pause(): void {},
-    destroy(): void {},
-    currentTime: 0,
-    duration: 0
-  }
 
   constructor(decodedVoices: ReadonlyMap<string, AudioBuffer>, getElapsedTimeMs: () => number) {
     this.decodedVoices = decodedVoices
@@ -151,33 +93,40 @@ export class OfflineSpeechCoordinator {
       return Promise.resolve()
     }
 
-    const internalModel: InternalModelWithLipSync | undefined = (
-      context.model as unknown as { internalModel?: InternalModelWithLipSync }
-    ).internalModel
-    const motionManager: MotionManagerLike | undefined = internalModel?.motionManager
-    const originalMouthSync: (() => number) | undefined =
-      motionManager?.mouthSync?.bind(motionManager)
-
     return new Promise<void>((resolve: () => void): void => {
       const speech: ActiveSpeech = {
         modelKey: context.modelKey,
-        internalModel,
-        originalMouthSync,
         eventIndex,
         buffer,
         startMs: nowMs,
         durationMs,
-        currentLipValue: 0,
         settled: false,
         resolve
       }
 
+      // The voice is not played here, so the mouth is moved from the samples the way it would be from the
+      // analyser of a playing voice.
+      const internalModel: MouthModelLike | undefined = (
+        context.model as unknown as { internalModel?: MouthModelLike }
+      ).internalModel
       if (internalModel) {
-        internalModel.lipSync = true
-      }
-      if (motionManager) {
-        motionManager.currentAudio = this.dummyAudioToken
-        motionManager.mouthSync = (): number => speech.currentLipValue
+        if (context.lipSync) {
+          const samples: Float32Array = buffer.getChannelData(0)
+          speech.lipSync = startVoiceLipSync(
+            internalModel,
+            (): number =>
+              speech.settled
+                ? 0
+                : computeVoiceLevel(
+                    samples,
+                    buffer.sampleRate,
+                    (this.getElapsedTimeMs() - speech.startMs) / 1000
+                  ),
+            this.getElapsedTimeMs
+          )
+        } else {
+          driveMouth(internalModel, null)
+        }
       }
 
       this.activeByModel.set(context.modelKey, speech)
@@ -187,25 +136,9 @@ export class OfflineSpeechCoordinator {
   updateAt(elapsedMs: number): boolean {
     let anySettled: boolean = false
     for (const speech of [...this.activeByModel.values()]) {
-      const localMs: number = elapsedMs - speech.startMs
-      if (localMs >= speech.durationMs) {
+      if (elapsedMs - speech.startMs >= speech.durationMs) {
         this.finishSpeech(speech, elapsedMs)
         anySettled = true
-        continue
-      }
-
-      const channelData: Float32Array = speech.buffer.getChannelData(0)
-      speech.currentLipValue = computeMouthOpenFromSamples(
-        channelData,
-        speech.buffer.sampleRate,
-        localMs / 1000
-      )
-
-      // Re-assert lip-sync bindings in case a concurrent Motion cleared currentAudio.
-      const motionManager: MotionManagerLike | undefined = speech.internalModel?.motionManager
-      if (motionManager && motionManager.currentAudio !== this.dummyAudioToken) {
-        motionManager.currentAudio = this.dummyAudioToken
-        motionManager.mouthSync = (): number => speech.currentLipValue
       }
     }
     return anySettled
@@ -236,26 +169,8 @@ export class OfflineSpeechCoordinator {
       eventRecord.maxDurationMs = actualDurationMs
     }
 
-    const motionManager: MotionManagerLike | undefined = speech.internalModel?.motionManager
-    if (motionManager) {
-      if (motionManager.currentAudio === this.dummyAudioToken) {
-        motionManager.currentAudio = undefined
-      }
-      if (speech.originalMouthSync) {
-        motionManager.mouthSync = speech.originalMouthSync
-      }
-    }
-    speech.currentLipValue = 0
+    speech.lipSync?.finish()
     speech.resolve()
-  }
-}
-
-export function clearExportLipSync(model: StoryModelDisplay): void {
-  const internalModel: InternalModelWithLipSync | undefined = (
-    model as unknown as { internalModel?: InternalModelWithLipSync }
-  ).internalModel
-  if (internalModel?.motionManager) {
-    internalModel.motionManager.currentAudio = undefined
   }
 }
 
