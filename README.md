@@ -101,9 +101,11 @@ Notes:
 - [Sekai-World/sekai-viewer](https://github.com/Sekai-World/sekai-viewer)
 - [sekai.best](https://sekai.best): the built-in model downloads use its Live2D model assets
 - [lezzthanthree/SEKAI-Stories](https://github.com/lezzthanthree/SEKAI-Stories)
+- Built with [Tauri](https://tauri.app), [React](https://react.dev), [PixiJS](https://pixijs.com), [untitled-pixi-live2d-engine](https://github.com/Untitled-Story/untitled-pixi-live2d-engine), and the [Live2D Cubism SDK](https://www.live2d.com/en/sdk/)
 - Everyone who tests, contributes, and creates stories with MySekaiStoryteller
 
 ## Licenses
 
 - Source code: [GNU GPL v3.0](LICENSE)
 - Project-owned materials and project outputs: [POMOLA](POMOLA.md)
+- Third-party software: the licenses of the bundled open-source packages are listed under About → Open-source licenses in the app. Regenerate the list with `pnpm licenses:generate` after changing dependencies.

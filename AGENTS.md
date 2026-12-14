@@ -22,6 +22,7 @@
 - Mobile layout on desktop: `pnpm tauri:dev:mobile` opens a 390×844 window with the mobile AppShell forced (real Rust backend, desktop plugins). It only simulates layout and navigation; verify native behavior on a device.
 - Lint/format/typecheck: `pnpm lint`, `pnpm format`, `pnpm typecheck`.
 - Rust check: `cd src-tauri && cargo check`.
+- Third-party licenses: `pnpm licenses:generate` rewrites `src/assets/third-party-licenses.json` (shown on the About page). Run it and commit the result whenever npm or Cargo dependencies change.
 
 ## Release Versioning
 

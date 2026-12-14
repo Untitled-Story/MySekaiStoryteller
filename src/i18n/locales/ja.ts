@@ -293,7 +293,22 @@ export const ja: typeof en = {
     unordered: '順不同',
     avatarAlt: '{{name}}のアバター',
     you: 'このアプリを使っているあなたへ',
-    youDescription: 'すべての物語を生み出してくれて、ありがとう。'
+    youDescription: 'すべての物語を生み出してくれて、ありがとう。',
+    acknowledgements: '謝辞',
+    acknowledgementsBuiltWith: '使用技術',
+    acknowledgementsSekaiBest: '内蔵のモデルダウンロードでLive2Dモデルアセットを使用しています',
+    acknowledgementsEveryone:
+      'MySekaiStorytellerをテストし、開発に貢献し、このアプリで物語を作ってくださるすべての皆さま',
+    openSourceLicenses: 'オープンソースライセンス',
+    licensesDescription: 'このアプリに含まれるサードパーティ製ソフトウェアのライセンスです。',
+    licensesSearch: 'パッケージまたはライセンスを検索',
+    licensesCount: '{{count}}件のパッケージ',
+    licensesEmpty: '一致するパッケージはありません',
+    licensesLoading: '読み込み中…',
+    licensesLoadFailed: 'ライセンス一覧を読み込めませんでした',
+    licensesNoFile:
+      'このパッケージにはライセンスファイルが含まれていません。条件はプロジェクトページをご確認ください。',
+    licensesOpenProject: 'プロジェクトページを開く'
   },
   agreement: {
     languageSwitch: '契約書の言語',
