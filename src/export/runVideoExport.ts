@@ -257,7 +257,8 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       random: createMulberry32(0x1f2e3d4c),
       speakModel: (speakCtx) =>
         speechCoordinator ? speechCoordinator.speak(speakCtx) : Promise.resolve(),
-      idleFloat: settings?.playback?.idleFloat ?? false
+      idleFloat: settings?.playback?.idleFloat ?? false,
+      textLipSync: settings?.playback?.textLipSync ?? true
     })
     // Ownership transferred to runtime.
     preloadedModels = null

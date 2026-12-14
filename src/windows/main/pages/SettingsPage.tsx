@@ -66,6 +66,7 @@ export default function SettingsPage(): JSX.Element {
     setMemorySizeMb,
     setRenderPrecision,
     setIdleFloat,
+    setTextLipSync,
     setPlaybackFont,
     setShortcuts,
     setFullscreenMode,
@@ -584,6 +585,17 @@ export default function SettingsPage(): JSX.Element {
             checked={playback.idleFloat}
             aria-label={t('settings.idleFloat')}
             onCheckedChange={setIdleFloat}
+          />
+        </SettingRow>
+
+        <SettingRow
+          title={t('settings.textLipSync')}
+          description={t('settings.textLipSyncDescription')}
+        >
+          <Switch
+            checked={playback.textLipSync}
+            aria-label={t('settings.textLipSync')}
+            onCheckedChange={setTextLipSync}
           />
         </SettingRow>
 

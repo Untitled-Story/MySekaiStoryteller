@@ -221,6 +221,8 @@ export const zhHK: LocaleShape = {
     font: '字型',
     idleFloat: '靜態立繪浮動',
     idleFloatDescription: '讓靜態立繪輕微地上下浮動，不再一動不動。',
+    textLipSync: '無語音時的文字口型',
+    textLipSyncDescription: '對白沒有語音時，讓角色的嘴巴跟着文字動起來。',
     fontDescription: '播放文字使用的字型。自訂字型請放在資料路徑的 fonts 目錄。',
     defaultFont: '預設字型',
     dataFonts: '資料路徑 / fonts',

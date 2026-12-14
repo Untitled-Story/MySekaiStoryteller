@@ -49,6 +49,7 @@ export type SettingsHook = {
   setRenderPrecision: (value: RenderPrecision) => void
   setPlaybackFont: (value: PlaybackFontSettings) => void
   setIdleFloat: (value: boolean) => void
+  setTextLipSync: (value: boolean) => void
   setShortcuts: (value: ShortcutSettings) => void
   setOnboarding: (value: OnboardingSettings) => void
   acceptAgreement: () => void
@@ -64,7 +65,8 @@ const DEFAULT_PLAYBACK: PlaybackSettings = {
   memorySizeMb: 128,
   renderPrecision: 'Auto',
   font: defaultPlaybackFont(),
-  idleFloat: false
+  idleFloat: false,
+  textLipSync: true
 }
 
 const DEFAULT_INTERACTION: InteractionSettings = {
@@ -92,7 +94,8 @@ export function useSettingsState(): SettingsHook {
     memorySizeMb: DEFAULT_PLAYBACK.memorySizeMb,
     renderPrecision: DEFAULT_PLAYBACK.renderPrecision,
     font: DEFAULT_PLAYBACK.font,
-    idleFloat: DEFAULT_PLAYBACK.idleFloat
+    idleFloat: DEFAULT_PLAYBACK.idleFloat,
+    textLipSync: DEFAULT_PLAYBACK.textLipSync
   }))
   const [workspaceDir, setWorkspaceDirState] = useState<string | null>(null)
   const [shortcuts, setShortcuts] = useState<ShortcutSettings>(defaultShortcutSettings)
@@ -138,7 +141,8 @@ export function useSettingsState(): SettingsHook {
           memorySizeMb: stored.playback?.memorySizeMb ?? DEFAULT_PLAYBACK.memorySizeMb,
           renderPrecision: normalizeRenderPrecision(stored.playback?.renderPrecision),
           font: normalizePlaybackFont(stored.playback?.font),
-          idleFloat: stored.playback?.idleFloat ?? DEFAULT_PLAYBACK.idleFloat
+          idleFloat: stored.playback?.idleFloat ?? DEFAULT_PLAYBACK.idleFloat,
+          textLipSync: stored.playback?.textLipSync ?? DEFAULT_PLAYBACK.textLipSync
         })
         setShortcuts(normalizeShortcutSettings(stored.shortcuts))
         setOnboarding(normalizeOnboardingSettings(stored.onboarding))
@@ -299,6 +303,11 @@ export function useSettingsState(): SettingsHook {
       setPlayback((prev) => ({
         ...prev,
         idleFloat: value
+      })),
+    setTextLipSync: (value) =>
+      setPlayback((prev) => ({
+        ...prev,
+        textLipSync: value
       })),
     setShortcuts: (value) => setShortcuts(normalizeShortcutSettings(value)),
     setOnboarding: (value) => setOnboarding(normalizeOnboardingSettings(value)),

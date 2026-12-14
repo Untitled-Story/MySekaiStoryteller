@@ -14,6 +14,8 @@ export type PlaybackSettings = {
   font: PlaybackFontSettings
   /** Gently floats static portraits up and down so they do not stand perfectly still. */
   idleFloat: boolean
+  /** Moves a model's mouth along with a line that has no voice. */
+  textLipSync: boolean
 }
 
 export type RenderPrecision = number | 'Auto'

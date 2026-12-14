@@ -25,6 +25,8 @@ pub struct PlaybackSettings {
     pub font: PlaybackFontSettings,
     #[serde(default = "default_idle_float")]
     pub idle_float: bool,
+    #[serde(default = "default_text_lip_sync")]
+    pub text_lip_sync: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,6 +249,7 @@ impl Default for PlaybackSettings {
             render_precision: RenderPrecision::default(),
             font: PlaybackFontSettings::default(),
             idle_float: default_idle_float(),
+            text_lip_sync: default_text_lip_sync(),
         }
     }
 }
@@ -307,6 +310,10 @@ fn default_memory_size_mb() -> u32 {
 
 fn default_idle_float() -> bool {
     false
+}
+
+fn default_text_lip_sync() -> bool {
+    true
 }
 
 fn shortcut(key: &str, primary: bool) -> ShortcutBinding {
