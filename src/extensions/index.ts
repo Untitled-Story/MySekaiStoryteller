@@ -31,6 +31,7 @@ export { ExtensionSlot } from './ExtensionSlot'
 export {
   ExtensionHost,
   extensionHost,
+  EXTENSION_ASSETS_CHANGED_BROWSER_EVENT,
   qualifyExtensionName,
   type ActiveExtensionDialog,
   type ExtensionEditorBridge,
@@ -45,6 +46,7 @@ export {
 } from './tokens'
 export {
   EXTENSION_API_VERSION,
+  SUPPORTED_EXTENSION_API_VERSIONS,
   EXTENSION_SLOT_IDS,
   type DisposeFn,
   type ExtensionActivateFn,
@@ -69,6 +71,12 @@ export {
   type ExtensionPageDefinition,
   type ExtensionPlaybackState,
   type ExtensionProjectApi,
+  type ExtensionProjectsApi,
+  type ExtensionModelApi,
+  type ExtensionOnlineModelApi,
+  type ExtensionArchiveApi,
+  type ExtensionAppApi,
+  type ExtensionPickedFile,
   type ExtensionProjectSnapshot,
   type ExtensionReadApi,
   type ExtensionRegisterApi,

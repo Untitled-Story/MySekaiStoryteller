@@ -1,3 +1,4 @@
+use serde_json::{Map, Value};
 use std::fs;
 use std::time::Instant;
 use tauri::AppHandle;
@@ -67,6 +68,107 @@ pub fn set_project_pinned(
     let mut metadata = read_metadata(&project_path).ok_or("项目不存在")?;
     metadata.pinned = pinned;
     write_metadata(&project_path, &metadata)
+}
+
+fn apply_extension_metadata_patch(
+    metadata: &mut Value,
+    patch: Map<String, Value>,
+) -> Result<(), String> {
+    let object = metadata
+        .as_object_mut()
+        .ok_or_else(|| "项目元数据必须是对象".to_string())?;
+
+    for (key, value) in patch {
+        match key.as_str() {
+            "title" => {
+                let title = value
+                    .as_str()
+                    .filter(|title| !title.trim().is_empty())
+                    .ok_or_else(|| "项目标题不能为空且必须是字符串".to_string())?;
+                object.insert(key, Value::String(title.to_string()));
+            }
+            "pinned" => {
+                if !value.is_boolean() {
+                    return Err("pinned 必须是布尔值".into());
+                }
+                object.insert(key, value);
+            }
+            "requires" => {
+                if value.is_null() {
+                    object.remove(&key);
+                    continue;
+                }
+                let requires: Vec<super::ProjectExtensionRequirement> =
+                    serde_json::from_value(value.clone())
+                        .map_err(|error| format!("项目扩展依赖格式无效: {error}"))?;
+                super::validate_project_requires(&requires)?;
+                object.insert(key, value);
+            }
+            _ => return Err(format!("扩展不能修改项目元数据字段: {key}")),
+        }
+    }
+    Ok(())
+}
+
+/// Apply only extension-safe metadata fields while retaining unknown fields from newer app
+/// versions. Extensions cannot overwrite generated fields such as `lastModified` or
+/// `assetsSummary`.
+#[tauri::command]
+pub fn patch_project_metadata(
+    app: AppHandle,
+    project_name: String,
+    patch: Map<String, Value>,
+) -> Result<Value, String> {
+    let project_path = project_path(&app, &project_name)?;
+    let metadata_path = project_path.join("metadata.json");
+    let contents = fs::read_to_string(&metadata_path)
+        .map_err(|error| format!("读取项目元数据失败: {error}"))?;
+    let mut metadata: Value =
+        serde_json::from_str(&contents).map_err(|error| format!("项目元数据格式无效: {error}"))?;
+    apply_extension_metadata_patch(&mut metadata, patch)?;
+
+    let serialized = serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?;
+    fs::write(&metadata_path, serialized)
+        .map_err(|error| format!("保存项目元数据失败: {error}"))?;
+    Ok(metadata)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_extension_metadata_patch;
+    use serde_json::{json, Map, Value};
+
+    #[test]
+    fn metadata_patch_preserves_unknown_fields_and_rejects_generated_fields() {
+        let mut metadata = json!({
+            "title": "Project",
+            "lastModified": 10,
+            "pinned": false,
+            "futureField": { "kept": true }
+        });
+        let patch = Map::from_iter([("title".to_string(), Value::String("Updated".into()))]);
+
+        apply_extension_metadata_patch(&mut metadata, patch).unwrap();
+
+        assert_eq!(metadata["title"], "Updated");
+        assert_eq!(metadata["lastModified"], 10);
+        assert_eq!(metadata["futureField"]["kept"], true);
+
+        let forbidden = Map::from_iter([("lastModified".to_string(), json!(20))]);
+        assert!(apply_extension_metadata_patch(&mut metadata, forbidden).is_err());
+        assert_eq!(metadata["lastModified"], 10);
+    }
+
+    #[test]
+    fn metadata_patch_can_clear_extension_requirements() {
+        let mut metadata =
+            json!({ "title": "Project", "requires": [{ "id": "acme.demo", "range": "^1.0.0" }] });
+        let patch = Map::from_iter([("requires".to_string(), Value::Null)]);
+
+        apply_extension_metadata_patch(&mut metadata, patch).unwrap();
+
+        assert!(metadata.get("requires").is_none());
+    }
 }
 
 #[tauri::command]
