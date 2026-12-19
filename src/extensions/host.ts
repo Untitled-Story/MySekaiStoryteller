@@ -1,95 +1,34 @@
 import type * as PixiNamespace from 'pixi.js'
 import { listen, type Event as TauriEvent, type UnlistenFn } from '@tauri-apps/api/event'
-import { i18n } from '@/i18n'
 import { describeError, logger } from '@/lib/logger'
 import { localAssetUrl } from '@/lib/projectAssetUrl'
-import { getVersion } from '@tauri-apps/api/app'
-import { getRuntimePlatform } from '@/lib/platform'
-import {
-  getProjectAssets,
-  getProjects,
-  createProject,
-  renameProject,
-  deleteProject,
-  setProjectAssets,
-  registerProjectModel,
-  getProjectAssetReferences,
-  renameProjectAsset,
-  deleteProjectAsset
-} from '@/project/api'
-import { getProjectStory, setProjectStory } from '@/story/api'
-import {
-  inspectProjectArchive,
-  importProjectArchive,
-  exportProjectArchive,
-  PROJECTS_CHANGED_BROWSER_EVENT
-} from '@/project/archive'
-import {
-  getModelRegistry,
-  importGlobalModel,
-  renameGlobalModel,
-  deleteGlobalModel,
-  getModelReferences
-} from '@/modelRegistry/api'
-import {
-  listSekaiModels,
-  downloadSekaiModel,
-  prepareSekaiModelPreview,
-  onSekaiModelDownloadProgress
-} from '@/modelDownload/api'
-import {
-  getProjectMetadata,
-  importProjectAsset,
-  patchProjectMetadata,
-  setProjectMetadata,
-  type ProjectMetadataPatch
-} from '@/project/api'
-import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
+import { getProjects } from '@/project/api'
+import { PROJECTS_CHANGED_BROWSER_EVENT } from '@/project/archive'
+import type { ProjectAssets } from '@/project/assets'
 import type { ProjectExtensionRequirement, ProjectMetadata } from '@/project/metadata'
-import { normalizeStoryIds } from '@/story/document'
-import {
-  formatExtensionSnippetKey,
-  registerExtensionSnippetHandler,
-  registerExtensionVisualEffect
-} from '@/story/extensionHooks'
-import type { IdentifiedSnippetData, IdentifiedStoryData, SnippetInput, StoryInput } from '@/story'
-import {
-  EXTENSIONS_CHANGED_EVENT,
-  EXTENSION_HTTP_STREAM_EVENT,
-  EXTENSION_STORAGE_CHANGED_EVENT,
-  abortExtensionHttpRequest,
-  extensionHttpFetch,
-  extensionHttpFetchStream,
-  getExtensionStorage,
-  importProjectAssetBytes,
-  listExtensions,
-  patchExtensionStorage,
-  type ExtensionHttpStreamPayload
-} from './api'
+import type { IdentifiedSnippetData, IdentifiedStoryData } from '@/story'
+import { EXTENSIONS_CHANGED_EVENT, EXTENSION_STORAGE_CHANGED_EVENT, listExtensions } from './api'
 import { satisfiesSemverRange } from './semver'
+import { createExtensionApi } from './extensionApi/createExtensionApi'
+import type {
+  ExtensionApiHostContext,
+  ExtensionEditorBridge,
+  ExtensionUiBridge
+} from './extensionApi/context'
+export type { ExtensionEditorBridge, ExtensionUiBridge } from './extensionApi/context'
 import {
-  EXTENSION_API_VERSION,
   type DisposeFn,
   type ExtensionActivateReturn,
   type ExtensionApi,
-  type ExtensionCommandDefinition,
   type ExtensionDialogOptions,
   type ExtensionEventMap,
   type ExtensionEventName,
-  type ExtensionKeyValueStore,
   type ExtensionModule,
-  type ExtensionPageDefinition,
-  type ExtensionPickedFile,
   type ExtensionPlaybackState,
   type ExtensionProjectSnapshot,
   type ExtensionRuntimeRecord,
-  type ExtensionSettingField,
   type ExtensionSettingsDefinition,
-  type ExtensionSlotDefinition,
   type ExtensionSlotId,
-  type ExtensionSnippetDefinition,
-  type ExtensionThemeDefinition,
-  type ExtensionVfxDefinition,
   type ExtensionWindowTarget,
   type InstalledExtension,
   type MissingExtensionRequirement,
@@ -97,34 +36,10 @@ import {
   type RegisteredPage,
   type RegisteredSlot,
   type RegisteredSnippetTemplate,
-  type RegisteredTheme,
-  type StoryEditBuilder
+  type RegisteredTheme
 } from './types'
 
 export const EXTENSION_ASSETS_CHANGED_BROWSER_EVENT = 'extension-assets-changed'
-
-export type ExtensionEditorBridge = {
-  getStory(): IdentifiedStoryData | null
-  getSelection(): {
-    readonly snippetId: string | null
-    readonly snippet: IdentifiedSnippetData | null
-  }
-  getSelectedSnippetIds?(): readonly string[]
-  selectSnippets?(snippetIds: readonly string[]): void
-  playbackCommand?(command: 'play' | 'pause' | 'stop' | 'seek', snippetId?: string): void
-  commitStory(nextStory: IdentifiedStoryData): void
-  selectSnippet(snippetId: string | null): void
-}
-
-export type ExtensionUiBridge = {
-  notify(message: string, variant: 'info' | 'success' | 'error'): void
-  confirm(options: {
-    title: string
-    description?: string
-    confirmLabel?: string
-    cancelLabel?: string
-  }): Promise<boolean>
-}
 
 export type ActiveExtensionDialog = {
   readonly id: number
@@ -156,8 +71,6 @@ type EventListenerEntry<TEvent extends ExtensionEventName = ExtensionEventName> 
   readonly extensionId: string
   readonly listener: (payload: ExtensionEventMap[TEvent]) => void
 }
-
-const SETTINGS_STORAGE_PREFIX = '__ext_setting__:'
 
 export function qualifyExtensionName(extensionId: string, localName: string): string {
   const trimmed: string = localName.trim()
@@ -717,785 +630,86 @@ export class ExtensionHost {
     disposers: DisposeFn[],
     pixi: typeof PixiNamespace
   ): ExtensionApi {
-    const extensionId: string = installed.manifest.id
-    const track = (dispose: DisposeFn): DisposeFn => {
-      let disposed = false
-      const wrapped: DisposeFn = (): void => {
-        if (disposed) return
-        disposed = true
-        try {
-          dispose()
-        } catch (error: unknown) {
-          logger.warn('extensions.dispose_failed', {
-            extensionId,
-            error: describeError(error)
-          })
-        }
-      }
-      disposers.push(wrapped)
-      return wrapped
+    const hostContext: ExtensionApiHostContext = {
+      windowTarget: this.windowTarget,
+      commands: this.commands,
+      pages: this.pages,
+      slots: this.slots,
+      snippetTemplates: this.snippetTemplates,
+      themes: this.themes,
+      settingsSchemas: this.settingsSchemas,
+      qualifyName: (extensionId: string, localName: string): string =>
+        qualifyExtensionName(extensionId, localName),
+      getCurrentProject: (): ExtensionProjectSnapshot | null => this.currentProject,
+      getProjectSessionId: (): number => this.projectSessionId,
+      getCurrentPlayback: (): ExtensionPlaybackState => this.currentPlayback,
+      getEditorBridge: (): ExtensionEditorBridge | null => this.editorBridge,
+      getUiBridge: (): ExtensionUiBridge | null => this.uiBridge,
+      getExports: (extensionId: string): Record<string, unknown> | undefined =>
+        this.active.get(extensionId)?.exports,
+      getSnapshot: (): ExtensionHostSnapshot => this.getSnapshot(),
+      invalidateSnapshot: (): void => this.invalidateSnapshot(),
+      updateCurrentProjectMetadata: (
+        projectName: string,
+        sessionId: number,
+        metadata: ProjectMetadata
+      ): void => {
+        if (this.projectSessionId !== sessionId || this.currentProject?.name !== projectName) return
+        this.currentProject = { ...this.currentProject, metadata }
+      },
+      updateProjectMetadata: (projectName: string, metadata: ProjectMetadata): void => {
+        if (this.currentProject?.name !== projectName) return
+        this.currentProject = { ...this.currentProject, metadata }
+      },
+      emitProjectMetadataChanged: (projectName: string, metadata: ProjectMetadata): void => {
+        this.emit('project:metadata:change', { projectName, metadata })
+      },
+      updateProjectAssets: (projectName: string, assets: ProjectAssets): void =>
+        this.updateProjectAssets(projectName, assets),
+      notifyProjectsChanged: (): Promise<void> => this.notifyProjectsChanged(),
+      openDialog: (extensionId: string, options: ExtensionDialogOptions) =>
+        this.openDialog(extensionId, options),
+      registerEventListener: <TEvent extends ExtensionEventName>(
+        extensionId: string,
+        event: TEvent,
+        listener: (payload: ExtensionEventMap[TEvent]) => void
+      ): DisposeFn => this.registerEventListener(extensionId, event, listener)
     }
 
-    const extensionStore: ExtensionKeyValueStore = createStorageStore(extensionId)
-    const addProjectRequirement = async (range?: string): Promise<boolean> => {
-      const project: ExtensionProjectSnapshot | null = this.currentProject
-      if (!project) return false
-      const session: number = this.projectSessionId
-      const targetRange: string = range?.trim() || `^${installed.manifest.version}`
-      const existing: readonly ProjectExtensionRequirement[] = project.metadata.requires ?? []
-      if (
-        existing.some(
-          (item: ProjectExtensionRequirement): boolean =>
-            item.id === extensionId && item.range === targetRange
-        )
-      ) {
-        return false
-      }
-      const nextRequires: ProjectExtensionRequirement[] = [
-        ...existing.filter((item: ProjectExtensionRequirement): boolean => item.id !== extensionId),
-        { id: extensionId, range: targetRange }
-      ]
-      const nextMetadata: ProjectMetadata = {
-        ...project.metadata,
-        requires: nextRequires
-      }
-      await setProjectMetadata(project.name, nextMetadata)
-      if (this.projectSessionId === session && this.currentProject?.name === project.name) {
-        this.currentProject = { ...this.currentProject, metadata: nextMetadata }
-      }
-      return true
-    }
+    return createExtensionApi(installed, disposers, pixi, hostContext)
+  }
 
-    const syncRequiresIfUsed = (story: IdentifiedStoryData): void => {
-      if (storyUsesExtension(story.snippets, extensionId)) {
-        void addProjectRequirement().catch((error: unknown): void => {
-          logger.warn('extensions.auto_require_failed', {
-            extensionId,
-            error: describeError(error)
-          })
-        })
+  private openDialog(
+    extensionId: string,
+    options: ExtensionDialogOptions
+  ): { readonly close: () => void } {
+    this.dialogNonce += 1
+    const dialogId: number = this.dialogNonce
+    const close = (): void => {
+      if (this.activeDialog?.id === dialogId) {
+        this.activeDialog = null
+        this.invalidateSnapshot()
       }
     }
+    this.activeDialog = { id: dialogId, extensionId, options, close }
+    this.invalidateSnapshot()
+    return { close }
+  }
 
-    return {
-      meta: {
-        id: extensionId,
-        version: installed.manifest.version,
-        apiVersion: installed.manifest.apiVersion as 1 | typeof EXTENSION_API_VERSION,
-        window: this.windowTarget,
-        namespace: (localName: string): string => qualifyExtensionName(extensionId, localName),
-        assetUrl: (relativePath: string): string => localAssetUrl(installed.rootPath, relativePath),
-        getExports: <TExports = Record<string, unknown>>(depId: string): TExports | undefined =>
-          this.active.get(depId)?.exports as TExports | undefined,
-        listExtensions: (): readonly ExtensionRuntimeRecord[] => this.getSnapshot().extensions,
-        listCommands: (): readonly RegisteredCommand[] => this.getSnapshot().commands,
-        listSnippetTemplates: (): readonly RegisteredSnippetTemplate[] =>
-          this.getSnapshot().snippetTemplates
-      },
-      register: {
-        vfx: (name: string, definition: ExtensionVfxDefinition): DisposeFn => {
-          const qualified: string = qualifyExtensionName(extensionId, name)
-          const dispose = registerExtensionVisualEffect({
-            name: qualified,
-            targets: definition.targets,
-            factory: definition.factory,
-            extensionId,
-            description: definition.description,
-            schema: definition.schema
-          })
-          return track(dispose)
-        },
-        snippet: (name: string, definition: ExtensionSnippetDefinition): DisposeFn => {
-          const qualified: string = formatExtensionSnippetKey(extensionId, name)
-          const disposeHandler = registerExtensionSnippetHandler({
-            qualifiedName: qualified,
-            extensionId,
-            name,
-            label: definition.label,
-            description: definition.description,
-            schema: definition.schema,
-            run: definition.run,
-            reduce: definition.reduce,
-            summary: definition.summary,
-            mountInspector: definition.mountInspector
-          })
-          const template: RegisteredSnippetTemplate = {
-            id: qualified,
-            extensionId,
-            name,
-            label: definition.label ?? name,
-            description: definition.description,
-            schema: definition.schema,
-            defaultData: definition.defaultData ?? {}
-          }
-          this.snippetTemplates.set(qualified, template)
-          this.invalidateSnapshot()
-          return track((): void => {
-            disposeHandler()
-            if (this.snippetTemplates.get(qualified) === template) {
-              this.snippetTemplates.delete(qualified)
-              this.invalidateSnapshot()
-            }
-          })
-        },
-        command: (name: string, definition: ExtensionCommandDefinition): DisposeFn => {
-          const qualified: string = qualifyExtensionName(extensionId, name)
-          const entry: RegisteredCommand = {
-            id: qualified,
-            extensionId,
-            name,
-            title: definition.title,
-            description: definition.description,
-            shortcut: definition.shortcut,
-            schema: definition.schema,
-            run: definition.run
-          }
-          this.commands.set(qualified, entry)
-          this.invalidateSnapshot()
-          return track((): void => {
-            if (this.commands.get(qualified) === entry) {
-              this.commands.delete(qualified)
-              this.invalidateSnapshot()
-            }
-          })
-        },
-        page: (name: string, definition: ExtensionPageDefinition): DisposeFn => {
-          const qualified: string = qualifyExtensionName(extensionId, name)
-          const entry: RegisteredPage = {
-            id: qualified,
-            extensionId,
-            name,
-            routePath: `/ext/${encodeURIComponent(extensionId)}/${encodeURIComponent(name)}`,
-            title: definition.title,
-            description: definition.description,
-            order: definition.order ?? 100,
-            mount: definition.mount
-          }
-          this.pages.set(qualified, entry)
-          this.invalidateSnapshot()
-          return track((): void => {
-            if (this.pages.get(qualified) === entry) {
-              this.pages.delete(qualified)
-              this.invalidateSnapshot()
-            }
-          })
-        },
-        slot: (name: string, definition: ExtensionSlotDefinition): DisposeFn => {
-          const qualified: string = qualifyExtensionName(extensionId, name)
-          const entry: RegisteredSlot = {
-            id: qualified,
-            extensionId,
-            name,
-            slot: definition.slot,
-            description: definition.description,
-            order: definition.order ?? 100,
-            mount: definition.mount,
-            update: definition.update
-          }
-          this.slots.set(qualified, entry)
-          this.invalidateSnapshot()
-          return track((): void => {
-            if (this.slots.get(qualified) === entry) {
-              this.slots.delete(qualified)
-              this.invalidateSnapshot()
-            }
-          })
-        },
-        css: (cssText: string): DisposeFn => {
-          if (typeof document === 'undefined') return (): void => undefined
-          const styleEl: HTMLStyleElement = document.createElement('style')
-          styleEl.dataset.extId = extensionId
-          styleEl.dataset.extStyle = 'css'
-          styleEl.textContent = cssText
-          document.head.appendChild(styleEl)
-          return track((): void => {
-            styleEl.remove()
-          })
-        },
-        locale: (language: string, resources: Readonly<Record<string, unknown>>): DisposeFn => {
-          const ns = `ext.${extensionId}`
-          i18n.addResourceBundle(language, ns, resources, true, true)
-          return track((): void => {
-            i18n.removeResourceBundle(language, ns)
-          })
-        },
-        theme: (name: string, definition: ExtensionThemeDefinition): DisposeFn => {
-          const qualified: string = qualifyExtensionName(extensionId, name)
-          const entry: RegisteredTheme = {
-            id: qualified,
-            extensionId,
-            name,
-            label: definition.label ?? name,
-            description: definition.description,
-            tokens: definition.tokens,
-            darkTokens: definition.darkTokens
-          }
-          this.themes.set(qualified, entry)
-          const styleEl: HTMLStyleElement | null = injectThemeStyle(
-            extensionId,
-            qualified,
-            definition
-          )
-          this.invalidateSnapshot()
-          return track((): void => {
-            styleEl?.remove()
-            if (this.themes.get(qualified) === entry) {
-              this.themes.delete(qualified)
-              this.invalidateSnapshot()
-            }
-          })
-        },
-        settings: (definition: ExtensionSettingsDefinition): DisposeFn => {
-          this.settingsSchemas.set(extensionId, definition)
-          this.invalidateSnapshot()
-          return track((): void => {
-            if (this.settingsSchemas.get(extensionId) === definition) {
-              this.settingsSchemas.delete(extensionId)
-              this.invalidateSnapshot()
-            }
-          })
-        }
-      },
-      read: {
-        getProject: (): ExtensionProjectSnapshot | null => this.currentProject,
-        getStory: (): IdentifiedStoryData | null => {
-          const story: IdentifiedStoryData | null = this.editorBridge?.getStory() ?? null
-          return story ? structuredClone(story) : null
-        },
-        getSelection: (): {
-          readonly snippetId: string | null
-          readonly snippet: IdentifiedSnippetData | null
-          readonly snippetIds: readonly string[]
-        } => {
-          const sel = this.editorBridge?.getSelection() ?? { snippetId: null, snippet: null }
-          return {
-            snippetId: sel.snippetId,
-            snippet: sel.snippet ? structuredClone(sel.snippet) : null,
-            snippetIds:
-              this.editorBridge?.getSelectedSnippetIds?.() ?? (sel.snippetId ? [sel.snippetId] : [])
-          }
-        },
-        getPlaybackState: (): ExtensionPlaybackState => this.currentPlayback
-      },
-      editor: {
-        get isAvailable(): boolean {
-          return this.getStory() !== null
-        },
-        getStory: (): IdentifiedStoryData | null => {
-          const story: IdentifiedStoryData | null = this.editorBridge?.getStory() ?? null
-          return story ? structuredClone(story) : null
-        },
-        getSelection: (): {
-          readonly snippetId: string | null
-          readonly snippet: IdentifiedSnippetData | null
-          readonly snippetIds: readonly string[]
-        } => {
-          const sel = this.editorBridge?.getSelection() ?? { snippetId: null, snippet: null }
-          return {
-            snippetId: sel.snippetId,
-            snippet: sel.snippet ? structuredClone(sel.snippet) : null,
-            snippetIds:
-              this.editorBridge?.getSelectedSnippetIds?.() ?? (sel.snippetId ? [sel.snippetId] : [])
-          }
-        },
-        batch: (mutate: (draft: StoryEditBuilder) => void): boolean => {
-          const bridge: ExtensionEditorBridge | null = this.editorBridge
-          const current: IdentifiedStoryData | null = bridge?.getStory() ?? null
-          if (!bridge || !current) return false
-          const builder = createStoryEditBuilder(current)
-          mutate(builder)
-          if (!builder.dirty) return false
-          bridge.commitStory(builder.story)
-          syncRequiresIfUsed(builder.story)
-          return true
-        },
-        appendSnippet: (snippet: SnippetInput): string | null => {
-          const bridge: ExtensionEditorBridge | null = this.editorBridge
-          const current: IdentifiedStoryData | null = bridge?.getStory() ?? null
-          if (!bridge || !current) return null
-          const builder = createStoryEditBuilder(current)
-          const insertedId: string = builder.append(snippet)
-          bridge.commitStory(builder.story)
-          syncRequiresIfUsed(builder.story)
-          return insertedId
-        },
-        removeSnippet: (snippetId: string): boolean => {
-          const bridge: ExtensionEditorBridge | null = this.editorBridge
-          const current: IdentifiedStoryData | null = bridge?.getStory() ?? null
-          if (!bridge || !current) return false
-          const builder = createStoryEditBuilder(current)
-          const removed: boolean = builder.remove(snippetId)
-          if (removed) bridge.commitStory(builder.story)
-          return removed
-        },
-        selectSnippet: (snippetId: string | null): void => {
-          this.editorBridge?.selectSnippet(snippetId)
-        },
-        selectSnippets: (snippetIds: readonly string[]): void => {
-          this.editorBridge?.selectSnippets?.(snippetIds)
-        },
-        getSelectedSnippetIds: (): readonly string[] => {
-          const selection = this.editorBridge?.getSelection() ?? { snippetId: null, snippet: null }
-          return (
-            this.editorBridge?.getSelectedSnippetIds?.() ??
-            (selection.snippetId ? [selection.snippetId] : [])
-          )
-        },
-        playbackCommand: (
-          command: 'play' | 'pause' | 'stop' | 'seek',
-          snippetId?: string
-        ): void => {
-          this.editorBridge?.playbackCommand?.(command, snippetId)
-        }
-      },
-      project: {
-        addRequirement: addProjectRequirement,
-        removeRequirement: async (): Promise<boolean> => {
-          const project: ExtensionProjectSnapshot | null = this.currentProject
-          if (!project) return false
-          const session: number = this.projectSessionId
-          const existing: readonly ProjectExtensionRequirement[] = project.metadata.requires ?? []
-          const filtered: ProjectExtensionRequirement[] = existing.filter(
-            (item: ProjectExtensionRequirement): boolean => item.id !== extensionId
-          )
-          if (filtered.length === existing.length) return false
-          const nextMetadata: ProjectMetadata = {
-            ...project.metadata,
-            requires: filtered.length > 0 ? filtered : undefined
-          }
-          await setProjectMetadata(project.name, nextMetadata)
-          if (this.projectSessionId === session && this.currentProject?.name === project.name) {
-            this.currentProject = { ...this.currentProject, metadata: nextMetadata }
-          }
-          return true
-        },
-        importAsset: async (
-          kind: Exclude<ProjectAssetKind, 'models'>,
-          sourcePath: string
-        ): Promise<{ readonly key: string; readonly assets: ProjectAssets }> => {
-          const project: ExtensionProjectSnapshot | null = this.currentProject
-          if (!project) throw new Error('No active project available')
-          const session: number = this.projectSessionId
-          const result = await importProjectAsset(project.name, kind, sourcePath)
-          if (this.projectSessionId === session && this.currentProject?.name === project.name) {
-            this.updateProjectAssets(project.name, result.assets)
-          }
-          return { key: result.key, assets: result.assets }
-        },
-        importAssetBytes: async (
-          kind: Exclude<ProjectAssetKind, 'models'>,
-          fileName: string,
-          bytes: Uint8Array
-        ): Promise<{ readonly key: string; readonly assets: ProjectAssets }> => {
-          const project: ExtensionProjectSnapshot | null = this.currentProject
-          if (!project) throw new Error('No active project available')
-          const session: number = this.projectSessionId
-          const result = await importProjectAssetBytes(project.name, kind, fileName, bytes)
-          if (this.projectSessionId === session && this.currentProject?.name === project.name) {
-            this.updateProjectAssets(project.name, result.assets)
-          }
-          return result
-        },
-        renameAsset: async (kind, oldKey, newKey): Promise<ProjectAssets> => {
-          const project = requireCurrentProject(this.currentProject)
-          const assets = await renameProjectAsset(project.name, kind, oldKey, newKey)
-          this.updateProjectAssets(project.name, assets)
-          return assets
-        },
-        deleteAsset: async (kind, key): Promise<ProjectAssets> => {
-          const project = requireCurrentProject(this.currentProject)
-          const assets = await deleteProjectAsset(project.name, kind, key)
-          this.updateProjectAssets(project.name, assets)
-          return assets
-        },
-        getAssetReferences: async (kind, key) => {
-          const project = requireCurrentProject(this.currentProject)
-          return getProjectAssetReferences(project.name, kind, key)
-        },
-        registerModel: async (modelId, key, name): Promise<ProjectAssets> => {
-          const project = requireCurrentProject(this.currentProject)
-          const result = await registerProjectModel(project.name, modelId, key, name)
-          this.updateProjectAssets(project.name, result.assets)
-          return result.assets
-        },
-        getStory: async (): Promise<IdentifiedStoryData> => {
-          const project = requireCurrentProject(this.currentProject)
-          return normalizeStoryIds(await getProjectStory(project.name))
-        },
-        setStory: async (story): Promise<void> => {
-          const project = requireCurrentProject(this.currentProject)
-          await setProjectStory(project.name, story)
-          this.editorBridge?.commitStory(normalizeStoryIds(story))
-        },
-        getAssets: async (): Promise<ProjectAssets> => {
-          const project = requireCurrentProject(this.currentProject)
-          return getProjectAssets(project.name)
-        },
-        setAssets: async (assets): Promise<void> => {
-          const project = requireCurrentProject(this.currentProject)
-          await setProjectAssets(project.name, assets)
-          this.updateProjectAssets(project.name, assets)
-        }
-      },
-      projects: {
-        list: async (): Promise<readonly string[]> => getProjects(),
-        create: async (name): Promise<void> => {
-          await createProject(name)
-          await this.notifyProjectsChanged()
-        },
-        rename: async (name, nextName): Promise<void> => {
-          await renameProject(name, nextName)
-          await this.notifyProjectsChanged()
-        },
-        delete: async (name): Promise<void> => {
-          await deleteProject(name)
-          await this.notifyProjectsChanged()
-        },
-        getMetadata: (name): Promise<ProjectMetadata | null> => getProjectMetadata(name),
-        updateMetadata: async (name, patch: ProjectMetadataPatch): Promise<ProjectMetadata> => {
-          const metadata: ProjectMetadata = await patchProjectMetadata(name, patch)
-          if (this.currentProject?.name === name) {
-            this.currentProject = { ...this.currentProject, metadata }
-          }
-          this.emit('project:metadata:change', { projectName: name, metadata })
-          return metadata
-        },
-        setPinned: async (name, pinned): Promise<void> => {
-          const metadata: ProjectMetadata = await patchProjectMetadata(name, { pinned })
-          if (this.currentProject?.name === name) {
-            this.currentProject = { ...this.currentProject, metadata }
-          }
-          this.emit('project:metadata:change', { projectName: name, metadata })
-        }
-      },
-      models: {
-        list: getModelRegistry,
-        import: importGlobalModel,
-        rename: renameGlobalModel,
-        delete: deleteGlobalModel,
-        getReferences: getModelReferences
-      },
-      onlineModels: {
-        list: async (refresh = false) => listSekaiModels(refresh),
-        preparePreview: prepareSekaiModelPreview,
-        download: downloadSekaiModel,
-        onProgress: async (handler) => {
-          const unlisten = await onSekaiModelDownloadProgress(handler)
-          const dispose: DisposeFn = (): void => unlisten()
-          track(dispose)
-          return dispose
-        }
-      },
-      archives: {
-        inspect: inspectProjectArchive,
-        import: async (path, conflict) => {
-          const result = await importProjectArchive(path, conflict)
-          await this.notifyProjectsChanged()
-          return result
-        },
-        export: exportProjectArchive
-      },
-      app: {
-        getVersion,
-        getLanguage: (): string => i18n.resolvedLanguage ?? i18n.language,
-        getPlatform: (): 'desktop' | 'android' | 'ios' | 'web' => {
-          const platform = getRuntimePlatform()
-          return platform === 'unknown' ? 'web' : platform
-        }
-      },
-      events: {
-        on: <TEvent extends ExtensionEventName>(
-          event: TEvent,
-          listener: (payload: ExtensionEventMap[TEvent]) => void
-        ): DisposeFn => {
-          let set = this.eventListeners.get(event)
-          if (!set) {
-            set = new Set()
-            this.eventListeners.set(event, set)
-          }
-          const entry: EventListenerEntry<TEvent> = { extensionId, listener }
-          set.add(entry as EventListenerEntry)
-          return track((): void => {
-            set?.delete(entry as EventListenerEntry)
-          })
-        }
-      },
-      storage: {
-        extension: extensionStore,
-        project: (projectName?: string): ExtensionKeyValueStore => {
-          const resolvedName: string | undefined = projectName ?? this.currentProject?.name
-          if (!resolvedName) {
-            throw new Error('No active project available for project-scoped extension storage')
-          }
-          return createStorageStore(extensionId, resolvedName)
-        }
-      },
-      settings: {
-        get: async <TValue = unknown>(key: string): Promise<TValue | undefined> => {
-          const stored = await extensionStore.get<unknown>(`${SETTINGS_STORAGE_PREFIX}${key}`)
-          const field: ExtensionSettingField | undefined = this.settingsSchemas
-            .get(extensionId)
-            ?.fields.find((item: ExtensionSettingField): boolean => item.key === key)
-          if (stored !== undefined) {
-            if (!field || isValidSettingValue(field, stored)) {
-              return stored as TValue
-            }
-            return field.defaultValue as TValue
-          }
-          return field?.defaultValue as TValue | undefined
-        },
-        set: async (key: string, value: unknown): Promise<void> => {
-          await extensionStore.set(`${SETTINGS_STORAGE_PREFIX}${key}`, value)
-        },
-        getAll: async (): Promise<Record<string, unknown>> => {
-          const all: Record<string, unknown> = await extensionStore.getAll()
-          const result: Record<string, unknown> = {}
-          const schema = this.settingsSchemas.get(extensionId)
-          const fieldByKey = new Map<string, ExtensionSettingField>()
-          if (schema) {
-            for (const field of schema.fields) {
-              fieldByKey.set(field.key, field)
-              result[field.key] = field.defaultValue
-            }
-          }
-          for (const [k, v] of Object.entries(all)) {
-            if (k.startsWith(SETTINGS_STORAGE_PREFIX)) {
-              const settingKey: string = k.slice(SETTINGS_STORAGE_PREFIX.length)
-              const field: ExtensionSettingField | undefined = fieldByKey.get(settingKey)
-              if (!field || isValidSettingValue(field, v)) {
-                result[settingKey] = v
-              }
-            }
-          }
-          return result
-        }
-      },
-      ui: {
-        notify: (message: string, options?: { variant?: 'info' | 'success' | 'error' }): void => {
-          const variant = options?.variant ?? 'info'
-          if (this.uiBridge) {
-            this.uiBridge.notify(message, variant)
-          } else {
-            logger.info('extensions.notify', { extensionId, variant, message })
-          }
-        },
-        confirm: async (options): Promise<boolean> => {
-          if (this.uiBridge) {
-            return this.uiBridge.confirm(options)
-          }
-          return typeof window !== 'undefined' ? window.confirm(options.title) : false
-        },
-        openDialog: (options: ExtensionDialogOptions): { readonly close: () => void } => {
-          this.dialogNonce += 1
-          const dialogId: number = this.dialogNonce
-          const close = (): void => {
-            if (this.activeDialog?.id === dialogId) {
-              this.activeDialog = null
-              this.invalidateSnapshot()
-            }
-          }
-          this.activeDialog = { id: dialogId, extensionId, options, close }
-          this.invalidateSnapshot()
-          track(close)
-          return { close }
-        },
-        pickFile: async (options = {}): Promise<ExtensionPickedFile | null> => {
-          const input = document.createElement('input')
-          input.type = 'file'
-          input.accept = options.accept ?? ''
-          input.multiple = false
-          const files = await chooseBrowserFiles(input)
-          return files[0] ? readPickedFile(files[0]) : null
-        },
-        pickFiles: async (options = {}): Promise<readonly ExtensionPickedFile[]> => {
-          const input = document.createElement('input')
-          input.type = 'file'
-          input.accept = options.accept ?? ''
-          input.multiple = true
-          const files = await chooseBrowserFiles(input, true)
-          return Promise.all(files.map(readPickedFile))
-        },
-        saveFile: async (
-          fileName,
-          bytes,
-          mimeType = 'application/octet-stream'
-        ): Promise<boolean> => {
-          const blob =
-            bytes instanceof Blob ? bytes : new Blob([bytes as BlobPart], { type: mimeType })
-          const url = URL.createObjectURL(blob)
-          const anchor = document.createElement('a')
-          anchor.href = url
-          anchor.download = fileName
-          anchor.click()
-          window.setTimeout((): void => URL.revokeObjectURL(url), 1000)
-          return true
-        }
-      },
-      net: {
-        fetch: async (url, init) => {
-          if (init?.signal?.aborted) {
-            throw new DOMException('Aborted', 'AbortError')
-          }
-          const requestId: string = crypto.randomUUID()
-          const requestBody = init?.body
-          const bodyBase64 =
-            requestBody instanceof ArrayBuffer
-              ? encodeBase64(new Uint8Array(requestBody))
-              : requestBody instanceof Uint8Array
-                ? encodeBase64(requestBody)
-                : undefined
-          const rawPromise = extensionHttpFetch({
-            url,
-            method: init?.method,
-            headers: init?.headers,
-            body: typeof requestBody === 'string' ? requestBody : undefined,
-            bodyBase64,
-            responseType: init?.responseType,
-            timeoutMs: init?.timeoutMs,
-            requestId
-          })
-          const raw = init?.signal
-            ? await new Promise<Awaited<typeof rawPromise>>((resolve, reject): void => {
-                const onAbort = (): void => {
-                  void abortExtensionHttpRequest(requestId).catch((): void => undefined)
-                  reject(new DOMException('Aborted', 'AbortError'))
-                }
-                init.signal?.addEventListener('abort', onAbort, { once: true })
-                rawPromise.then(
-                  (value): void => {
-                    init.signal?.removeEventListener('abort', onAbort)
-                    resolve(value)
-                  },
-                  (err: unknown): void => {
-                    init.signal?.removeEventListener('abort', onAbort)
-                    reject(err)
-                  }
-                )
-              })
-            : await rawPromise
-          return {
-            status: raw.status,
-            ok: raw.ok,
-            headers: raw.headers,
-            text: async (): Promise<string> => raw.body,
-            json: async <T = unknown>(): Promise<T> => JSON.parse(raw.body) as T,
-            bytes: async (): Promise<Uint8Array> =>
-              raw.bodyBase64 ? decodeBase64(raw.bodyBase64) : new TextEncoder().encode(raw.body),
-            arrayBuffer: async (): Promise<ArrayBuffer> => {
-              const bytes = raw.bodyBase64
-                ? decodeBase64(raw.bodyBase64)
-                : new TextEncoder().encode(raw.body)
-              return bytes.buffer.slice(
-                bytes.byteOffset,
-                bytes.byteOffset + bytes.byteLength
-              ) as ArrayBuffer
-            }
-          }
-        },
-        fetchStream: async (url, init, handlers): Promise<void> => {
-          if (init?.responseType === 'bytes' && !handlers.onBytes) {
-            throw new Error('responseType "bytes" requires an onBytes handler')
-          }
-          if (init?.responseType !== 'bytes' && !handlers.onChunk) {
-            throw new Error('Text streaming requires an onChunk handler')
-          }
-          if (init?.signal?.aborted) {
-            throw new DOMException('Aborted', 'AbortError')
-          }
-          const streamId: string = crypto.randomUUID()
-          let unlisten: UnlistenFn | null = null
-          let settled = false
-
-          await new Promise<void>((resolve, reject): void => {
-            const finish = (err?: unknown): void => {
-              if (settled) return
-              settled = true
-              unlisten?.()
-              unlisten = null
-              init?.signal?.removeEventListener('abort', onAbort)
-              if (err) reject(err)
-              else resolve()
-            }
-
-            const onAbort = (): void => {
-              void abortExtensionHttpRequest(streamId).catch((): void => undefined)
-              finish(new DOMException('Aborted', 'AbortError'))
-            }
-            const fail = (error: unknown): void => {
-              void abortExtensionHttpRequest(streamId).catch((): void => undefined)
-              finish(error)
-            }
-            init?.signal?.addEventListener('abort', onAbort, { once: true })
-
-            void listen<ExtensionHttpStreamPayload>(
-              EXTENSION_HTTP_STREAM_EVENT,
-              (event: TauriEvent<ExtensionHttpStreamPayload>): void => {
-                const payload = event.payload
-                if (payload.streamId !== streamId || settled) return
-                try {
-                  if (payload.kind === 'headers') {
-                    handlers.onHeaders?.({
-                      status: payload.status ?? 200,
-                      ok: Boolean(payload.ok),
-                      headers: payload.headers ?? {}
-                    })
-                  } else if (payload.kind === 'chunk') {
-                    if (init?.responseType === 'bytes') {
-                      if (typeof payload.chunkBase64 !== 'string') {
-                        fail(new Error('Invalid binary stream chunk'))
-                        return
-                      }
-                      handlers.onBytes?.(decodeBase64(payload.chunkBase64))
-                    } else if (typeof payload.chunk === 'string') {
-                      handlers.onChunk?.(payload.chunk)
-                    } else {
-                      fail(new Error('Invalid text stream chunk'))
-                      return
-                    }
-                  } else if (payload.kind === 'done') {
-                    finish()
-                  } else if (payload.kind === 'error') {
-                    finish(new Error(payload.error || 'Stream error'))
-                  }
-                } catch (error: unknown) {
-                  fail(error)
-                }
-              }
-            )
-              .then((dispose: UnlistenFn): void => {
-                if (settled) {
-                  dispose()
-                  return
-                }
-                unlisten = dispose
-                void extensionHttpFetchStream(streamId, {
-                  url,
-                  method: init?.method,
-                  headers: init?.headers,
-                  body: typeof init?.body === 'string' ? init.body : undefined,
-                  bodyBase64:
-                    init?.body instanceof ArrayBuffer
-                      ? encodeBase64(new Uint8Array(init.body))
-                      : init?.body instanceof Uint8Array
-                        ? encodeBase64(init.body)
-                        : undefined,
-                  responseType: init?.responseType,
-                  timeoutMs: init?.timeoutMs
-                }).catch((err: unknown): void => {
-                  finish(err)
-                })
-              })
-              .catch((err: unknown): void => {
-                finish(err)
-              })
-          })
-        }
-      },
-      pixi,
-      t: (key: string, options?: Record<string, unknown>): string => {
-        const ns = `ext.${extensionId}`
-        return i18n.t(key, { ns, defaultValue: key, ...options })
-      }
+  private registerEventListener<TEvent extends ExtensionEventName>(
+    extensionId: string,
+    event: TEvent,
+    listener: (payload: ExtensionEventMap[TEvent]) => void
+  ): DisposeFn {
+    let listeners = this.eventListeners.get(event)
+    if (!listeners) {
+      listeners = new Set()
+      this.eventListeners.set(event, listeners)
+    }
+    const entry: EventListenerEntry<TEvent> = { extensionId, listener }
+    listeners.add(entry as EventListenerEntry)
+    return (): void => {
+      listeners?.delete(entry as EventListenerEntry)
     }
   }
 
@@ -1528,330 +742,6 @@ export class ExtensionHost {
       }
     }
   }
-}
-
-function isValidSettingValue(field: ExtensionSettingField, value: unknown): boolean {
-  switch (field.type) {
-    case 'string':
-    case 'password':
-      return typeof value === 'string'
-    case 'select':
-      return (
-        typeof value === 'string' &&
-        (!field.options ||
-          field.options.length === 0 ||
-          field.options.some((option): boolean => option.value === value))
-      )
-    case 'number':
-      return typeof value === 'number' && Number.isFinite(value)
-    case 'boolean':
-      return typeof value === 'boolean'
-  }
-}
-
-function createStorageStore(extensionId: string, projectName?: string): ExtensionKeyValueStore {
-  return {
-    async get<TValue = unknown>(key: string): Promise<TValue | undefined> {
-      const data = await getExtensionStorage(extensionId, projectName)
-      return data[key] as TValue | undefined
-    },
-    async set(key: string, value: unknown): Promise<void> {
-      await patchExtensionStorage(extensionId, { [key]: value }, [], projectName)
-    },
-    async delete(key: string): Promise<void> {
-      await patchExtensionStorage(extensionId, {}, [key], projectName)
-    },
-    async keys(): Promise<string[]> {
-      const data = await getExtensionStorage(extensionId, projectName)
-      return Object.keys(data)
-    },
-    async getAll(): Promise<Record<string, unknown>> {
-      return getExtensionStorage(extensionId, projectName)
-    }
-  }
-}
-
-function collectSnippetIds(snippets: readonly IdentifiedSnippetData[], target: Set<string>): void {
-  for (const snippet of snippets) {
-    target.add(snippet.id)
-    if (snippet.type === 'Parallel') {
-      collectSnippetIds(snippet.snippets, target)
-    }
-  }
-}
-
-function deduplicateSnippetTree(
-  snippet: IdentifiedSnippetData,
-  usedIds: Set<string>
-): IdentifiedSnippetData {
-  let id: string = snippet.id
-  while (usedIds.has(id)) {
-    id = crypto.randomUUID()
-  }
-  usedIds.add(id)
-  if (snippet.type === 'Parallel') {
-    return {
-      ...snippet,
-      id,
-      snippets: snippet.snippets.map(
-        (child: IdentifiedSnippetData): IdentifiedSnippetData =>
-          deduplicateSnippetTree(child, usedIds)
-      )
-    }
-  }
-  return id === snippet.id ? snippet : { ...snippet, id }
-}
-
-function requireCurrentProject(project: ExtensionProjectSnapshot | null): ExtensionProjectSnapshot {
-  if (!project) throw new Error('No active project available')
-  return project
-}
-
-function chooseBrowserFiles(input: HTMLInputElement, multiple = false): Promise<readonly File[]> {
-  return new Promise((resolve) => {
-    input.multiple = multiple
-    input.style.display = 'none'
-    document.body.appendChild(input)
-    let settled = false
-    const finish = (files: readonly File[]): void => {
-      if (settled) return
-      settled = true
-      input.remove()
-      window.removeEventListener('focus', onFocus)
-      resolve(files)
-    }
-    const onFocus = (): void => {
-      window.setTimeout((): void => finish(Array.from(input.files ?? [])), 250)
-    }
-    input.addEventListener('change', (): void => finish(Array.from(input.files ?? [])), {
-      once: true
-    })
-    window.addEventListener('focus', onFocus, { once: true })
-    input.click()
-  })
-}
-
-async function readPickedFile(file: File): Promise<ExtensionPickedFile> {
-  return {
-    name: file.name,
-    type: file.type,
-    size: file.size,
-    bytes: new Uint8Array(await file.arrayBuffer())
-  }
-}
-
-function createStoryEditBuilder(
-  initial: IdentifiedStoryData
-): StoryEditBuilder & { dirty: boolean } {
-  let current: IdentifiedStoryData = structuredClone(initial)
-  let dirty = false
-
-  const normalizeUniqueSnippet = (snippet: SnippetInput): IdentifiedSnippetData => {
-    const usedIds = new Set<string>()
-    collectSnippetIds(current.snippets, usedIds)
-    const normalized: IdentifiedSnippetData = normalizeStoryIds({
-      version: 1,
-      snippets: [snippet]
-    }).snippets[0]
-    return deduplicateSnippetTree(normalized, usedIds)
-  }
-
-  const mutateParallel = (
-    parallelId: string,
-    mutateChildren: (children: readonly IdentifiedSnippetData[]) => IdentifiedSnippetData[] | null
-  ): boolean => {
-    let changed = false
-    const visit = (snippets: readonly IdentifiedSnippetData[]): IdentifiedSnippetData[] => {
-      let listChanged = false
-      const next = snippets.map((snippet): IdentifiedSnippetData => {
-        if (snippet.id === parallelId && snippet.type === 'Parallel') {
-          const children = mutateChildren(snippet.snippets)
-          if (children === null) return snippet
-          changed = true
-          listChanged = true
-          return { ...snippet, snippets: children }
-        }
-        if (snippet.type !== 'Parallel') return snippet
-        const children = visit(snippet.snippets)
-        if (children === snippet.snippets) return snippet
-        listChanged = true
-        return { ...snippet, snippets: children }
-      })
-      return listChanged ? next : (snippets as IdentifiedSnippetData[])
-    }
-
-    const snippets = visit(current.snippets)
-    if (changed) {
-      current = { ...current, snippets }
-      dirty = true
-    }
-    return changed
-  }
-
-  return {
-    get story(): IdentifiedStoryData {
-      return current
-    },
-    get dirty(): boolean {
-      return dirty
-    },
-    append(snippet: SnippetInput): string {
-      const normalized: IdentifiedSnippetData = normalizeUniqueSnippet(snippet)
-      current = { ...current, snippets: [...current.snippets, normalized] }
-      dirty = true
-      return normalized.id
-    },
-    insertAt(index: number, snippet: SnippetInput): string {
-      const normalized: IdentifiedSnippetData = normalizeUniqueSnippet(snippet)
-      const clamped: number = Math.max(0, Math.min(index, current.snippets.length))
-      const next: IdentifiedSnippetData[] = [...current.snippets]
-      next.splice(clamped, 0, normalized)
-      current = { ...current, snippets: next }
-      dirty = true
-      return normalized.id
-    },
-    update(
-      snippetId: string,
-      updater: (node: IdentifiedSnippetData) => IdentifiedSnippetData
-    ): boolean {
-      let updated = false
-      const visit = (list: readonly IdentifiedSnippetData[]): IdentifiedSnippetData[] =>
-        list.map((item: IdentifiedSnippetData): IdentifiedSnippetData => {
-          if (item.id === snippetId) {
-            updated = true
-            return updater(item)
-          }
-          if (item.type === 'Parallel') {
-            return { ...item, snippets: visit(item.snippets) }
-          }
-          return item
-        })
-      const nextSnippets = visit(current.snippets)
-      if (updated) {
-        current = { ...current, snippets: nextSnippets }
-        dirty = true
-      }
-      return updated
-    },
-    remove(snippetId: string): boolean {
-      let removed = false
-      const visit = (list: readonly IdentifiedSnippetData[]): IdentifiedSnippetData[] => {
-        const out: IdentifiedSnippetData[] = []
-        for (const item of list) {
-          if (item.id === snippetId) {
-            removed = true
-            continue
-          }
-          if (item.type === 'Parallel') {
-            out.push({ ...item, snippets: visit(item.snippets) })
-          } else {
-            out.push(item)
-          }
-        }
-        return out
-      }
-      const nextSnippets = visit(current.snippets)
-      if (removed) {
-        current = { ...current, snippets: nextSnippets }
-        dirty = true
-      }
-      return removed
-    },
-    appendToParallel(parallelId: string, snippet: SnippetInput): string | null {
-      const normalized: IdentifiedSnippetData = normalizeUniqueSnippet(snippet)
-      const changed: boolean = mutateParallel(parallelId, (children) => [...children, normalized])
-      return changed ? normalized.id : null
-    },
-    insertIntoParallelAt(parallelId: string, index: number, snippet: SnippetInput): string | null {
-      const normalized: IdentifiedSnippetData = normalizeUniqueSnippet(snippet)
-      const changed: boolean = mutateParallel(parallelId, (children) => {
-        const insertionIndex: number = Number.isFinite(index)
-          ? Math.max(0, Math.min(Math.trunc(index), children.length))
-          : children.length
-        const next: IdentifiedSnippetData[] = [...children]
-        next.splice(insertionIndex, 0, normalized)
-        return next
-      })
-      return changed ? normalized.id : null
-    },
-    updateInParallel(
-      parallelId: string,
-      snippetId: string,
-      updater: (snippet: IdentifiedSnippetData) => IdentifiedSnippetData
-    ): boolean {
-      return mutateParallel(parallelId, (children) => {
-        const index: number = children.findIndex((snippet) => snippet.id === snippetId)
-        if (index < 0) return null
-        const next: IdentifiedSnippetData[] = [...children]
-        next[index] = updater(next[index])
-        return next
-      })
-    },
-    removeFromParallel(parallelId: string, snippetId: string): boolean {
-      return mutateParallel(parallelId, (children) => {
-        const next: IdentifiedSnippetData[] = children.filter(
-          (snippet): boolean => snippet.id !== snippetId
-        )
-        return next.length === children.length ? null : next
-      })
-    },
-    replaceStory(nextStory: StoryInput | IdentifiedStoryData): void {
-      current = normalizeStoryIds(nextStory)
-      dirty = true
-    }
-  }
-}
-
-function storyUsesExtension(
-  snippets: readonly IdentifiedSnippetData[],
-  extensionId: string
-): boolean {
-  const prefix = `ext.${extensionId}/`
-  for (const snippet of snippets) {
-    if (snippet.type === 'ext' && snippet.extension === extensionId) return true
-    if (
-      snippet.type === 'ApplyEffect' &&
-      snippet.data.effect.type === 'Ext' &&
-      snippet.data.effect.name.startsWith(prefix)
-    ) {
-      return true
-    }
-    if (snippet.type === 'Parallel' && storyUsesExtension(snippet.snippets, extensionId)) {
-      return true
-    }
-  }
-  return false
-}
-
-function injectThemeStyle(
-  extensionId: string,
-  themeId: string,
-  definition: ExtensionThemeDefinition
-): HTMLStyleElement | null {
-  if (typeof document === 'undefined') return null
-  const lightRules: string = formatTokenRules(definition.tokens)
-  const darkRules: string = definition.darkTokens ? formatTokenRules(definition.darkTokens) : ''
-  const cssParts: string[] = []
-  if (lightRules) cssParts.push(`:root {\n${lightRules}\n}`)
-  if (darkRules) cssParts.push(`.dark {\n${darkRules}\n}`)
-  if (cssParts.length === 0) return null
-
-  const styleEl: HTMLStyleElement = document.createElement('style')
-  styleEl.dataset.extId = extensionId
-  styleEl.dataset.extTheme = themeId
-  styleEl.textContent = cssParts.join('\n')
-  document.head.appendChild(styleEl)
-  return styleEl
-}
-
-function formatTokenRules(tokens: Readonly<Record<string, string | undefined>>): string {
-  return Object.entries(tokens)
-    .filter(
-      (entry): entry is [string, string] =>
-        typeof entry[1] === 'string' && entry[0].startsWith('--')
-    )
-    .map(([key, value]: [string, string]): string => `  ${key}: ${value};`)
-    .join('\n')
 }
 
 function sortByDependencies(extensions: readonly InstalledExtension[]): InstalledExtension[] {
@@ -1901,19 +791,3 @@ function scheduleIdle(callback: () => void): void {
 }
 
 export const extensionHost = new ExtensionHost()
-
-function encodeBase64(bytes: Uint8Array): string {
-  let binary = ''
-  const chunkSize = 0x8000
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
-  }
-  return btoa(binary)
-}
-
-function decodeBase64(value: string): Uint8Array {
-  const binary = atob(value)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return bytes
-}

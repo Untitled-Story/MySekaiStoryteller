@@ -16,7 +16,6 @@ import {
 } from '@tauri-apps/api/window'
 import {
   ArrowLeft,
-  ChevronRight,
   CirclePlay,
   Clapperboard,
   Ellipsis,
@@ -44,14 +43,6 @@ import {
 import { Button } from '@/components/ui/Button'
 import { VideoExportDialog, type VideoExportProjectData } from '@/components/VideoExportDialog'
 import { Toast, type ToastVariant } from '@/components/ui/Toast'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Input'
 import { cn } from '@/lib/style'
 import {
@@ -63,7 +54,6 @@ import {
 } from '@/extensions'
 import { isMobileRuntime } from '@/lib/platform'
 import { describeError as describeLogError, logger } from '@/lib/logger'
-import { ModelSourcePicker, type ModelSource } from '@/components/ModelSourcePicker'
 import type { ImportedModelResult, ModelRegistry } from '@/modelRegistry/schema'
 import { getModelRegistry, importGlobalModel } from '@/modelRegistry/api'
 import {
@@ -74,8 +64,7 @@ import {
   getProjectPath,
   importProjectAsset,
   registerProjectModel,
-  renameProjectAsset,
-  setProjectAssets
+  renameProjectAsset
 } from '@/project/api'
 import type {
   BackgroundAsset,
@@ -93,7 +82,7 @@ import { exportProjectArchive } from '@/project/archive'
 import { getSettings } from '@/settings/api'
 import { matchesShortcut, normalizeShortcutSettings } from '@/settings/shortcuts'
 import type { AppSettings, ShortcutSettings } from '@/settings/types'
-import { getProjectStory, setProjectStory } from '@/story/api'
+import { getProjectStory } from '@/story/api'
 import { normalizeStoryIds, type StoryData } from '@/story'
 import { getDataPath } from '@/workspace/api'
 import { openPlayerWindow } from '@/windows/api'
@@ -110,6 +99,14 @@ import { AssetPreviewPane } from './AssetPreviewPane'
 import { EditorMoreSheet } from './EditorMoreSheet'
 import { EditorPreview, type EditorPreviewInput } from './EditorPreview'
 import { EditorSidebar, type EditorSidebarTab } from './EditorSidebar'
+import { useEditorPersistence } from './useEditorPersistence'
+import {
+  AssetDeleteDialog,
+  EditorStateMessage,
+  ModelRegistrationDialog,
+  ProjectSwitchDialog,
+  type AssetDeletePrompt
+} from './EditorDialogs'
 import {
   createDocumentHistory,
   countSnippetSubtree,
@@ -163,33 +160,10 @@ type LoadState =
   | { status: 'ready'; error?: never }
   | { status: 'error'; error: string }
 
-type AssetDeletePrompt = {
-  selection: EditorAssetSelection
-  references: readonly ProjectAssetReference[]
-}
-
-type StorySaveStatus = 'saved' | 'dirty' | 'saving' | 'error'
-
 type EditorNotice = {
   id: number
   message: string
   variant: ToastVariant
-}
-
-type PersistedStorySnapshot = {
-  projectName: string
-  story: EditorStory
-}
-
-type QueuedStorySave = {
-  projectName: string
-  fingerprint: string
-  promise: Promise<boolean>
-}
-
-type PendingAssetWrite = {
-  projectName: string
-  assets: ProjectAssets
 }
 
 const EMPTY_ASSETS: ProjectAssets = {
@@ -200,10 +174,6 @@ const EMPTY_ASSETS: ProjectAssets = {
 }
 
 const INITIAL_STORY: EditorStory = createDocumentHistory({ version: 1, snippets: [] }).present
-const STRUCTURE_AUTOSAVE_DELAY_MS: number = 200
-const INPUT_AUTOSAVE_DELAY_MS: number = 800
-const ASSET_AUTOSAVE_DELAY_MS: number = 650
-const SAVE_RETRY_DELAY_MS: number = 600
 
 export default function App({
   settings,
@@ -265,48 +235,47 @@ export default function App({
   const [activeSnippetIds, setActiveSnippetIds] = useState<ReadonlySet<string>>(
     (): ReadonlySet<string> => new Set()
   )
-  const [savingStory, setSavingStory] = useState<boolean>(false)
-  const [savingAssets, setSavingAssets] = useState<boolean>(false)
-  const [assetWritePending, setAssetWritePending] = useState<boolean>(false)
-  const [storySaveStatus, setStorySaveStatus] = useState<StorySaveStatus>('saved')
-  const [storySaveError, setStorySaveError] = useState<string | null>(null)
-  const [projectMutationInProgress, setProjectMutationInProgress] = useState<boolean>(false)
   const [exportingProject, setExportingProject] = useState<boolean>(false)
   const [editorNotice, setEditorNotice] = useState<EditorNotice | null>(null)
   const [registerModelOpen, setRegisterModelOpen] = useState<boolean>(false)
   const [videoExportOpen, setVideoExportOpen] = useState<boolean>(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const inputMergeTimerRef = useRef<number | null>(null)
-  const storySaveTimerRef = useRef<number | null>(null)
-  const assetWriteTimerRef = useRef<number | null>(null)
   const blockedSwitchProjectRef = useRef<string | null>(null)
   const projectSwitchAttemptRef = useRef<string | null>(null)
-  const projectMutationCountRef = useRef<number>(0)
-  const assetsRef = useRef<ProjectAssets>(EMPTY_ASSETS)
-  const storyRef = useRef<EditorStory>(INITIAL_STORY)
   const loadedProjectRef = useRef<LoadedEditorProject | null>(null)
-  const projectWriteQueueRef = useRef<Promise<void>>(Promise.resolve())
-  const queuedStorySaveRef = useRef<QueuedStorySave | null>(null)
-  const queuedAssetWriteRef = useRef<Promise<boolean> | null>(null)
-  const pendingAssetWriteRef = useRef<PendingAssetWrite | null>(null)
-  const lastPersistedStoryRef = useRef<PersistedStorySnapshot | null>(null)
-  const saveSessionRef = useRef<number>(0)
   const allowWindowCloseRef = useRef<boolean>(false)
-  const beginStorySaveSessionRef = useRef<(projectName: string, savedStory: EditorStory) => void>(
-    (): void => undefined
-  )
-  const enqueueStorySaveRef = useRef<
-    (projectName: string, snapshot: EditorStory) => Promise<boolean>
-  >((): Promise<boolean> => Promise.resolve(false))
   const flushEditorWritesRef = useRef<() => Promise<boolean>>(
     (): Promise<boolean> => Promise.resolve(true)
   )
   const canManualSaveRef = useRef<boolean>(false)
 
   const story: EditorStory = history.present
-  storyRef.current = story
-  loadedProjectRef.current = loadedProject
+  const loadedProjectName: string | null = loadedProject?.previewInput.projectName ?? null
   const isDirty: boolean = !storiesEqual(history.present, history.saved)
+  const persistence = useEditorPersistence({
+    projectName: loadedProjectName,
+    story,
+    assets: loadedProject?.previewInput.assets ?? EMPTY_ASSETS,
+    isDirty,
+    activeMergeKey: history.activeMergeKey,
+    dispatchHistory,
+    setActionError
+  })
+  const {
+    assetsRef,
+    storyRef,
+    savingStory,
+    savingAssets,
+    assetWritePending,
+    storySaveStatus,
+    storySaveError,
+    setStorySaveError,
+    projectMutationInProgress,
+    beginStorySaveSessionRef,
+    runProjectMutation
+  } = persistence
+  loadedProjectRef.current = loadedProject
   const editorSaving: boolean = savingStory || savingAssets || projectMutationInProgress
   const canManualSave: boolean =
     !editorSaving && (isDirty || storySaveStatus === 'error' || assetWritePending)
@@ -318,7 +287,6 @@ export default function App({
         ? t('editor.saveNow')
         : t('editor.saved')
   const visibleError: string | null = storySaveError ?? actionError
-  const loadedProjectName: string | null = loadedProject?.previewInput.projectName ?? null
   const selectedNode = findEditorNode(story, selectedNodeId)
   const previewTargetNode: ReturnType<typeof findEditorNode> = findEditorNode(
     story,
@@ -366,10 +334,6 @@ export default function App({
     [settings?.shortcuts]
   )
 
-  useEffect((): void => {
-    assetsRef.current = loadedProject?.previewInput.assets ?? EMPTY_ASSETS
-  }, [loadedProject])
-
   useEffect((): (() => void) => {
     const onAssetsChanged = (event: Event): void => {
       const detail = (event as CustomEvent<{ projectName: string; assets: ProjectAssets }>).detail
@@ -403,7 +367,7 @@ export default function App({
     return (): void => {
       disposeEditor()
     }
-  }, [selectedNodeId, selection.ids])
+  }, [selectedNodeId, selection.ids, storyRef])
 
   useEffect((): void => {
     if (!loadedProject) {
@@ -453,9 +417,6 @@ export default function App({
       if (inputMergeTimerRef.current !== null) {
         window.clearTimeout(inputMergeTimerRef.current)
       }
-      clearStorySaveTimer()
-      clearAssetWriteTimer()
-      saveSessionRef.current += 1
     }
   }, [])
 
@@ -618,7 +579,7 @@ export default function App({
     return (): void => {
       cancelled = true
     }
-  }, [activeProjectName, t])
+  }, [activeProjectName, beginStorySaveSessionRef, setStorySaveError, t])
 
   // Undo, redo and edits from extensions can remove snippets that are selected.
   useEffect((): void => {
@@ -645,236 +606,6 @@ export default function App({
       dispatchHistory({ type: 'commit', story: repairedStory })
     }
   }, [loadedProject, story])
-
-  useEffect((): (() => void) | undefined => {
-    if (!loadedProjectName) return undefined
-
-    clearStorySaveTimer()
-    const projectName: string = loadedProjectName
-    const fingerprint: string = storyFingerprint(story)
-    const queuedSave: QueuedStorySave | null = queuedStorySaveRef.current
-    const hasDifferentQueuedSave: boolean = Boolean(
-      queuedSave && queuedSave.projectName === projectName && queuedSave.fingerprint !== fingerprint
-    )
-
-    if (!isDirty && !hasDifferentQueuedSave) {
-      setStorySaveStatus('saved')
-      return undefined
-    }
-
-    setStorySaveStatus(
-      (current: StorySaveStatus): StorySaveStatus => (current === 'saving' ? current : 'dirty')
-    )
-    const delayMs: number = history.activeMergeKey
-      ? INPUT_AUTOSAVE_DELAY_MS
-      : STRUCTURE_AUTOSAVE_DELAY_MS
-    storySaveTimerRef.current = window.setTimeout((): void => {
-      storySaveTimerRef.current = null
-      void enqueueStorySaveRef.current(projectName, story)
-    }, delayMs)
-
-    return (): void => clearStorySaveTimer()
-  }, [history.activeMergeKey, isDirty, loadedProjectName, story])
-
-  function clearStorySaveTimer(): void {
-    if (storySaveTimerRef.current === null) return
-    window.clearTimeout(storySaveTimerRef.current)
-    storySaveTimerRef.current = null
-  }
-
-  function clearAssetWriteTimer(): void {
-    if (assetWriteTimerRef.current === null) return
-    window.clearTimeout(assetWriteTimerRef.current)
-    assetWriteTimerRef.current = null
-  }
-
-  function beginStorySaveSession(projectName: string, savedStory: EditorStory): void {
-    clearStorySaveTimer()
-    clearAssetWriteTimer()
-    saveSessionRef.current += 1
-    queuedStorySaveRef.current = null
-    queuedAssetWriteRef.current = null
-    pendingAssetWriteRef.current = null
-    lastPersistedStoryRef.current = { projectName, story: savedStory }
-    setSavingStory(false)
-    setSavingAssets(false)
-    setAssetWritePending(false)
-    setStorySaveStatus('saved')
-  }
-
-  function invalidateSaveSession(): void {
-    clearStorySaveTimer()
-    clearAssetWriteTimer()
-    saveSessionRef.current += 1
-    queuedStorySaveRef.current = null
-    queuedAssetWriteRef.current = null
-    pendingAssetWriteRef.current = null
-    setSavingStory(false)
-    setSavingAssets(false)
-    setAssetWritePending(false)
-  }
-
-  function enqueueStorySave(projectName: string, snapshot: EditorStory): Promise<boolean> {
-    const fingerprint: string = storyFingerprint(snapshot)
-    const queuedSave: QueuedStorySave | null = queuedStorySaveRef.current
-    if (
-      queuedSave &&
-      queuedSave.projectName === projectName &&
-      queuedSave.fingerprint === fingerprint
-    ) {
-      return queuedSave.promise
-    }
-
-    const persisted: PersistedStorySnapshot | null = lastPersistedStoryRef.current
-    if (
-      !queuedSave &&
-      persisted?.projectName === projectName &&
-      storiesEqual(persisted.story, snapshot)
-    ) {
-      return Promise.resolve(true)
-    }
-
-    const session: number = saveSessionRef.current
-    const startedAt: number = performance.now()
-    const task: Promise<boolean> = projectWriteQueueRef.current.then(async (): Promise<boolean> => {
-      if (session !== saveSessionRef.current) return false
-
-      setSavingStory(true)
-      setStorySaveStatus('saving')
-      setStorySaveError(null)
-      logger.info('editor.story_save_started', {
-        projectName,
-        snapshotBytes: fingerprint.length
-      })
-
-      try {
-        await saveStoryWithRetry(projectName, snapshot)
-        if (session !== saveSessionRef.current) return false
-
-        lastPersistedStoryRef.current = { projectName, story: snapshot }
-        dispatchHistory({ type: 'save', story: snapshot })
-        const latestMatches: boolean = storiesEqual(storyRef.current, snapshot)
-        setStorySaveStatus(latestMatches ? 'saved' : 'dirty')
-        logger.info('editor.story_save_completed', {
-          projectName,
-          snapshotBytes: fingerprint.length,
-          durationMs: Math.round(performance.now() - startedAt),
-          latestMatches
-        })
-        return true
-      } catch (error: unknown) {
-        if (session !== saveSessionRef.current) return false
-        const message: string = describeError(error, t('editor.saveStoryFailed'))
-        setStorySaveStatus('error')
-        setStorySaveError(message)
-        logger.error('editor.story_save_failed', {
-          projectName,
-          snapshotBytes: fingerprint.length,
-          durationMs: Math.round(performance.now() - startedAt),
-          error: describeLogError(error)
-        })
-        return false
-      } finally {
-        if (session === saveSessionRef.current) setSavingStory(false)
-      }
-    })
-
-    projectWriteQueueRef.current = task.then((): void => undefined)
-    queuedStorySaveRef.current = { projectName, fingerprint, promise: task }
-    void task.then((): void => {
-      if (queuedStorySaveRef.current?.promise === task) queuedStorySaveRef.current = null
-    })
-    return task
-  }
-
-  async function saveStoryWithRetry(projectName: string, snapshot: EditorStory): Promise<void> {
-    try {
-      await setProjectStory(projectName, snapshot)
-    } catch (error: unknown) {
-      logger.warn('editor.story_save_retry', {
-        projectName,
-        error: describeLogError(error)
-      })
-      await waitForDelay(SAVE_RETRY_DELAY_MS)
-      await setProjectStory(projectName, snapshot)
-    }
-  }
-
-  function scheduleAssetWrite(projectName: string, assets: ProjectAssets): void {
-    pendingAssetWriteRef.current = { projectName, assets }
-    setAssetWritePending(true)
-    clearAssetWriteTimer()
-    assetWriteTimerRef.current = window.setTimeout((): void => {
-      assetWriteTimerRef.current = null
-      void flushAssetWrites()
-    }, ASSET_AUTOSAVE_DELAY_MS)
-  }
-
-  function enqueueAssetWrite(write: PendingAssetWrite): Promise<boolean> {
-    const session: number = saveSessionRef.current
-    const task: Promise<boolean> = projectWriteQueueRef.current.then(async (): Promise<boolean> => {
-      if (session !== saveSessionRef.current) return false
-
-      setSavingAssets(true)
-      try {
-        await saveAssetsWithRetry(write.projectName, write.assets)
-        if (session !== saveSessionRef.current) return false
-        setActionError(null)
-        if (!pendingAssetWriteRef.current) setAssetWritePending(false)
-        return true
-      } catch (error: unknown) {
-        if (session !== saveSessionRef.current) return false
-        if (!pendingAssetWriteRef.current) pendingAssetWriteRef.current = write
-        setAssetWritePending(true)
-        setActionError(describeError(error, t('editor.saveAssetsFailed')))
-        logger.error('editor.assets_save_failed', {
-          projectName: write.projectName,
-          error: describeLogError(error)
-        })
-        return false
-      } finally {
-        if (session === saveSessionRef.current) setSavingAssets(false)
-      }
-    })
-
-    projectWriteQueueRef.current = task.then((): void => undefined)
-    queuedAssetWriteRef.current = task
-    void task.then((): void => {
-      if (queuedAssetWriteRef.current === task) queuedAssetWriteRef.current = null
-    })
-    return task
-  }
-
-  async function saveAssetsWithRetry(projectName: string, assets: ProjectAssets): Promise<void> {
-    try {
-      await setProjectAssets(projectName, assets)
-    } catch (error: unknown) {
-      logger.warn('editor.assets_save_retry', {
-        projectName,
-        error: describeLogError(error)
-      })
-      await waitForDelay(SAVE_RETRY_DELAY_MS)
-      await setProjectAssets(projectName, assets)
-    }
-  }
-
-  async function flushAssetWrites(): Promise<boolean> {
-    clearAssetWriteTimer()
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const pendingWrite: PendingAssetWrite | null = pendingAssetWriteRef.current
-      if (pendingWrite) pendingAssetWriteRef.current = null
-      const task: Promise<boolean> | null = pendingWrite
-        ? enqueueAssetWrite(pendingWrite)
-        : queuedAssetWriteRef.current
-      if (!task) return true
-
-      const saved: boolean = await task
-      if (!saved) return false
-      if (!pendingAssetWriteRef.current) return true
-    }
-    setActionError(t('editor.assetsChanging'))
-    return false
-  }
 
   function commitStory(nextStory: EditorStory, mergeKey?: string): void {
     dispatchHistory({ type: 'commit', story: nextStory, mergeKey })
@@ -941,6 +672,11 @@ export default function App({
     }
   }
 
+  function flushEditorWrites(): Promise<boolean> {
+    flushInputMerge()
+    return persistence.flushEditorWrites()
+  }
+
   function flushInputMerge(): void {
     if (inputMergeTimerRef.current !== null) {
       window.clearTimeout(inputMergeTimerRef.current)
@@ -949,67 +685,6 @@ export default function App({
     dispatchHistory({ type: 'flush-merge' })
   }
 
-  async function saveStory(): Promise<boolean> {
-    if (!loadedProject) return false
-    flushInputMerge()
-    clearStorySaveTimer()
-    const projectName: string = loadedProject.previewInput.projectName
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const snapshot: EditorStory = storyRef.current
-      const saved: boolean = await enqueueStorySave(projectName, snapshot)
-      if (!saved) return false
-
-      const latestStory: EditorStory = storyRef.current
-      const queuedSave: QueuedStorySave | null = queuedStorySaveRef.current
-      const queuedDifferentSnapshot: boolean = Boolean(
-        queuedSave &&
-          queuedSave.projectName === projectName &&
-          queuedSave.fingerprint !== storyFingerprint(latestStory)
-      )
-      const persisted: PersistedStorySnapshot | null = lastPersistedStoryRef.current
-      if (
-        !queuedDifferentSnapshot &&
-        persisted?.projectName === projectName &&
-        storiesEqual(persisted.story, latestStory)
-      ) {
-        return true
-      }
-    }
-
-    setStorySaveStatus('error')
-    setStorySaveError(t('editor.storyChanging'))
-    return false
-  }
-
-  async function flushEditorWrites(): Promise<boolean> {
-    const storySaved: boolean = await saveStory()
-    const assetsSaved: boolean = await flushAssetWrites()
-    await projectWriteQueueRef.current
-    return storySaved && assetsSaved
-  }
-
-  function runProjectMutation<TResult>(mutation: () => Promise<TResult>): Promise<TResult> {
-    function finishProjectMutation(): void {
-      projectMutationCountRef.current = Math.max(0, projectMutationCountRef.current - 1)
-      setProjectMutationInProgress(projectMutationCountRef.current > 0)
-    }
-
-    projectMutationCountRef.current += 1
-    setProjectMutationInProgress(true)
-    const task: Promise<TResult> = projectWriteQueueRef.current.then(mutation)
-    projectWriteQueueRef.current = task.then(
-      (): void => undefined,
-      (): void => undefined
-    )
-    void task.then(
-      (): void => finishProjectMutation(),
-      (): void => finishProjectMutation()
-    )
-    return task
-  }
-
-  beginStorySaveSessionRef.current = beginStorySaveSession
-  enqueueStorySaveRef.current = enqueueStorySave
   flushEditorWritesRef.current = flushEditorWrites
 
   function addSnippet(type: AddableSnippetType): void {
@@ -1151,7 +826,7 @@ export default function App({
   }
 
   function replaceAssets(nextAssets: ProjectAssets): void {
-    assetsRef.current = nextAssets
+    persistence.setAssetsSnapshot(nextAssets)
     setLoadedProject((current: LoadedEditorProject | null): LoadedEditorProject | null =>
       current
         ? {
@@ -1184,7 +859,7 @@ export default function App({
     const nextAssets: ProjectAssets = update(assetsRef.current)
     const projectName: string = loadedProject.previewInput.projectName
     replaceAssets(nextAssets)
-    scheduleAssetWrite(projectName, nextAssets)
+    persistence.scheduleAssetWrite(projectName, nextAssets)
   }
 
   function updateModelAsset(key: string, asset: ModelAsset): void {
@@ -1237,7 +912,7 @@ export default function App({
     const saved: boolean = await flushEditorWrites()
     if (!saved) return
     const persistedBeforeRename: EditorStory =
-      lastPersistedStoryRef.current?.story ?? storyRef.current
+      persistence.getLastPersistedStory() ?? storyRef.current
     try {
       await runProjectMutation(async (): Promise<void> => {
         const nextAssets: ProjectAssets = await renameProjectAsset(
@@ -1259,7 +934,10 @@ export default function App({
           selection.key,
           nextKey
         )
-        beginStorySaveSession(loadedProject.previewInput.projectName, persistedRewrittenStory)
+        beginStorySaveSessionRef.current(
+          loadedProject.previewInput.projectName,
+          persistedRewrittenStory
+        )
         dispatchHistory({ type: 'load', story: persistedRewrittenStory })
         if (!storiesEqual(currentRewrittenStory, persistedRewrittenStory)) {
           dispatchHistory({ type: 'commit', story: currentRewrittenStory })
@@ -1340,7 +1018,7 @@ export default function App({
       setProjectSwitchNeedsDecision(false)
       return
     }
-    if (action === 'discard') invalidateSaveSession()
+    if (action === 'discard') persistence.invalidateSaveSession()
     blockedSwitchProjectRef.current = null
     projectSwitchAttemptRef.current = null
     setPendingProjectName(null)
@@ -2076,349 +1754,6 @@ export default function App({
   )
 }
 
-function EditorStateMessage({
-  title,
-  detail,
-  loading = false,
-  onRetry
-}: {
-  title: string
-  detail: string
-  loading?: boolean
-  onRetry?: () => void
-}): JSX.Element {
-  const { t } = useTranslation()
-  return (
-    <main className="flex h-screen items-center justify-center bg-background p-8 text-center">
-      <div className="max-w-md">
-        {loading && (
-          <LoaderCircle className="mx-auto mb-4 size-5 animate-spin text-muted-foreground" />
-        )}
-        <h1 className="text-base font-semibold">{title}</h1>
-        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{detail}</p>
-        {onRetry && (
-          <Button type="button" variant="outline" size="sm" className="mt-5" onClick={onRetry}>
-            {t('common.retry')}
-          </Button>
-        )}
-      </div>
-    </main>
-  )
-}
-
-function ProjectSwitchDialog({
-  targetProjectName,
-  saving,
-  onAction
-}: {
-  targetProjectName: string | null
-  saving: boolean
-  onAction: (action: 'save' | 'discard' | 'cancel') => Promise<void>
-}): JSX.Element {
-  const { t } = useTranslation()
-  return (
-    <AlertDialog open={targetProjectName !== null}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('editor.autosaveFailed')}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {t('editor.projectSwitchSaveFailed', { name: targetProjectName ?? '' })}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={saving}
-            onClick={(): void => void onAction('cancel')}
-          >
-            {t('common.cancel')}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={saving}
-            onClick={(): void => void onAction('discard')}
-          >
-            {t('editor.discardChanges')}
-          </Button>
-          <Button type="button" disabled={saving} onClick={(): void => void onAction('save')}>
-            {t('editor.retryAndSwitch')}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
-function AssetDeleteDialog({
-  prompt,
-  onCancel,
-  onConfirm
-}: {
-  prompt: AssetDeletePrompt | null
-  onCancel: () => void
-  onConfirm: () => Promise<void>
-}): JSX.Element {
-  const { t } = useTranslation()
-  const blocked: boolean = Boolean(prompt && prompt.references.length > 0)
-  return (
-    <AlertDialog
-      open={prompt !== null}
-      onOpenChange={(open: boolean): void => {
-        if (!open) onCancel()
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {blocked ? t('editor.referencedAssetTitle') : t('editor.deleteAssetTitle')}
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {blocked
-              ? t('editor.referencedAssetDescription', {
-                  count: prompt?.references.length ?? 0,
-                  key: prompt?.selection.key ?? ''
-                })
-              : t('editor.deleteAssetDescription', {
-                  key: prompt?.selection.key ?? ''
-                })}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {blocked && (
-          <ul className="max-h-40 space-y-1 overflow-auto rounded-md border bg-muted/20 px-3 py-2 font-mono text-xs text-muted-foreground">
-            {prompt?.references.map(
-              (reference: ProjectAssetReference): JSX.Element => (
-                <li key={`${reference.path}:${reference.snippetId ?? reference.snippetType}`}>
-                  {reference.path} · {reference.snippetType}
-                </li>
-              )
-            )}
-          </ul>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel onClick={onCancel}>
-            {blocked ? t('editor.acknowledged') : t('common.cancel')}
-          </AlertDialogCancel>
-          {!blocked && (
-            <AlertDialogAction
-              className="bg-destructive text-white hover:bg-destructive/90"
-              onClick={(): void => void onConfirm()}
-            >
-              {t('common.delete')}
-            </AlertDialogAction>
-          )}
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
-function ModelRegistrationDialog({
-  open,
-  registry,
-  onOpenChange,
-  onRegister,
-  onImport
-}: {
-  open: boolean
-  registry: ModelRegistry
-  onOpenChange: (open: boolean) => void
-  onRegister: (modelId: string, key: string, name: string) => Promise<void>
-  onImport: (
-    sourcePath: string,
-    archiveEntry: string | undefined,
-    key: string,
-    name: string
-  ) => Promise<void>
-}): JSX.Element {
-  const { t } = useTranslation()
-  const modelEntries = useMemo(
-    (): [string, ModelRegistry['models'][string]][] =>
-      Object.entries(registry.models).sort(([left], [right]): number => left.localeCompare(right)),
-    [registry.models]
-  )
-  const firstModelId: string = modelEntries[0]?.[0] ?? ''
-  const [mode, setMode] = useState<'existing' | 'import'>('existing')
-  const [modelId, setModelId] = useState<string>('')
-  const [source, setSource] = useState<ModelSource | null>(null)
-  const [key, setKey] = useState<string>('')
-  const [name, setName] = useState<string>('')
-  const [submitting, setSubmitting] = useState<boolean>(false)
-  const [error, setError] = useState<string>('')
-
-  useEffect((): void => {
-    if (!open) return
-    setMode('existing')
-    setModelId(firstModelId)
-    setSource(null)
-    setKey('')
-    setName('')
-    setSubmitting(false)
-    setError('')
-  }, [firstModelId, open])
-
-  async function submit(): Promise<void> {
-    if (submitting) return
-    setSubmitting(true)
-    setError('')
-    try {
-      if (mode === 'existing') {
-        await onRegister(modelId, key, name)
-      } else if (source) {
-        await onImport(source.sourcePath, source.archiveEntry, key, name)
-      }
-    } catch (submitError: unknown) {
-      setError(
-        describeError(
-          submitError,
-          mode === 'existing' ? t('editor.registerModelFailed') : t('editor.importModelFailed')
-        )
-      )
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg min-w-0 overflow-hidden">
-        <DialogHeader className="min-w-0">
-          <DialogTitle>{t('editor.addModel')}</DialogTitle>
-          <DialogDescription>{t('editor.addModelDescription')}</DialogDescription>
-        </DialogHeader>
-
-        <div className="grid min-w-0 grid-cols-2 rounded-md bg-muted p-1">
-          <button
-            type="button"
-            className={cn(
-              'h-8 rounded-sm text-xs transition-colors',
-              mode === 'existing'
-                ? 'bg-background font-medium shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-            disabled={submitting}
-            onClick={(): void => {
-              setMode('existing')
-              setError('')
-            }}
-          >
-            {t('editor.existingModels')}
-          </button>
-          <button
-            type="button"
-            className={cn(
-              'h-8 rounded-sm text-xs transition-colors',
-              mode === 'import'
-                ? 'bg-background font-medium shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-            disabled={submitting}
-            onClick={(): void => {
-              setMode('import')
-              setError('')
-            }}
-          >
-            {t('editor.importModel')}
-          </button>
-        </div>
-
-        <div className="min-w-0 space-y-4">
-          {mode === 'existing' ? (
-            <label className="block min-w-0 text-xs font-medium text-muted-foreground">
-              {t('editor.globalModel')}
-              {modelEntries.length > 0 ? (
-                <select
-                  className="mt-2 h-9 w-full min-w-0 max-w-full rounded-md border bg-background px-2 text-sm text-foreground"
-                  value={modelId}
-                  disabled={submitting}
-                  onChange={(event: ChangeEvent<HTMLSelectElement>): void =>
-                    setModelId(event.currentTarget.value)
-                  }
-                >
-                  {modelEntries.map(
-                    ([id, entry]): JSX.Element => (
-                      <option key={id} value={id}>
-                        {entry.name ?? id} · {id}
-                      </option>
-                    )
-                  )}
-                </select>
-              ) : (
-                <span className="mt-2 block rounded-md border border-dashed px-3 py-4 text-sm font-normal">
-                  {t('editor.noGlobalModels')}
-                </span>
-              )}
-            </label>
-          ) : (
-            <ModelSourcePicker
-              value={source}
-              disabled={submitting}
-              onChange={setSource}
-              onError={setError}
-            />
-          )}
-
-          <label className="block min-w-0 text-xs font-medium text-muted-foreground">
-            {t('editor.optionalDisplayName')}
-            <Input
-              value={name}
-              disabled={submitting}
-              className="mt-2 h-9"
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                setName(event.currentTarget.value)
-              }
-            />
-          </label>
-          <details className="group min-w-0 max-w-full overflow-hidden rounded-md border bg-muted/15">
-            <summary className="flex h-9 cursor-pointer list-none items-center gap-2 px-3 text-xs font-medium text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
-              {t('editor.advanced')}
-            </summary>
-            <div className="border-t px-3 py-3">
-              <label className="block text-xs font-medium text-muted-foreground">
-                {t('editor.projectAssetKey')}
-                <Input
-                  value={key}
-                  disabled={submitting}
-                  placeholder={t('editor.autoGeneratePlaceholder')}
-                  className="mt-2 h-9 font-mono text-xs"
-                  onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                    setKey(event.currentTarget.value)
-                  }
-                />
-              </label>
-            </div>
-          </details>
-          {error && <p className="min-w-0 break-all text-xs leading-5 text-destructive">{error}</p>}
-        </div>
-
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={submitting}
-            onClick={(): void => onOpenChange(false)}
-          >
-            {t('common.cancel')}
-          </Button>
-          <Button
-            type="button"
-            disabled={submitting || (mode === 'existing' ? !modelId : !source)}
-            onClick={(): void => void submit()}
-          >
-            {submitting
-              ? t('common.processing')
-              : mode === 'existing'
-                ? t('editor.addToProject')
-                : t('editor.importAndAdd')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 async function loadEditorProject(projectName: string): Promise<LoadedEditorProject> {
   const [metadata, story, assets, modelRegistry, settings, dataPath, projectPath] =
     await Promise.all([
@@ -2482,14 +1817,4 @@ function firstAssetSelection(assets: ProjectAssets): EditorAssetSelection | null
 
 function describeError(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
-}
-
-function storyFingerprint(story: EditorStory): string {
-  return JSON.stringify(story)
-}
-
-function waitForDelay(delayMs: number): Promise<void> {
-  return new Promise<void>((resolve: () => void): void => {
-    window.setTimeout(resolve, delayMs)
-  })
 }

@@ -11,14 +11,9 @@ import type {
   StoryFadeOutOptions,
   StoryLayerName,
   StoryLayers,
-  StoryModelAppearOptions,
-  StoryModelClearOptions,
   StoryModelDisplay,
   StoryModelInstance,
-  StoryModelMoveOptions,
   StoryModelParameterAnimation,
-  StoryModelParameterOptions,
-  StoryMotionOptions,
   StoryPixiAccessApi,
   StoryRemoveEffectOptions,
   StorySceneApi,
@@ -28,12 +23,9 @@ import type {
 import {
   Curves,
   type EffectTargetData,
-  LayoutModes,
   MoveSpeed,
-  Sides,
   type CurveData,
-  type LayoutModeData,
-  type PositionData
+  type LayoutModeData
 } from './schema'
 import { playSekaiSound, type SekaiLive2DModel } from '@/lib/live2d'
 import { StaticModelSprite } from '@/lib/staticModel'
@@ -61,6 +53,7 @@ import {
   type VoiceLipSync,
   type VoiceModelLike
 } from './voiceLipSync'
+import { createStoryModelController } from './createStoryModelController'
 
 export type CreateStorySceneOptions = {
   app: Application
@@ -92,9 +85,6 @@ const LAYER_Z_INDEX: Record<StoryLayerName, number> = {
   overlay: 40
 }
 
-const MODEL_SHOW_TIME_MS: number = 200
-const MODEL_HIDE_TIME_MS: number = 50
-const MOTION_START_DELAY_MS: number = 10
 const MOTION_PRIORITY_FORCE: number = 3
 const DIALOGUE_SHOW_TIME_MS: number = 200
 const DIALOGUE_HIDE_TIME_MS: number = 200
@@ -140,11 +130,6 @@ const MOTION_IGNORE_FACE_AND_EYE_PARAMS: readonly string[] = [
   ...MOTION_EYE_OPEN_PARAMS,
   ...MOTION_IGNORE_FACE_PARAMS
 ]
-
-type PositionRel = {
-  x: number
-  y: number
-}
 
 type DialogueUiState = {
   root: Container
@@ -277,9 +262,7 @@ export function createStoryScene({
   // Counts the lines that were shown, hidden or restored, so a line that waited for the dialogue box to open
   // while another one took over does not start a mouth after that.
   let dialogueEpoch: number = 0
-  let layoutMode: LayoutModeData = LayoutModes.Normal
   let restoredState: StorySceneState | null = createInitialStorySceneState()
-  const positionedModelKeys = new Set<string>()
   let previousStageSize: [number, number] = getStageSize(app)
   const animateLinear = (
     animation: (progress: number) => void,
@@ -299,7 +282,6 @@ export function createStoryScene({
   const handleRendererResize = (): void => {
     relayoutScene()
   }
-  app.renderer.on('resize', handleRendererResize)
 
   let idleFloatElapsedMs: number = 0
   const advanceIdleFloat = (deltaMs: number): void => {
@@ -340,6 +322,34 @@ export function createStoryScene({
     random
   })
 
+  const modelController = createStoryModelController({
+    app,
+    layer: layers.models,
+    models,
+    alphaFilterResolution,
+    animateLinear,
+    delayMs,
+    waitUntil,
+    isFastForwarding: (): boolean => fastForwarding,
+    trackPendingAction,
+    setLayoutHologram,
+    getModelOriginalHeight: (model: StoryModelDisplay): number =>
+      getInternalModel(model).originalHeight,
+    extendModelMotionManagers: (model: StoryModelDisplay): void => {
+      getInternalModel(model).extendParallelMotionManager?.(2)
+    },
+    playModelLastFrame,
+    applyModelLastFrame,
+    applyAndWaitModelMotion,
+    closeModelEyes,
+    animateModelParameter,
+    setModelParameter,
+    resetModelParameter: resetModelDisplayParameter,
+    resetModelParameters,
+    stopModelMotions
+  })
+  app.renderer.on('resize', handleRendererResize)
+
   return {
     layers,
     pixi,
@@ -375,13 +385,9 @@ export function createStoryScene({
         if (!restoredState) {
           await visualEffectManager.clear(0)
           for (const instance of models.values()) {
-            stopModelMotions(instance.model)
-            resetModelParameters(instance.model)
-            setAlphaFilterValue(ensureAlphaFilter(instance.model, alphaFilterResolution), 0)
-            instance.model.visible = false
-            instance.model.removeFromParent()
+            modelController.resetForRestore(instance)
           }
-          positionedModelKeys.clear()
+          modelController.clearPositionedModelKeys()
           if (backgroundSprite) backgroundSprite.visible = false
           if (dialogueUi || dialogueUiPromise) {
             await this.hideDialogue()
@@ -392,7 +398,7 @@ export function createStoryScene({
         }
         const previousState: StorySceneState = restoredState
         const layoutChanged: boolean = previousState.layoutMode !== state.layoutMode
-        layoutMode = state.layoutMode
+        modelController.setLayoutMode(state.layoutMode)
 
         if (state.backgroundKey !== previousState.backgroundKey && state.backgroundKey) {
           await this.setBackground(state.backgroundKey)
@@ -413,7 +419,7 @@ export function createStoryScene({
           }
 
           if (!previousModel?.visible) {
-            await restoreModelState(modelKey, nextModel)
+            await modelController.restoreModelState(modelKey, nextModel)
             continue
           }
 
@@ -424,7 +430,7 @@ export function createStoryScene({
               to: nextModel.position,
               moveSpeed: MoveSpeed.Immediate
             })
-            if (layoutChanged) layoutModel(getModel(modelKey))
+            if (layoutChanged) modelController.layoutModel(modelController.getModel(modelKey))
           }
           const lastFrameChanged: boolean = !sameValue(previousModel.lastFrame, nextModel.lastFrame)
           const removedParameters: boolean = Object.keys(previousModel.parameters).some(
@@ -437,7 +443,9 @@ export function createStoryScene({
           // parameters (e.g. ParamSize) must be reset to their defaults explicitly.
           if (removedParameters) {
             Object.keys(previousModel.parameters).forEach((paramId: string): void => {
-              if (!(paramId in nextModel.parameters)) resetModelParameter(modelKey, paramId)
+              if (!(paramId in nextModel.parameters)) {
+                modelController.resetModelParameter(modelKey, paramId)
+              }
             })
           }
           if (lastFrameChanged || (removedParameters && hasLastFrame)) {
@@ -513,7 +521,7 @@ export function createStoryScene({
       }
     },
     async setLayoutMode(mode: LayoutModeData): Promise<void> {
-      layoutMode = mode
+      modelController.setLayoutMode(mode)
     },
     async setBackground(backgroundKey: string): Promise<void> {
       const resolved: ResolvedAsset<BackgroundAsset> = resolveBackgroundUrl(backgroundKey)
@@ -529,105 +537,11 @@ export function createStoryScene({
       backgroundSprite.visible = true
       layoutBackgroundSprite(backgroundSprite, texture, app)
     },
-    async showModel(options: StoryModelAppearOptions): Promise<void> {
-      const { model } = attachModel(options.modelKey)
-      setModelPositionRel(model, getStageSize(app), sideToPosition(options.position, layoutMode))
-      positionedModelKeys.add(options.modelKey)
-      await setLayoutHologram(options.modelKey, options.hologram)
-
-      if (fastForwarding) {
-        await applyModelLastFrame(model, options.motion, options.facial)
-        setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 1)
-        return
-      }
-
-      await playModelLastFrame(model, waitUntil, options.motion, options.facial)
-
-      const showTask: Promise<void> = showModelWithFade(
-        model,
-        MODEL_SHOW_TIME_MS,
-        animateLinear,
-        alphaFilterResolution
-      )
-      if (options.motion) {
-        await closeModelEyes(model, 0, animateLinear)
-      }
-
-      trackPendingAction(
-        delayMs(MOTION_START_DELAY_MS)
-          .then((): Promise<void> => {
-            return applyAndWaitModelMotion(model, waitUntil, options.motion, options.facial)
-          })
-          .catch((): void => undefined)
-      )
-
-      await showTask
-    },
-    async clearModel(options: StoryModelClearOptions): Promise<void> {
-      const { model } = getModel(options.modelKey)
-      if (fastForwarding) {
-        setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 0)
-        await setLayoutHologram(options.modelKey, false)
-        model.visible = false
-        model.removeFromParent()
-        return
-      }
-      await hideModelWithFade(model, MODEL_HIDE_TIME_MS, animateLinear, alphaFilterResolution)
-      await setLayoutHologram(options.modelKey, false)
-      model.visible = false
-      model.removeFromParent()
-    },
-    async moveModel(options: StoryModelMoveOptions): Promise<void> {
-      const { model } = getModel(options.modelKey)
-      const from: PositionRel = sideToPosition(options.from, layoutMode)
-      const to: PositionRel = sideToPosition(options.to, layoutMode)
-      positionedModelKeys.add(options.modelKey)
-      if (fastForwarding) {
-        setModelPositionRel(model, getStageSize(app), to)
-        return
-      }
-      const moveTask: Promise<void> | null =
-        (from.x === to.x && from.y === to.y) || options.moveSpeed === MoveSpeed.Immediate
-          ? null
-          : moveModelBetween(
-              model,
-              getStageSize(app),
-              from,
-              to,
-              moveSpeedToMs(options.moveSpeed),
-              animateLinear
-            )
-
-      if (!moveTask) {
-        setModelPositionRel(model, getStageSize(app), to)
-        return
-      }
-
-      await moveTask
-    },
-    async playMotion(options: StoryMotionOptions): Promise<void> {
-      const { model } = attachModel(options.modelKey)
-      if (fastForwarding) {
-        await applyModelLastFrame(model, options.motion, options.facial)
-        return
-      }
-      await applyAndWaitModelMotion(model, waitUntil, options.motion, options.facial)
-    },
-    async setModelParameters(options: StoryModelParameterOptions): Promise<void> {
-      const { model } = getModel(options.modelKey)
-      if (fastForwarding) {
-        for (const param of options.params) {
-          setModelParameter(model, param.paramId, param.end)
-        }
-        return
-      }
-      const tasks: Promise<void>[] = options.params.map(
-        (param: StoryModelParameterAnimation): Promise<void> =>
-          animateModelParameter(model, param, animateLinear)
-      )
-
-      await Promise.all(tasks)
-    },
+    showModel: modelController.showModel,
+    clearModel: modelController.clearModel,
+    moveModel: modelController.moveModel,
+    playMotion: modelController.playMotion,
+    setModelParameters: modelController.setModelParameters,
     async showDialogue(options: StoryDialogueOptions): Promise<void> {
       const ui: DialogueUiState = await getDialogueUi()
       const epoch: number = ++dialogueEpoch
@@ -648,7 +562,7 @@ export function createStoryScene({
 
       const waits: Promise<unknown>[] = []
       const modelInstance: StoryModelInstance | null = options.modelKey
-        ? getModel(options.modelKey)
+        ? modelController.getModel(options.modelKey)
         : null
       const lipSync: boolean = options.lipSync ?? true
       const internalModel: Live2DInternalModelLike | null =
@@ -844,52 +758,9 @@ export function createStoryScene({
     for (const child of presentationRoot.children) orderScreenEffect(child)
   }
 
-  function attachModel(modelKey: string): StoryModelInstance {
-    const instance = getModel(modelKey)
-    const { model } = instance
-
-    prepareModel(instance)
-
-    if (model.parent !== layers.models) {
-      model.removeFromParent()
-      layers.models.addChild(model)
-    }
-    model.visible = true
-    if (!positionedModelKeys.has(modelKey)) {
-      setModelPositionRel(
-        model,
-        getStageSize(app),
-        sideToPosition({ side: Sides.Center, offset: 0 }, layoutMode)
-      )
-      positionedModelKeys.add(modelKey)
-    }
-
-    return instance
-  }
-
-  function prepareModel(instance: StoryModelInstance): void {
-    const { model } = instance
-    const internalModel: Live2DInternalModelLike = getInternalModel(model)
-    internalModel.extendParallelMotionManager?.(2)
-
-    layoutModel(instance)
-    ensureAlphaFilter(model, alphaFilterResolution)
-  }
-
-  function layoutModel(instance: StoryModelInstance): void {
-    const { asset, model } = instance
-    const internalModel: Live2DInternalModelLike = getInternalModel(model)
-    model.anchor.set(0.5, asset.anchor)
-    model.scale.set(
-      (app.screen.height / internalModel.originalHeight) *
-        (layoutMode === LayoutModes.Normal ? asset.normalScale : asset.smallScale)
-    )
-  }
-
   function relayoutScene(): void {
     if (destroyed) return
 
-    const [previousWidth, previousHeight]: [number, number] = previousStageSize
     const nextStageSize: [number, number] = getStageSize(app)
     const [nextWidth, nextHeight]: [number, number] = nextStageSize
     if (nextWidth <= 0 || nextHeight <= 0) return
@@ -897,16 +768,7 @@ export function createStoryScene({
     if (backgroundSprite) {
       layoutBackgroundSprite(backgroundSprite, backgroundSprite.texture, app)
     }
-
-    for (const instance of models.values()) {
-      const { model } = instance
-      if (model.parent !== layers.models && !positionedModelKeys.has(instance.key)) continue
-
-      const relativeX: number = previousWidth > 0 ? model.position.x / previousWidth : 0.5
-      const relativeY: number = previousHeight > 0 ? model.position.y / previousHeight - 0.3 : 0.5
-      layoutModel(instance)
-      model.position.set(nextWidth * relativeX, nextHeight * (relativeY + 0.3))
-    }
+    modelController.relayout(previousStageSize, nextStageSize)
 
     if (dialogueUi) layoutDialogueUi(dialogueUi, app)
     if (fadeOverlay && fadeColor) drawFadeOverlay(fadeOverlay, app, fadeColor)
@@ -918,8 +780,8 @@ export function createStoryScene({
     if (target.type === 'Stage') return { type: 'Stage', container: stageRoot }
     if (target.type === 'Screen') return { type: 'Screen', container: presentationRoot }
 
-    const model: StoryModelInstance = getModel(target.model)
-    prepareModel(model)
+    const model: StoryModelInstance = modelController.getModel(target.model)
+    modelController.prepareModel(model)
     return { type: 'Model', container: model.model, model }
   }
 
@@ -937,31 +799,7 @@ export function createStoryScene({
     })
   }
 
-  async function restoreModelState(modelKey: string, state: StoryModelSceneState): Promise<void> {
-    const instance: StoryModelInstance = getModel(modelKey)
-    const { model } = instance
-    prepareModel(instance)
-    setModelPositionRel(model, getStageSize(app), sideToPosition(state.position, layoutMode))
-    positionedModelKeys.add(modelKey)
-
-    await applyModelLastFrame(
-      model,
-      state.lastFrame.motion ?? undefined,
-      state.lastFrame.facial ?? undefined
-    )
-    for (const [paramId, value] of Object.entries(state.parameters)) {
-      setModelParameter(model, paramId, value)
-    }
-
-    if (!state.visible) return
-
-    attachModel(modelKey)
-    setAlphaFilterValue(ensureAlphaFilter(model, alphaFilterResolution), 1)
-    await setLayoutHologram(modelKey, state.hologram)
-  }
-
-  function resetModelParameter(modelKey: string, paramId: string): void {
-    const model: StoryModelDisplay = getModel(modelKey).model
+  function resetModelDisplayParameter(model: StoryModelDisplay, paramId: string): void {
     if (!isLive2DModel(model)) return
 
     const internalModel: Live2DInternalModelLike = getInternalModel(model)
@@ -973,14 +811,6 @@ export function createStoryScene({
         ? undefined
         : coreModel?.getParameterDefaultValue?.(parameterIndex)
     setModelParameter(model, paramId, defaultValue ?? 0)
-  }
-
-  function getModel(modelKey: string): StoryModelInstance {
-    const model = models.get(modelKey)
-    if (!model) {
-      throw new Error(`模型未预加载: ${modelKey}`)
-    }
-    return model
   }
 
   function destroy(): void {
@@ -1017,36 +847,6 @@ function sameValue(left: unknown, right: unknown): boolean {
 
 function resolveCustomLayerZIndex(options: StoryCreateLayerOptions): number {
   return typeof options.zIndex === 'number' ? options.zIndex : LAYER_Z_INDEX.effects
-}
-
-function sideToPosition(position: PositionData, layoutMode: LayoutModeData): PositionRel {
-  const positionMap: Record<LayoutModeData, Record<PositionData['side'], [number, number]>> = {
-    [LayoutModes.Normal]: {
-      Center: [0.5, 0.5],
-      Left: [0.3, 0.5],
-      Right: [0.7, 0.5]
-    },
-    [LayoutModes.Three]: {
-      Center: [0.5, 0.5],
-      Left: [0.25, 0.5],
-      Right: [0.75, 0.5]
-    }
-  }
-
-  const [x, y] = positionMap[layoutMode][position.side]
-  return {
-    x: x + position.offset / 1920,
-    y
-  }
-}
-
-function moveSpeedToMs(moveSpeed: MoveSpeed): number {
-  return {
-    [MoveSpeed.Slow]: 700,
-    [MoveSpeed.Normal]: 500,
-    [MoveSpeed.Fast]: 300,
-    [MoveSpeed.Immediate]: 0
-  }[moveSpeed]
 }
 
 /** Peak distance a static portrait floats from its place, as a share of the stage height. */
@@ -1093,56 +893,6 @@ function applyIdleFloat(
 
 function getStageSize(app: Application): [number, number] {
   return [app.screen.width, app.screen.height]
-}
-
-function setModelPositionRel(
-  model: StoryModelDisplay,
-  [stageWidth, stageHeight]: [number, number],
-  position: PositionRel
-): void {
-  model.position.set(stageWidth * position.x, stageHeight * (position.y + 0.3))
-}
-
-function moveModelBetween(
-  model: StoryModelDisplay,
-  stageSize: [number, number],
-  from: PositionRel,
-  to: PositionRel,
-  timeMs: number,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>
-): Promise<void> {
-  const absFrom: [number, number] = [stageSize[0] * from.x, stageSize[1] * (from.y + 0.3)]
-  const absTo: [number, number] = [stageSize[0] * to.x, stageSize[1] * (to.y + 0.3)]
-
-  return animateLinear((progress: number): void => {
-    model.position.x = (absTo[0] - absFrom[0]) * progress + absFrom[0]
-    model.position.y = (absTo[1] - absFrom[1]) * progress + absFrom[1]
-  }, timeMs)
-}
-
-function showModelWithFade(
-  model: StoryModelDisplay,
-  timeMs: number,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
-  filterResolution: number
-): Promise<void> {
-  const alphaFilter: AlphaFilter = ensureAlphaFilter(model, filterResolution)
-  model.visible = true
-  return animateLinear((progress: number): void => {
-    setAlphaFilterValue(alphaFilter, progress)
-  }, timeMs)
-}
-
-function hideModelWithFade(
-  model: StoryModelDisplay,
-  timeMs: number,
-  animateLinear: (animation: (progress: number) => void, timeMs: number) => Promise<void>,
-  filterResolution: number
-): Promise<void> {
-  const alphaFilter: AlphaFilter = ensureAlphaFilter(model, filterResolution)
-  return animateLinear((progress: number): void => {
-    setAlphaFilterValue(alphaFilter, 1 - progress)
-  }, timeMs)
 }
 
 function layoutBackgroundSprite(sprite: Sprite, texture: Texture, app: Application): void {
@@ -1661,30 +1411,6 @@ function setAlphaFilterValue(filter: AlphaFilter, alpha: number): void {
   filter.alpha = alpha
   // Disabling AlphaFilter bypasses it (renders at full opacity), so only disable when fully opaque.
   filter.enabled = alpha < 0.9999
-}
-
-function ensureAlphaFilter(model: StoryModelDisplay, resolution?: number): AlphaFilter {
-  const filters: Filter[] = model.filters ? [...model.filters] : []
-  const existing: AlphaFilter | undefined = filters.find(
-    (filter: Filter): filter is AlphaFilter => filter instanceof AlphaFilter
-  )
-  if (existing) {
-    if (resolution !== undefined) {
-      const existingResolution: number =
-        typeof existing.resolution === 'number' ? existing.resolution : 0
-      if (resolution > existingResolution) {
-        existing.resolution = resolution
-      }
-    }
-    return existing
-  }
-
-  const alphaFilter: AlphaFilter = new AlphaFilter({ alpha: 0 })
-  alphaFilter.enabled = true
-  alphaFilter.resolution = resolution ?? 1
-  model.filters = [alphaFilter, ...filters]
-
-  return alphaFilter
 }
 
 function ensureDisplayAlphaFilter(
