@@ -1,8 +1,8 @@
 import { createContext } from 'react'
-import type { ProjectMetadata } from '@/project/metadata'
+import type { ProjectMetadataEntry } from '@/project/metadata'
 
 export type ProjectsMetadataState = {
-  projects: ProjectMetadata[]
+  projects: ProjectMetadataEntry[]
   fetchProjects: () => Promise<void>
   loading: boolean
 }

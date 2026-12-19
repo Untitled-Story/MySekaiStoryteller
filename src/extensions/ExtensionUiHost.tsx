@@ -214,6 +214,7 @@ function ExtensionCommandPalette({
 
   useEffect((): (() => void) => {
     function onExtensionShortcut(event: KeyboardEvent): void {
+      if (event.defaultPrevented) return
       const target = event.target
       if (
         target instanceof HTMLElement &&
@@ -348,15 +349,13 @@ function matchesExtensionShortcut(event: KeyboardEvent, shortcut: string): boole
   const expectsAlt: boolean = parts.includes('alt') || parts.includes('option')
   const expectsShift: boolean = parts.includes('shift')
   if (!expectsPrimary && !expectsCtrl && !expectsMeta && !expectsAlt) return false
-  const ctrl: boolean = expectsPrimary
-    ? event.ctrlKey || event.metaKey
-    : expectsCtrl && event.ctrlKey
-  const meta: boolean = expectsPrimary
-    ? event.ctrlKey || event.metaKey
-    : expectsMeta && event.metaKey
+  const ctrl: boolean = expectsPrimary ? event.ctrlKey || event.metaKey : event.ctrlKey
+  const meta: boolean = expectsPrimary ? event.ctrlKey || event.metaKey : event.metaKey
+  const ctrlMatches: boolean = expectsPrimary || ctrl === expectsCtrl
+  const metaMatches: boolean = expectsPrimary || meta === expectsMeta
   return (
-    ctrl === (expectsPrimary || expectsCtrl) &&
-    meta === (expectsPrimary || expectsMeta) &&
+    ctrlMatches &&
+    metaMatches &&
     event.altKey === expectsAlt &&
     event.shiftKey === expectsShift &&
     event.key.toLowerCase() === key

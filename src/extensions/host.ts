@@ -111,6 +111,15 @@ export type ExtensionEditorBridge = {
   }
   getSelectedSnippetIds?(): readonly string[]
   selectSnippets?(snippetIds: readonly string[]): void
+  hasAssetReference?(kind: ProjectAssetKind, key: string): boolean
+  flushWrites?(): Promise<boolean>
+  runProjectMutation?<TResult>(mutation: () => Promise<TResult>): Promise<TResult>
+  renameAsset?(
+    projectName: string,
+    kind: ProjectAssetKind,
+    oldKey: string,
+    newKey: string
+  ): Promise<ProjectAssets>
   playbackCommand?(command: 'play' | 'pause' | 'stop' | 'seek', snippetId?: string): void
   commitStory(nextStory: IdentifiedStoryData): void
   selectSnippet(snippetId: string | null): void
@@ -427,6 +436,17 @@ export class ExtensionHost {
         this.editorBridge = null
       }
     }
+  }
+
+  private async runEditorProjectMutation<TResult>(
+    mutation: () => Promise<TResult>
+  ): Promise<TResult> {
+    const bridge = this.editorBridge
+    if (!bridge) return mutation()
+    if (bridge.flushWrites && !(await bridge.flushWrites())) {
+      throw new Error('Cannot modify the project while editor changes are unsaved')
+    }
+    return bridge.runProjectMutation ? bridge.runProjectMutation(mutation) : mutation()
   }
 
   setUiBridge(bridge: ExtensionUiBridge | null): DisposeFn {
@@ -1076,7 +1096,10 @@ export class ExtensionHost {
           const project: ExtensionProjectSnapshot | null = this.currentProject
           if (!project) throw new Error('No active project available')
           const session: number = this.projectSessionId
-          const result = await importProjectAsset(project.name, kind, sourcePath)
+          const result = await this.runEditorProjectMutation(
+            (): Promise<{ readonly key: string; readonly assets: ProjectAssets }> =>
+              importProjectAsset(project.name, kind, sourcePath)
+          )
           if (this.projectSessionId === session && this.currentProject?.name === project.name) {
             this.updateProjectAssets(project.name, result.assets)
           }
@@ -1090,7 +1113,10 @@ export class ExtensionHost {
           const project: ExtensionProjectSnapshot | null = this.currentProject
           if (!project) throw new Error('No active project available')
           const session: number = this.projectSessionId
-          const result = await importProjectAssetBytes(project.name, kind, fileName, bytes)
+          const result = await this.runEditorProjectMutation(
+            (): Promise<{ readonly key: string; readonly assets: ProjectAssets }> =>
+              importProjectAssetBytes(project.name, kind, fileName, bytes)
+          )
           if (this.projectSessionId === session && this.currentProject?.name === project.name) {
             this.updateProjectAssets(project.name, result.assets)
           }
@@ -1098,13 +1124,31 @@ export class ExtensionHost {
         },
         renameAsset: async (kind, oldKey, newKey): Promise<ProjectAssets> => {
           const project = requireCurrentProject(this.currentProject)
-          const assets = await renameProjectAsset(project.name, kind, oldKey, newKey)
+          const bridge = this.editorBridge
+          const assets = await this.runEditorProjectMutation(
+            (): Promise<ProjectAssets> =>
+              bridge?.renameAsset
+                ? bridge.renameAsset(project.name, kind, oldKey, newKey)
+                : renameProjectAsset(project.name, kind, oldKey, newKey)
+          )
           this.updateProjectAssets(project.name, assets)
           return assets
         },
         deleteAsset: async (kind, key): Promise<ProjectAssets> => {
           const project = requireCurrentProject(this.currentProject)
-          const assets = await deleteProjectAsset(project.name, kind, key)
+          if (this.editorBridge?.hasAssetReference?.(kind, key)) {
+            throw new Error('Cannot delete an asset referenced by the current story')
+          }
+          const assets = await this.runEditorProjectMutation(async (): Promise<ProjectAssets> => {
+            if (this.editorBridge?.hasAssetReference?.(kind, key)) {
+              throw new Error('Cannot delete an asset referenced by the current story')
+            }
+            const references = await getProjectAssetReferences(project.name, kind, key)
+            if (references.length > 0) {
+              throw new Error('Cannot delete an asset referenced by the project story')
+            }
+            return deleteProjectAsset(project.name, kind, key)
+          })
           this.updateProjectAssets(project.name, assets)
           return assets
         },
@@ -1114,7 +1158,9 @@ export class ExtensionHost {
         },
         registerModel: async (modelId, key, name): Promise<ProjectAssets> => {
           const project = requireCurrentProject(this.currentProject)
-          const result = await registerProjectModel(project.name, modelId, key, name)
+          const result = await this.runEditorProjectMutation(() =>
+            registerProjectModel(project.name, modelId, key, name)
+          )
           this.updateProjectAssets(project.name, result.assets)
           return result.assets
         },
@@ -1124,8 +1170,13 @@ export class ExtensionHost {
         },
         setStory: async (story): Promise<void> => {
           const project = requireCurrentProject(this.currentProject)
-          await setProjectStory(project.name, story)
-          this.editorBridge?.commitStory(normalizeStoryIds(story))
+          const session: number = this.projectSessionId
+          await this.runEditorProjectMutation(async (): Promise<void> => {
+            await setProjectStory(project.name, story)
+            if (this.projectSessionId === session && this.currentProject?.name === project.name) {
+              this.editorBridge?.commitStory(normalizeStoryIds(story))
+            }
+          })
         },
         getAssets: async (): Promise<ProjectAssets> => {
           const project = requireCurrentProject(this.currentProject)
@@ -1133,7 +1184,7 @@ export class ExtensionHost {
         },
         setAssets: async (assets): Promise<void> => {
           const project = requireCurrentProject(this.currentProject)
-          await setProjectAssets(project.name, assets)
+          await this.runEditorProjectMutation(() => setProjectAssets(project.name, assets))
           this.updateProjectAssets(project.name, assets)
         }
       },
@@ -1180,9 +1231,21 @@ export class ExtensionHost {
         preparePreview: prepareSekaiModelPreview,
         download: downloadSekaiModel,
         onProgress: async (handler) => {
-          const unlisten = await onSekaiModelDownloadProgress(handler)
-          const dispose: DisposeFn = (): void => unlisten()
-          track(dispose)
+          let disposed: boolean = false
+          let unlisten: UnlistenFn | null = null
+          const dispose: DisposeFn = track((): void => {
+            disposed = true
+            unlisten?.()
+            unlisten = null
+          })
+          try {
+            const registered: UnlistenFn = await onSekaiModelDownloadProgress(handler)
+            if (disposed) registered()
+            else unlisten = registered
+          } catch (error: unknown) {
+            dispose()
+            throw error
+          }
           return dispose
         }
       },
@@ -1407,23 +1470,23 @@ export class ExtensionHost {
           let settled = false
 
           await new Promise<void>((resolve, reject): void => {
-            const finish = (err?: unknown): void => {
+            const finish = (result?: { readonly error: unknown }): void => {
               if (settled) return
               settled = true
               unlisten?.()
               unlisten = null
               init?.signal?.removeEventListener('abort', onAbort)
-              if (err) reject(err)
+              if (result) reject(result.error)
               else resolve()
             }
 
             const onAbort = (): void => {
               void abortExtensionHttpRequest(streamId).catch((): void => undefined)
-              finish(new DOMException('Aborted', 'AbortError'))
+              finish({ error: new DOMException('Aborted', 'AbortError') })
             }
             const fail = (error: unknown): void => {
               void abortExtensionHttpRequest(streamId).catch((): void => undefined)
-              finish(error)
+              finish({ error })
             }
             init?.signal?.addEventListener('abort', onAbort, { once: true })
 
@@ -1455,7 +1518,7 @@ export class ExtensionHost {
                   } else if (payload.kind === 'done') {
                     finish()
                   } else if (payload.kind === 'error') {
-                    finish(new Error(payload.error || 'Stream error'))
+                    finish({ error: new Error(payload.error || 'Stream error') })
                   }
                 } catch (error: unknown) {
                   fail(error)
@@ -1482,11 +1545,11 @@ export class ExtensionHost {
                   responseType: init?.responseType,
                   timeoutMs: init?.timeoutMs
                 }).catch((err: unknown): void => {
-                  finish(err)
+                  finish({ error: err })
                 })
               })
               .catch((err: unknown): void => {
-                finish(err)
+                finish({ error: err })
               })
           })
         }
@@ -1626,6 +1689,7 @@ function chooseBrowserFiles(input: HTMLInputElement, multiple = false): Promise<
     input.addEventListener('change', (): void => finish(Array.from(input.files ?? [])), {
       once: true
     })
+    input.addEventListener('cancel', (): void => finish([]), { once: true })
     window.addEventListener('focus', onFocus, { once: true })
     input.click()
   })

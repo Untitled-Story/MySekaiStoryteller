@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Plus, Edit3, Play, Clock, Folder, Settings } from 'lucide-react'
 import { CreateProjectDialog } from '@/windows/main/components/CreateProjectDialog'
 import { useProjectsMetadata } from '@/windows/main/hooks/useProjectsMetadata'
-import type { ProjectMetadata } from '@/project/metadata'
+import type { ProjectMetadataEntry } from '@/project/metadata'
 import { timeAgo } from '@/windows/main/utils/time'
 import { useNavigate } from 'react-router'
 import { openEditorWindow, openPlayerWindow } from '@/windows/api'
@@ -29,15 +29,15 @@ export default function HomePage(): JSX.Element {
     setOnboarding(markTourCompleted(onboarding, 'main'))
   }
 
-  const latest: ProjectMetadata | null =
+  const latest: ProjectMetadataEntry | null =
     projects.length > 0 ? [...projects].sort((a, b) => b.lastModified - a.lastModified)[0] : null
-  const pinnedProjects: ProjectMetadata[] = projects
+  const pinnedProjects: ProjectMetadataEntry[] = projects
     .filter((project) => Boolean(project.pinned))
     .sort((a, b) => b.lastModified - a.lastModified)
 
-  const handleOpenEditor = async (title: string): Promise<void> => {
+  const handleOpenEditor = async (projectName: string): Promise<void> => {
     try {
-      await openEditorWindow(title)
+      await openEditorWindow(projectName)
     } catch (error) {
       alert(
         t('project.openEditorFailed', {
@@ -47,9 +47,9 @@ export default function HomePage(): JSX.Element {
     }
   }
 
-  const handleOpenPlayer = async (title: string): Promise<void> => {
+  const handleOpenPlayer = async (projectName: string): Promise<void> => {
     try {
-      await openPlayerWindow(title)
+      await openPlayerWindow(projectName)
     } catch (error) {
       alert(
         t('project.openPlayerFailed', {
@@ -93,7 +93,7 @@ export default function HomePage(): JSX.Element {
               <div className="space-y-5">
                 {pinnedProjects.map((project) => (
                   <HomeProjectCard
-                    key={project.title}
+                    key={project.projectName}
                     project={project}
                     stackSections={stackSections}
                     onEdit={handleOpenEditor}
@@ -172,10 +172,10 @@ export default function HomePage(): JSX.Element {
 }
 
 type HomeProjectCardProps = {
-  project: ProjectMetadata
+  project: ProjectMetadataEntry
   stackSections: boolean
-  onEdit: (title: string) => void
-  onPlay: (title: string) => void
+  onEdit: (projectName: string) => void
+  onPlay: (projectName: string) => void
 }
 
 function HomeProjectCard({
@@ -201,14 +201,14 @@ function HomeProjectCard({
         )}
       >
         <button
-          onClick={(): void => void onEdit(project.title)}
+          onClick={(): void => void onEdit(project.projectName)}
           className="flex items-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
         >
           <Edit3 className="h-3.5 w-3.5" />
           {t('home.continueEditing')}
         </button>
         <button
-          onClick={(): void => void onPlay(project.title)}
+          onClick={(): void => void onPlay(project.projectName)}
           className="flex items-center gap-2 rounded-md border border-border px-4 py-2.5 text-sm font-medium transition-colors hover:bg-accent"
         >
           <Play className="h-3.5 w-3.5" />

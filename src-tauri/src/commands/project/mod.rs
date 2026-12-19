@@ -174,7 +174,7 @@ pub(super) fn validate_project_requires(
 fn write_metadata(project_path: &Path, metadata: &ProjectMetadata) -> Result<(), String> {
     let meta_path = project_path.join("metadata.json");
     let json = serde_json::to_string_pretty(metadata).map_err(|e| e.to_string())?;
-    fs::write(&meta_path, json).map_err(|e| e.to_string())
+    self::metadata::write_metadata_atomically(&meta_path, json.as_bytes())
 }
 
 fn write_default_project_files(project_path: &Path) -> Result<(), String> {

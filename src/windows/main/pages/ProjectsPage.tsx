@@ -29,7 +29,7 @@ import { cn } from '@/lib/style'
 import { CreateProjectDialog } from '@/windows/main/components/CreateProjectDialog'
 import { useProjectsMetadata } from '@/windows/main/hooks/useProjectsMetadata'
 import { useSpinOnce } from '@/windows/main/hooks/useSpinOnce'
-import type { ProjectMetadata } from '@/project/metadata'
+import type { ProjectMetadataEntry } from '@/project/metadata'
 import { deleteProject, renameProject, setProjectPinned } from '@/project/api'
 import { timeAgo } from '@/windows/main/utils/time'
 import { openEditorWindow, openPlayerWindow } from '@/windows/api'
@@ -111,13 +111,13 @@ export default function ProjectsPage(): JSX.Element {
   const [videoExportTarget, setVideoExportTarget] = useState<string | null>(null)
   const [videoExportOpen, setVideoExportOpen] = useState<boolean>(false)
 
-  function openVideoExportDialog(projectTitle: string): void {
-    setVideoExportTarget(projectTitle)
+  function openVideoExportDialog(projectName: string): void {
+    setVideoExportTarget(projectName)
     setVideoExportOpen(true)
   }
 
   const filtered = useMemo(() => {
-    let result: ProjectMetadata[] = [...projects]
+    let result: ProjectMetadataEntry[] = [...projects]
 
     if (search.trim()) {
       const query = search.trim().toLowerCase()
@@ -137,9 +137,9 @@ export default function ProjectsPage(): JSX.Element {
   const toggleSort = (): void =>
     setSortMode((prev: SortMode): SortMode => (prev === 'recent' ? 'name' : 'recent'))
 
-  const handleOpenEditor = async (title: string): Promise<void> => {
+  const handleOpenEditor = async (projectName: string): Promise<void> => {
     try {
-      await openEditorWindow(title)
+      await openEditorWindow(projectName)
     } catch (error) {
       alert(
         t('project.openEditorFailed', {
@@ -149,9 +149,9 @@ export default function ProjectsPage(): JSX.Element {
     }
   }
 
-  const handleOpenPlayer = async (title: string): Promise<void> => {
+  const handleOpenPlayer = async (projectName: string): Promise<void> => {
     try {
-      await openPlayerWindow(title)
+      await openPlayerWindow(projectName)
     } catch (error) {
       alert(
         t('project.openPlayerFailed', {
@@ -357,7 +357,7 @@ export default function ProjectsPage(): JSX.Element {
             )}
           >
             {filtered.map((metadata) => (
-              <ContextMenu key={metadata.title}>
+              <ContextMenu key={metadata.projectName}>
                 <ContextMenuTrigger className={phoneLayout ? 'block' : undefined}>
                   <div
                     className={cn(
@@ -389,7 +389,7 @@ export default function ProjectsPage(): JSX.Element {
                         size="icon"
                         className={phoneLayout ? 'size-10' : 'size-9'}
                         aria-label={t('common.edit')}
-                        onClick={() => handleOpenEditor(metadata.title)}
+                        onClick={() => handleOpenEditor(metadata.projectName)}
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </Button>
@@ -398,7 +398,7 @@ export default function ProjectsPage(): JSX.Element {
                         size="icon"
                         className={phoneLayout ? 'size-10' : 'size-9'}
                         aria-label={t('common.play')}
-                        onClick={() => handleOpenPlayer(metadata.title)}
+                        onClick={() => handleOpenPlayer(metadata.projectName)}
                       >
                         <Play className="w-3.5 h-3.5" />
                       </Button>
@@ -408,7 +408,7 @@ export default function ProjectsPage(): JSX.Element {
                         className={phoneLayout ? 'size-10' : 'size-9'}
                         aria-label={t('videoExport.exportVideo')}
                         title={t('videoExport.exportVideo')}
-                        onClick={(): void => openVideoExportDialog(metadata.title)}
+                        onClick={(): void => openVideoExportDialog(metadata.projectName)}
                       >
                         <Film className="w-3.5 h-3.5" />
                       </Button>
@@ -416,12 +416,14 @@ export default function ProjectsPage(): JSX.Element {
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent className="font-medium select-none">
-                  <ContextMenuItem onClick={() => handleOpenEditor(metadata.title)}>
+                  <ContextMenuItem onClick={() => handleOpenEditor(metadata.projectName)}>
                     <Edit3 className="w-4 h-4 mr-2" />
                     {t('common.edit')}
                   </ContextMenuItem>
                   <ContextMenuItem
-                    onClick={(): void => void handleTogglePin(metadata.title, !metadata.pinned)}
+                    onClick={(): void =>
+                      void handleTogglePin(metadata.projectName, !metadata.pinned)
+                    }
                   >
                     {metadata.pinned ? (
                       <PinOff className="w-4 h-4 mr-2" />
@@ -433,28 +435,30 @@ export default function ProjectsPage(): JSX.Element {
                   <ContextMenuItem
                     onClick={() => {
                       setNewName(metadata.title)
-                      setRenameTarget(metadata.title)
+                      setRenameTarget(metadata.projectName)
                     }}
                   >
                     <FileEdit className="w-4 h-4 mr-2" />
                     {t('common.rename')}
                   </ContextMenuItem>
                   <ContextMenuItem
-                    disabled={exportingProject === metadata.title}
-                    onClick={(): void => void handleExport(metadata.title)}
+                    disabled={exportingProject === metadata.projectName}
+                    onClick={(): void => void handleExport(metadata.projectName)}
                   >
                     <Download className="w-4 h-4 mr-2" />
-                    {exportingProject === metadata.title
+                    {exportingProject === metadata.projectName
                       ? t('projectArchive.exporting')
                       : t('projectArchive.export')}
                   </ContextMenuItem>
-                  <ContextMenuItem onClick={(): void => openVideoExportDialog(metadata.title)}>
+                  <ContextMenuItem
+                    onClick={(): void => openVideoExportDialog(metadata.projectName)}
+                  >
                     <Film className="w-4 h-4 mr-2" />
                     {t('videoExport.exportVideo')}
                   </ContextMenuItem>
                   <ContextMenuItem
                     variant="destructive"
-                    onClick={() => setDeleteTarget(metadata.title)}
+                    onClick={() => setDeleteTarget(metadata.projectName)}
                   >
                     <Trash2 className="w-4 h-4 mr-2" />
                     {t('common.delete')}
@@ -490,7 +494,11 @@ export default function ProjectsPage(): JSX.Element {
           <AlertDialogHeader>
             <AlertDialogTitle>{t('project.deleteTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t('project.deleteDescription', { name: deleteTarget })}
+              {t('project.deleteDescription', {
+                name:
+                  projects.find((project) => project.projectName === deleteTarget)?.title ??
+                  deleteTarget
+              })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
