@@ -1,5 +1,5 @@
 import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Command, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -7,21 +7,89 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  DialogFooter
 } from '@/components/ui/Dialog'
+import { Button } from '@/components/ui/Button'
+import { Toast } from '@/components/ui/Toast'
 import { Input } from '@/components/ui/Input'
 import { describeError, logger } from '@/lib/logger'
 import { cn } from '@/lib/style'
-import type { ActiveExtensionDialog } from './host'
+import type { ActiveExtensionDialog, ExtensionUiBridge } from './host'
 import { useExtensionHost, useExtensionSnapshot } from './hooks'
 import type { DisposeFn, RegisteredCommand } from './types'
 
+type ConfirmOptions = {
+  title: string
+  description?: string
+  confirmLabel?: string
+  cancelLabel?: string
+}
+type Notice = { id: number; message: string; variant: 'info' | 'success' | 'error' }
+
 export function ExtensionUiHost(): JSX.Element {
   const snapshot = useExtensionSnapshot()
+  const host = useExtensionHost()
+  const { t } = useTranslation()
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const confirmResolver = useRef<((result: boolean) => void) | null>(null)
+  const noticeId = useRef<number>(0)
+
+  useEffect((): (() => void) => {
+    const bridge: ExtensionUiBridge = {
+      notify: (message, variant): void => setNotice({ id: ++noticeId.current, message, variant }),
+      confirm: (options): Promise<boolean> => {
+        confirmResolver.current?.(false)
+        setConfirm(options)
+        return new Promise<boolean>((resolve): void => {
+          confirmResolver.current = resolve
+        })
+      }
+    }
+    return host.setUiBridge(bridge)
+  }, [host])
+
+  const resolveConfirm = (result: boolean): void => {
+    confirmResolver.current?.(result)
+    confirmResolver.current = null
+    setConfirm(null)
+  }
+
   return (
     <>
       <ExtensionDialogRenderer dialog={snapshot.activeDialog} />
       <ExtensionCommandPalette commands={snapshot.commands} />
+      <Dialog
+        open={confirm !== null}
+        onOpenChange={(open): void => {
+          if (!open) resolveConfirm(false)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{confirm?.title}</DialogTitle>
+            <DialogDescription>{confirm?.description ?? confirm?.title}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={(): void => resolveConfirm(false)}>
+              {confirm?.cancelLabel ?? t('common.cancel')}
+            </Button>
+            <Button onClick={(): void => resolveConfirm(true)}>
+              {confirm?.confirmLabel ?? t('common.confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {notice ? (
+        <Toast
+          key={notice.id}
+          message={notice.message}
+          variant={notice.variant}
+          closeLabel={t('common.close')}
+          onDismiss={(): void => setNotice(null)}
+        />
+      ) : null}
     </>
   )
 }
@@ -131,9 +199,46 @@ function ExtensionCommandPalette({
   const clampedIndex: number =
     filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
 
+  const runCommand = useCallback(
+    (command: RegisteredCommand): void => {
+      setOpen(false)
+      void host.executeCommand(command.id).catch((error: unknown): void => {
+        logger.error('extensions.palette_command_failed', {
+          commandId: command.id,
+          error: describeError(error)
+        })
+      })
+    },
+    [host]
+  )
+
+  useEffect((): (() => void) => {
+    function onExtensionShortcut(event: KeyboardEvent): void {
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+      )
+        return
+      const matches: readonly RegisteredCommand[] = commands.filter((command): boolean =>
+        command.shortcut ? matchesExtensionShortcut(event, command.shortcut) : false
+      )
+      if (matches.length !== 1) return
+      event.preventDefault()
+      runCommand(matches[0])
+    }
+    window.addEventListener('keydown', onExtensionShortcut)
+    return (): void => window.removeEventListener('keydown', onExtensionShortcut)
+  }, [commands, runCommand])
+
   useEffect((): (() => void) => {
     function onKeyDown(event: KeyboardEvent): void {
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+      if (
+        !event.defaultPrevented &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'k'
+      ) {
         if (commands.length === 0) return
         event.preventDefault()
         setOpen((prev: boolean): boolean => {
@@ -149,16 +254,6 @@ function ExtensionCommandPalette({
     window.addEventListener('keydown', onKeyDown)
     return (): void => window.removeEventListener('keydown', onKeyDown)
   }, [commands.length])
-
-  function runCommand(command: RegisteredCommand): void {
-    setOpen(false)
-    void host.executeCommand(command.id).catch((error: unknown): void => {
-      logger.error('extensions.palette_command_failed', {
-        commandId: command.id,
-        error: describeError(error)
-      })
-    })
-  }
 
   function handleInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>): void {
     if (event.key === 'ArrowDown') {
@@ -237,5 +332,33 @@ function ExtensionCommandPalette({
         </div>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function matchesExtensionShortcut(event: KeyboardEvent, shortcut: string): boolean {
+  const parts: string[] = shortcut
+    .split('+')
+    .map((part: string): string => part.trim().toLowerCase())
+  const key: string | undefined = parts.pop()
+  if (!key) return false
+  const expectsPrimary: boolean = parts.includes('mod') || parts.includes('cmdorctrl')
+  const expectsCtrl: boolean = parts.includes('ctrl') || parts.includes('control')
+  const expectsMeta: boolean =
+    parts.includes('meta') || parts.includes('cmd') || parts.includes('command')
+  const expectsAlt: boolean = parts.includes('alt') || parts.includes('option')
+  const expectsShift: boolean = parts.includes('shift')
+  if (!expectsPrimary && !expectsCtrl && !expectsMeta && !expectsAlt) return false
+  const ctrl: boolean = expectsPrimary
+    ? event.ctrlKey || event.metaKey
+    : expectsCtrl && event.ctrlKey
+  const meta: boolean = expectsPrimary
+    ? event.ctrlKey || event.metaKey
+    : expectsMeta && event.metaKey
+  return (
+    ctrl === (expectsPrimary || expectsCtrl) &&
+    meta === (expectsPrimary || expectsMeta) &&
+    event.altKey === expectsAlt &&
+    event.shiftKey === expectsShift &&
+    event.key.toLowerCase() === key
   )
 }

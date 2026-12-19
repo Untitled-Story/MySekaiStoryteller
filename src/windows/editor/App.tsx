@@ -57,6 +57,7 @@ import { cn } from '@/lib/style'
 import {
   ExtensionSlot,
   extensionHost,
+  EXTENSION_ASSETS_CHANGED_BROWSER_EVENT,
   type MissingExtensionRequirement,
   type RegisteredSnippetTemplate
 } from '@/extensions'
@@ -370,6 +371,21 @@ export default function App({
   }, [loadedProject])
 
   useEffect((): (() => void) => {
+    const onAssetsChanged = (event: Event): void => {
+      const detail = (event as CustomEvent<{ projectName: string; assets: ProjectAssets }>).detail
+      if (!detail || activeProjectName !== detail.projectName) return
+      setLoadedProject((current: LoadedEditorProject | null): LoadedEditorProject | null =>
+        current && activeProjectName === detail.projectName
+          ? { ...current, previewInput: { ...current.previewInput, assets: detail.assets } }
+          : current
+      )
+    }
+    window.addEventListener(EXTENSION_ASSETS_CHANGED_BROWSER_EVENT, onAssetsChanged)
+    return (): void =>
+      window.removeEventListener(EXTENSION_ASSETS_CHANGED_BROWSER_EVENT, onAssetsChanged)
+  }, [activeProjectName])
+
+  useEffect((): (() => void) => {
     const disposeEditor = extensionHost.setEditorBridge({
       getStory: (): EditorStory | null => (loadedProjectRef.current ? storyRef.current : null),
       getSelection: () => {
@@ -384,21 +400,10 @@ export default function App({
         setSelection(selectOnly(snippetId))
       }
     })
-    const disposeUi = extensionHost.setUiBridge({
-      notify: (message: string, variant: 'info' | 'success' | 'error'): void => {
-        setEditorNotice({
-          id: Date.now(),
-          message,
-          variant: variant === 'error' ? 'error' : 'success'
-        })
-      },
-      confirm: async (options): Promise<boolean> => window.confirm(options.title)
-    })
     return (): void => {
       disposeEditor()
-      disposeUi()
     }
-  }, [selectedNodeId])
+  }, [selectedNodeId, selection.ids])
 
   useEffect((): void => {
     if (!loadedProject) {

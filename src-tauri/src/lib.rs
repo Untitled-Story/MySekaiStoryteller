@@ -158,6 +158,7 @@ pub fn run() {
             sekai_models::clear_sekai_model_cache,
             project::metadata::get_projects,
             project::metadata::get_project_metadata,
+            project::metadata::patch_project_metadata,
             project::metadata::set_project_metadata,
             project::metadata::create_project,
             project::metadata::delete_project,

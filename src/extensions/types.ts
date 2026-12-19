@@ -1,7 +1,9 @@
 import type * as PixiNamespace from 'pixi.js'
-import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
+import type { ProjectAssetKind, ProjectAssets, ProjectAssetReference } from '@/project/assets'
 import type { ProjectExtensionRequirement, ProjectMetadata } from '@/project/metadata'
-import type { ModelRegistry } from '@/modelRegistry/schema'
+import type { ImportedModelResult, ModelRegistry } from '@/modelRegistry/schema'
+import type { SekaiModelItem } from '@/modelDownload/api'
+import type { ImportedProjectResult, ProjectArchiveInspection } from '@/project/archive'
 import type {
   ExtensionSnippetData,
   ExtensionSnippetInspectorContext,
@@ -17,7 +19,8 @@ import type {
 } from '@/story'
 import type { ExtensionThemeTokenMap } from './tokens'
 
-export const EXTENSION_API_VERSION = 1 as const
+export const EXTENSION_API_VERSION = 2 as const
+export const SUPPORTED_EXTENSION_API_VERSIONS = [1, 2] as const
 
 export type ExtensionWindowTarget = 'main' | 'editor' | 'player'
 export type ExtensionRunAt = 'boot' | 'ready' | 'idle'
@@ -126,6 +129,7 @@ export type ExtensionCommandDefinition = {
   readonly title: string
   readonly description?: string
   readonly schema?: unknown
+  readonly shortcut?: string
   run(args?: unknown): Promise<void> | void
 }
 
@@ -193,6 +197,7 @@ export type RegisteredCommand = {
   readonly name: string
   readonly title: string
   readonly description?: string
+  readonly shortcut?: string
   readonly schema?: unknown
   readonly run: (args?: unknown) => Promise<void> | void
 }
@@ -256,17 +261,28 @@ export type ExtensionProjectSnapshot = {
 export type ExtensionEventMap = {
   'project:open': { readonly project: ExtensionProjectSnapshot }
   'project:close': { readonly projectName: string }
+  'project:metadata:change': {
+    readonly projectName: string
+    readonly metadata: ProjectMetadata
+  }
   'story:change': { readonly projectName: string; readonly story: IdentifiedStoryData }
   'selection:change': {
     readonly projectName: string | null
     readonly snippetId: string | null
     readonly snippet: IdentifiedSnippetData | null
+    readonly snippetIds?: readonly string[]
   }
   'playback:state': ExtensionPlaybackState
   'extensions:change': { readonly extensions: readonly ExtensionRuntimeRecord[] }
   'storage:change': {
     readonly extensionId: string
     readonly projectName: string | null
+  }
+  'assets:change': { readonly projectName: string; readonly assets: ProjectAssets }
+  'projects:change': { readonly projects: readonly string[] }
+  'playback:command': {
+    readonly command: 'play' | 'pause' | 'stop' | 'seek'
+    readonly snippetId?: string
   }
 }
 
@@ -285,6 +301,14 @@ export type StoryEditBuilder = {
     updater: (current: IdentifiedSnippetData) => IdentifiedSnippetData
   ): boolean
   remove(snippetId: string): boolean
+  appendToParallel(parallelId: string, snippet: SnippetInput): string | null
+  insertIntoParallelAt(parallelId: string, index: number, snippet: SnippetInput): string | null
+  updateInParallel(
+    parallelId: string,
+    snippetId: string,
+    updater: (current: IdentifiedSnippetData) => IdentifiedSnippetData
+  ): boolean
+  removeFromParallel(parallelId: string, snippetId: string): boolean
   replaceStory(nextStory: StoryInput | IdentifiedStoryData): void
 }
 
@@ -294,6 +318,7 @@ export type ExtensionReadApi = {
   getSelection(): {
     readonly snippetId: string | null
     readonly snippet: IdentifiedSnippetData | null
+    readonly snippetIds: readonly string[]
   }
   getPlaybackState(): ExtensionPlaybackState
 }
@@ -304,11 +329,15 @@ export type ExtensionEditorApi = {
   getSelection(): {
     readonly snippetId: string | null
     readonly snippet: IdentifiedSnippetData | null
+    readonly snippetIds: readonly string[]
   }
   batch(mutate: (draft: StoryEditBuilder) => void): boolean
   appendSnippet(snippet: SnippetInput): string | null
   removeSnippet(snippetId: string): boolean
   selectSnippet(snippetId: string | null): void
+  selectSnippets?(snippetIds: readonly string[]): void
+  getSelectedSnippetIds?(): readonly string[]
+  playbackCommand?(command: 'play' | 'pause' | 'stop' | 'seek', snippetId?: string): void
 }
 
 export type ExtensionRegisterApi = {
@@ -369,6 +398,23 @@ export type ExtensionUiApi = {
     cancelLabel?: string
   }): Promise<boolean>
   openDialog(options: ExtensionDialogOptions): { readonly close: () => void }
+  pickFile(options?: {
+    readonly accept?: string
+    readonly multiple?: false
+  }): Promise<ExtensionPickedFile | null>
+  pickFiles(options?: { readonly accept?: string }): Promise<readonly ExtensionPickedFile[]>
+  saveFile(
+    fileName: string,
+    bytes: Uint8Array | ArrayBuffer | Blob,
+    mimeType?: string
+  ): Promise<boolean>
+}
+
+export type ExtensionPickedFile = {
+  readonly name: string
+  readonly type: string
+  readonly size: number
+  readonly bytes: Uint8Array
 }
 
 export type ExtensionProjectApi = {
@@ -383,12 +429,75 @@ export type ExtensionProjectApi = {
     fileName: string,
     bytes: Uint8Array
   ): Promise<{ readonly key: string; readonly assets: ProjectAssets }>
+  renameAsset(kind: ProjectAssetKind, oldKey: string, newKey: string): Promise<ProjectAssets>
+  deleteAsset(kind: ProjectAssetKind, key: string): Promise<ProjectAssets>
+  getAssetReferences(kind: ProjectAssetKind, key: string): Promise<readonly ProjectAssetReference[]>
+  registerModel(modelId: string, key?: string, name?: string): Promise<ProjectAssets>
+  getStory(): Promise<IdentifiedStoryData>
+  setStory(story: StoryInput | IdentifiedStoryData): Promise<void>
+  getAssets(): Promise<ProjectAssets>
+  setAssets(assets: ProjectAssets): Promise<void>
 }
+
+export type ExtensionProjectsApi = {
+  list(): Promise<readonly string[]>
+  create(name: string): Promise<void>
+  rename(name: string, nextName: string): Promise<void>
+  delete(name: string): Promise<void>
+  getMetadata(name: string): Promise<ProjectMetadata | null>
+  updateMetadata(
+    name: string,
+    patch: Partial<Pick<ProjectMetadata, 'title' | 'pinned'>> & {
+      readonly requires?: readonly ProjectExtensionRequirement[] | null
+    }
+  ): Promise<ProjectMetadata>
+  setPinned(name: string, pinned: boolean): Promise<void>
+}
+
+export type ExtensionModelApi = {
+  list(): Promise<ModelRegistry>
+  import(sourcePath: string, name?: string, archiveEntry?: string): Promise<ImportedModelResult>
+  rename(modelId: string, name: string): Promise<ModelRegistry>
+  delete(modelId: string): Promise<ModelRegistry>
+  getReferences(modelId: string): Promise<readonly string[]>
+}
+
+export type ExtensionOnlineModelApi = {
+  list(refresh?: boolean): Promise<readonly SekaiModelItem[]>
+  preparePreview(model: SekaiModelItem): Promise<{
+    readonly root: string
+    readonly entry: string
+    readonly motions: readonly string[]
+    readonly facials: readonly string[]
+  }>
+  download(model: SekaiModelItem): Promise<ImportedModelResult>
+  onProgress(
+    handler: (progress: {
+      readonly modelPath: string
+      readonly completed: number
+      readonly total: number
+    }) => void
+  ): Promise<DisposeFn>
+}
+
+export type ExtensionArchiveApi = {
+  inspect(sourcePath: string): Promise<ProjectArchiveInspection>
+  import(sourcePath: string, conflict: 'rename' | 'replace'): Promise<ImportedProjectResult>
+  export(projectName: string, destinationPath: string): Promise<void>
+}
+
+export type ExtensionAppApi = {
+  getVersion(): Promise<string>
+  getLanguage(): string
+  getPlatform(): 'desktop' | 'android' | 'ios' | 'web'
+}
+
+export type ExtensionProjectsEvent = { readonly projects: readonly string[] }
 
 export type ExtensionMetaApi = {
   readonly id: string
   readonly version: string
-  readonly apiVersion: typeof EXTENSION_API_VERSION
+  readonly apiVersion: 1 | typeof EXTENSION_API_VERSION
   readonly window: ExtensionWindowTarget
   namespace(localName: string): string
   assetUrl(relativePath: string): string
@@ -401,7 +510,8 @@ export type ExtensionMetaApi = {
 export type ExtensionHttpInit = {
   readonly method?: string
   readonly headers?: Readonly<Record<string, string>>
-  readonly body?: string
+  readonly body?: string | Uint8Array | ArrayBuffer
+  readonly responseType?: 'text' | 'bytes'
   readonly timeoutMs?: number
   readonly signal?: AbortSignal
 }
@@ -412,6 +522,8 @@ export type ExtensionHttpResponse = {
   readonly headers: Readonly<Record<string, string>>
   text(): Promise<string>
   json<T = unknown>(): Promise<T>
+  bytes(): Promise<Uint8Array>
+  arrayBuffer(): Promise<ArrayBuffer>
 }
 
 export type ExtensionHttpStreamHandlers = {
@@ -420,7 +532,8 @@ export type ExtensionHttpStreamHandlers = {
     readonly ok: boolean
     readonly headers: Readonly<Record<string, string>>
   }): void
-  onChunk(chunk: string): void
+  onChunk?(chunk: string): void
+  onBytes?(chunk: Uint8Array): void
 }
 
 export type ExtensionNetApi = {
@@ -438,6 +551,11 @@ export type ExtensionApi = {
   readonly read: ExtensionReadApi
   readonly editor: ExtensionEditorApi
   readonly project: ExtensionProjectApi
+  readonly projects: ExtensionProjectsApi
+  readonly models: ExtensionModelApi
+  readonly onlineModels: ExtensionOnlineModelApi
+  readonly archives: ExtensionArchiveApi
+  readonly app: ExtensionAppApi
   readonly events: ExtensionEventsApi
   readonly storage: ExtensionStorageApi
   readonly settings: ExtensionSettingsApi

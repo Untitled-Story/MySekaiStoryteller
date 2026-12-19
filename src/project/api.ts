@@ -8,7 +8,11 @@ import {
   type ProjectAssetReference,
   type ProjectAssets
 } from './assets'
-import { ProjectMetadataSchema, type ProjectMetadata } from './metadata'
+import {
+  ProjectMetadataSchema,
+  type ProjectExtensionRequirement,
+  type ProjectMetadata
+} from './metadata'
 import { describeError, logger, runLoggedOperation } from '@/lib/logger'
 
 export function getProjects(): Promise<string[]> {
@@ -37,6 +41,18 @@ export async function getProjectsMetadata(): Promise<ProjectMetadata[]> {
 export async function getProjectMetadata(projectName: string): Promise<ProjectMetadata | null> {
   const raw = await invoke<unknown | null>('get_project_metadata', { projectName })
   return raw ? ProjectMetadataSchema.parse(raw) : null
+}
+
+export type ProjectMetadataPatch = Partial<Pick<ProjectMetadata, 'title' | 'pinned'>> & {
+  readonly requires?: readonly ProjectExtensionRequirement[] | null
+}
+
+export async function patchProjectMetadata(
+  projectName: string,
+  patch: ProjectMetadataPatch
+): Promise<ProjectMetadata> {
+  const raw: unknown = await invoke<unknown>('patch_project_metadata', { projectName, patch })
+  return ProjectMetadataSchema.parse(raw)
 }
 
 export function setProjectMetadata(projectName: string, metadata: ProjectMetadata): Promise<void> {

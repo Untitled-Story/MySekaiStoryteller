@@ -107,6 +107,7 @@ export type RawExtensionHttpResponse = {
   readonly ok: boolean
   readonly headers: Record<string, string>
   readonly body: string
+  readonly bodyBase64?: string
 }
 
 export async function extensionHttpFetch(request: {
@@ -114,6 +115,8 @@ export async function extensionHttpFetch(request: {
   method?: string
   headers?: Readonly<Record<string, string>>
   body?: string
+  bodyBase64?: string
+  responseType?: 'text' | 'bytes'
   timeoutMs?: number
   requestId?: string
 }): Promise<RawExtensionHttpResponse> {
@@ -131,6 +134,7 @@ export type ExtensionHttpStreamPayload = {
   readonly ok?: boolean
   readonly headers?: Record<string, string>
   readonly chunk?: string
+  readonly chunkBase64?: string
   readonly error?: string
 }
 
@@ -141,6 +145,8 @@ export async function extensionHttpFetchStream(
     method?: string
     headers?: Readonly<Record<string, string>>
     body?: string
+    bodyBase64?: string
+    responseType?: 'text' | 'bytes'
     timeoutMs?: number
   }
 ): Promise<void> {
