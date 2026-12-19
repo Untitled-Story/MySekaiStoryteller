@@ -1,7 +1,87 @@
 use serde_json::{Map, Value};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use tauri::AppHandle;
+
+static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn sibling_temp_path(path: &Path, suffix: &str) -> Result<PathBuf, String> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| "项目元数据路径无效".to_string())?
+        .to_string_lossy();
+    let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    Ok(path.with_file_name(format!(
+        ".{file_name}.{}.{}{suffix}",
+        std::process::id(),
+        sequence
+    )))
+}
+
+fn replace_metadata_file(temp_path: &Path, metadata_path: &Path) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        fs::rename(temp_path, metadata_path).map_err(|error| error.to_string())
+    }
+
+    #[cfg(windows)]
+    {
+        if !metadata_path.exists() {
+            return fs::rename(temp_path, metadata_path).map_err(|error| error.to_string());
+        }
+        if !metadata_path.is_file() {
+            return Err("项目元数据目标不是文件".into());
+        }
+
+        use std::os::windows::ffi::OsStrExt;
+
+        let metadata_path_wide: Vec<u16> = metadata_path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let temp_path_wide: Vec<u16> = temp_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // ReplaceFileW swaps the complete file without first removing the target.
+        let replaced = unsafe {
+            windows_sys::Win32::Storage::FileSystem::ReplaceFileW(
+                metadata_path_wide.as_ptr(),
+                temp_path_wide.as_ptr(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if replaced == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    }
+}
+
+fn write_metadata_atomically(metadata_path: &Path, contents: &[u8]) -> Result<(), String> {
+    let temp_path = sibling_temp_path(metadata_path, ".tmp")?;
+    let result = (|| -> Result<(), String> {
+        let mut temp_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+            .map_err(|error| error.to_string())?;
+        temp_file
+            .write_all(contents)
+            .map_err(|error| error.to_string())?;
+        temp_file.sync_all().map_err(|error| error.to_string())?;
+        drop(temp_file);
+        replace_metadata_file(&temp_path, metadata_path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
 
 use super::{
     now_millis, project_path, projects_dir, read_metadata, validate_project_name,
@@ -128,15 +208,25 @@ pub fn patch_project_metadata(
     apply_extension_metadata_patch(&mut metadata, patch)?;
 
     let serialized = serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?;
-    fs::write(&metadata_path, serialized)
+    write_metadata_atomically(&metadata_path, &serialized)
         .map_err(|error| format!("保存项目元数据失败: {error}"))?;
     Ok(metadata)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::apply_extension_metadata_patch;
+    use super::{apply_extension_metadata_patch, replace_metadata_file, write_metadata_atomically};
     use serde_json::{json, Map, Value};
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn test_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "mss-metadata-{name}-{}-{}",
+            std::process::id(),
+            super::TEMP_FILE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
 
     #[test]
     fn metadata_patch_preserves_unknown_fields_and_rejects_generated_fields() {
@@ -168,6 +258,31 @@ mod tests {
         apply_extension_metadata_patch(&mut metadata, patch).unwrap();
 
         assert!(metadata.get("requires").is_none());
+    }
+
+    #[test]
+    fn metadata_write_replaces_file_contents() {
+        let path = test_path("write");
+        fs::write(&path, b"old metadata").unwrap();
+
+        write_metadata_atomically(&path, b"new metadata").unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), b"new metadata");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn metadata_replace_failure_preserves_existing_file() {
+        let path = test_path("failure");
+        let invalid_source = test_path("source-dir");
+        fs::write(&path, b"valid original metadata").unwrap();
+        fs::create_dir(&invalid_source).unwrap();
+
+        assert!(replace_metadata_file(&invalid_source, &path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"valid original metadata");
+
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(invalid_source).unwrap();
     }
 }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { getProjectsMetadata } from '@/project/api'
-import type { ProjectMetadata } from '@/project/metadata'
+import type { ProjectMetadataEntry } from '@/project/metadata'
 import { describeError, logger } from '@/lib/logger'
 import { PROJECTS_CHANGED_BROWSER_EVENT } from '@/project/archive'
 import {
@@ -9,7 +9,7 @@ import {
 } from '@/windows/main/hooks/projectsMetadataContext'
 
 export function ProjectsMetadataProvider({ children }: { children: ReactNode }): JSX.Element {
-  const [projects, setProjects] = useState<ProjectMetadata[]>([])
+  const [projects, setProjects] = useState<ProjectMetadataEntry[]>([])
   const [loaded, setLoaded] = useState<boolean>(false)
   const initialLoadStartedRef = useRef<boolean>(false)
   const requestSequenceRef = useRef<number>(0)
@@ -19,7 +19,7 @@ export function ProjectsMetadataProvider({ children }: { children: ReactNode }):
     const startedAt: number = performance.now()
     logger.info('projects.load_started')
     try {
-      const nextProjects: ProjectMetadata[] = await getProjectsMetadata()
+      const nextProjects: ProjectMetadataEntry[] = await getProjectsMetadata()
       if (requestSequence === requestSequenceRef.current) {
         setProjects(nextProjects)
       }

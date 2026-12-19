@@ -39,6 +39,25 @@ import { createNetworkApi } from './createNetworkApi'
 import { createRegistrationApi } from './createRegistrationApi'
 import { createUiApi } from './createUiApi'
 
+export function trackAsyncDisposer(
+  registration: Promise<DisposeFn>,
+  track: (dispose: DisposeFn) => DisposeFn
+): Promise<DisposeFn> {
+  let disposed: boolean = false
+  let registeredDispose: DisposeFn | null = null
+  const dispose: DisposeFn = track((): void => {
+    disposed = true
+    registeredDispose?.()
+    registeredDispose = null
+  })
+
+  return registration.then((unlisten: DisposeFn): DisposeFn => {
+    if (disposed) unlisten()
+    else registeredDispose = unlisten
+    return dispose
+  })
+}
+
 export function createExtensionApi(
   installed: InstalledExtension,
   disposers: DisposeFn[],
@@ -90,10 +109,7 @@ export function createExtensionApi(
       preparePreview: prepareSekaiModelPreview,
       download: downloadSekaiModel,
       onProgress: async (handler) => {
-        const unlisten = await onSekaiModelDownloadProgress(handler)
-        const dispose: DisposeFn = (): void => unlisten()
-        track(dispose)
-        return dispose
+        return trackAsyncDisposer(onSekaiModelDownloadProgress(handler), track)
       }
     },
     archives: {

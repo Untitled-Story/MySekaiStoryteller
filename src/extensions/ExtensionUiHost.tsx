@@ -17,6 +17,7 @@ import { describeError, logger } from '@/lib/logger'
 import { cn } from '@/lib/style'
 import type { ActiveExtensionDialog, ExtensionUiBridge } from './host'
 import { useExtensionHost, useExtensionSnapshot } from './hooks'
+import { matchingExtensionCommands } from './extensionShortcuts'
 import type { DisposeFn, RegisteredCommand } from './types'
 
 type ConfirmOptions = {
@@ -220,9 +221,7 @@ function ExtensionCommandPalette({
         (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
       )
         return
-      const matches: readonly RegisteredCommand[] = commands.filter((command): boolean =>
-        command.shortcut ? matchesExtensionShortcut(event, command.shortcut) : false
-      )
+      const matches: readonly RegisteredCommand[] = matchingExtensionCommands(event, commands)
       if (matches.length !== 1) return
       event.preventDefault()
       runCommand(matches[0])
@@ -332,33 +331,5 @@ function ExtensionCommandPalette({
         </div>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function matchesExtensionShortcut(event: KeyboardEvent, shortcut: string): boolean {
-  const parts: string[] = shortcut
-    .split('+')
-    .map((part: string): string => part.trim().toLowerCase())
-  const key: string | undefined = parts.pop()
-  if (!key) return false
-  const expectsPrimary: boolean = parts.includes('mod') || parts.includes('cmdorctrl')
-  const expectsCtrl: boolean = parts.includes('ctrl') || parts.includes('control')
-  const expectsMeta: boolean =
-    parts.includes('meta') || parts.includes('cmd') || parts.includes('command')
-  const expectsAlt: boolean = parts.includes('alt') || parts.includes('option')
-  const expectsShift: boolean = parts.includes('shift')
-  if (!expectsPrimary && !expectsCtrl && !expectsMeta && !expectsAlt) return false
-  const ctrl: boolean = expectsPrimary
-    ? event.ctrlKey || event.metaKey
-    : expectsCtrl && event.ctrlKey
-  const meta: boolean = expectsPrimary
-    ? event.ctrlKey || event.metaKey
-    : expectsMeta && event.metaKey
-  return (
-    ctrl === (expectsPrimary || expectsCtrl) &&
-    meta === (expectsPrimary || expectsMeta) &&
-    event.altKey === expectsAlt &&
-    event.shiftKey === expectsShift &&
-    event.key.toLowerCase() === key
   )
 }

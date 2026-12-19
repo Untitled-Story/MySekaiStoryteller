@@ -192,7 +192,11 @@ export function createEditorProjectApi(
         const project: ExtensionProjectSnapshot | null = host.getCurrentProject()
         if (!project) throw new Error('No active project available')
         const session: number = host.getProjectSessionId()
-        const result = await importProjectAsset(project.name, kind, sourcePath)
+        const result = await runEditorProjectMutation(
+          host,
+          (): Promise<{ readonly key: string; readonly assets: ProjectAssets }> =>
+            importProjectAsset(project.name, kind, sourcePath)
+        )
         if (
           host.getProjectSessionId() === session &&
           host.getCurrentProject()?.name === project.name
@@ -209,7 +213,11 @@ export function createEditorProjectApi(
         const project: ExtensionProjectSnapshot | null = host.getCurrentProject()
         if (!project) throw new Error('No active project available')
         const session: number = host.getProjectSessionId()
-        const result = await importProjectAssetBytes(project.name, kind, fileName, bytes)
+        const result = await runEditorProjectMutation(
+          host,
+          (): Promise<{ readonly key: string; readonly assets: ProjectAssets }> =>
+            importProjectAssetBytes(project.name, kind, fileName, bytes)
+        )
         if (
           host.getProjectSessionId() === session &&
           host.getCurrentProject()?.name === project.name
@@ -220,13 +228,23 @@ export function createEditorProjectApi(
       },
       renameAsset: async (kind, oldKey, newKey): Promise<ProjectAssets> => {
         const project = requireCurrentProject(host.getCurrentProject())
-        const assets = await renameProjectAsset(project.name, kind, oldKey, newKey)
+        const bridge = host.getEditorBridge()
+        const assets = await runEditorProjectMutation(
+          host,
+          (): Promise<ProjectAssets> =>
+            bridge?.renameAsset
+              ? bridge.renameAsset(project.name, kind, oldKey, newKey)
+              : renameProjectAsset(project.name, kind, oldKey, newKey)
+        )
         host.updateProjectAssets(project.name, assets)
         return assets
       },
       deleteAsset: async (kind, key): Promise<ProjectAssets> => {
         const project = requireCurrentProject(host.getCurrentProject())
-        const assets = await deleteProjectAsset(project.name, kind, key)
+        const assets = await runEditorProjectMutation(
+          host,
+          (): Promise<ProjectAssets> => deleteProjectAsset(project.name, kind, key)
+        )
         host.updateProjectAssets(project.name, assets)
         return assets
       },
@@ -236,7 +254,9 @@ export function createEditorProjectApi(
       },
       registerModel: async (modelId, key, name): Promise<ProjectAssets> => {
         const project = requireCurrentProject(host.getCurrentProject())
-        const result = await registerProjectModel(project.name, modelId, key, name)
+        const result = await runEditorProjectMutation(host, () =>
+          registerProjectModel(project.name, modelId, key, name)
+        )
         host.updateProjectAssets(project.name, result.assets)
         return result.assets
       },
@@ -246,8 +266,16 @@ export function createEditorProjectApi(
       },
       setStory: async (story): Promise<void> => {
         const project = requireCurrentProject(host.getCurrentProject())
-        await setProjectStory(project.name, story)
-        host.getEditorBridge()?.commitStory(normalizeStoryIds(story))
+        const session: number = host.getProjectSessionId()
+        await runEditorProjectMutation(host, async (): Promise<void> => {
+          await setProjectStory(project.name, story)
+          if (
+            host.getProjectSessionId() === session &&
+            host.getCurrentProject()?.name === project.name
+          ) {
+            host.getEditorBridge()?.commitStory(normalizeStoryIds(story))
+          }
+        })
       },
       getAssets: async (): Promise<ProjectAssets> => {
         const project = requireCurrentProject(host.getCurrentProject())
@@ -255,7 +283,10 @@ export function createEditorProjectApi(
       },
       setAssets: async (assets): Promise<void> => {
         const project = requireCurrentProject(host.getCurrentProject())
-        await setProjectAssets(project.name, assets)
+        await runEditorProjectMutation(
+          host,
+          (): Promise<void> => setProjectAssets(project.name, assets)
+        )
         host.updateProjectAssets(project.name, assets)
       }
     },
@@ -291,6 +322,18 @@ export function createEditorProjectApi(
       }
     }
   }
+}
+
+async function runEditorProjectMutation<TResult>(
+  host: ExtensionApiHostContext,
+  mutation: () => Promise<TResult>
+): Promise<TResult> {
+  const bridge = host.getEditorBridge()
+  if (!bridge) return mutation()
+  if (bridge.flushWrites && !(await bridge.flushWrites())) {
+    throw new Error('Cannot modify the project while editor changes are unsaved')
+  }
+  return bridge.runProjectMutation ? bridge.runProjectMutation(mutation) : mutation()
 }
 
 function requireCurrentProject(project: ExtensionProjectSnapshot | null): ExtensionProjectSnapshot {

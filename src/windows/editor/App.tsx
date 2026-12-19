@@ -249,7 +249,6 @@ export default function App({
     (): Promise<boolean> => Promise.resolve(true)
   )
   const canManualSaveRef = useRef<boolean>(false)
-
   const story: EditorStory = history.present
   const loadedProjectName: string | null = loadedProject?.previewInput.projectName ?? null
   const isDirty: boolean = !storiesEqual(history.present, history.saved)
@@ -275,6 +274,12 @@ export default function App({
     beginStorySaveSessionRef,
     runProjectMutation
   } = persistence
+  const runProjectMutationRef = useRef(runProjectMutation)
+  runProjectMutationRef.current = runProjectMutation
+  const adoptExternalAssetsRef = useRef(persistence.adoptExternalAssets)
+  adoptExternalAssetsRef.current = persistence.adoptExternalAssets
+  const renameAssetAndSyncRef = useRef(renameAssetAndSync)
+  renameAssetAndSyncRef.current = renameAssetAndSync
   loadedProjectRef.current = loadedProject
   const editorSaving: boolean = savingStory || savingAssets || projectMutationInProgress
   const canManualSave: boolean =
@@ -338,6 +343,7 @@ export default function App({
     const onAssetsChanged = (event: Event): void => {
       const detail = (event as CustomEvent<{ projectName: string; assets: ProjectAssets }>).detail
       if (!detail || activeProjectName !== detail.projectName) return
+      adoptExternalAssetsRef.current(detail.projectName, detail.assets)
       setLoadedProject((current: LoadedEditorProject | null): LoadedEditorProject | null =>
         current && activeProjectName === detail.projectName
           ? { ...current, previewInput: { ...current.previewInput, assets: detail.assets } }
@@ -357,6 +363,25 @@ export default function App({
         const node = currentStory ? findEditorNode(currentStory, selectedNodeId) : null
         return { snippetId: node ? selectedNodeId : null, snippet: node }
       },
+      getSelectedSnippetIds: (): readonly string[] => [...selection.ids],
+      selectSnippets: (snippetIds: readonly string[]): void => {
+        const validIds: ReadonlySet<string> = new Set(
+          collectSnippetIdsInDocumentOrder(storyRef.current)
+        )
+        const uniqueValidIds: string[] = [...new Set(snippetIds)].filter((id: string): boolean =>
+          validIds.has(id)
+        )
+        setSelection(selectMany(uniqueValidIds))
+      },
+      flushWrites: (): Promise<boolean> => flushEditorWritesRef.current(),
+      runProjectMutation: <TResult,>(mutation: () => Promise<TResult>): Promise<TResult> =>
+        runProjectMutationRef.current(mutation),
+      renameAsset: (
+        projectName: string,
+        kind: ProjectAssetKind,
+        oldKey: string,
+        newKey: string
+      ): Promise<ProjectAssets> => renameAssetAndSyncRef.current(projectName, kind, oldKey, newKey),
       commitStory: (nextStory: EditorStory): void => {
         dispatchHistory({ type: 'commit', story: nextStory })
       },
@@ -907,43 +932,53 @@ export default function App({
     if (asset) updateFileAsset('effects', effectKey, { ...asset, placement })
   }
 
-  async function renameAsset(selection: EditorAssetSelection, nextKey: string): Promise<void> {
-    if (!loadedProject) return
-    const saved: boolean = await flushEditorWrites()
-    if (!saved) return
+  async function renameAssetAndSync(
+    projectName: string,
+    kind: ProjectAssetKind,
+    oldKey: string,
+    newKey: string
+  ): Promise<ProjectAssets> {
+    const currentProject: LoadedEditorProject | null = loadedProjectRef.current
+    if (!currentProject || currentProject.previewInput.projectName !== projectName) {
+      throw new Error('The active project changed before the asset could be renamed')
+    }
     const persistedBeforeRename: EditorStory =
       persistence.getLastPersistedStory() ?? storyRef.current
+    const nextAssets: ProjectAssets = await renameProjectAsset(projectName, kind, oldKey, newKey)
+    if (loadedProjectRef.current === currentProject) {
+      const persistedRewrittenStory: EditorStory = renameAssetReferences(
+        persistedBeforeRename,
+        kind,
+        oldKey,
+        newKey
+      )
+      const currentRewrittenStory: EditorStory = renameAssetReferences(
+        storyRef.current,
+        kind,
+        oldKey,
+        newKey
+      )
+      beginStorySaveSessionRef.current(projectName, persistedRewrittenStory)
+      dispatchHistory({ type: 'load', story: persistedRewrittenStory })
+      if (!storiesEqual(currentRewrittenStory, persistedRewrittenStory)) {
+        dispatchHistory({ type: 'commit', story: currentRewrittenStory })
+      }
+      replaceAssets(nextAssets)
+      setSelectedAsset({ kind, key: newKey })
+    }
+    return nextAssets
+  }
+
+  async function renameAsset(selection: EditorAssetSelection, nextKey: string): Promise<void> {
+    if (!loadedProject) return
+    const projectName: string = loadedProject.previewInput.projectName
+    const saved: boolean = await flushEditorWrites()
+    if (!saved) return
     try {
-      await runProjectMutation(async (): Promise<void> => {
-        const nextAssets: ProjectAssets = await renameProjectAsset(
-          loadedProject.previewInput.projectName,
-          selection.kind,
-          selection.key,
-          nextKey
-        )
-        replaceAssets(nextAssets)
-        const persistedRewrittenStory: EditorStory = renameAssetReferences(
-          persistedBeforeRename,
-          selection.kind,
-          selection.key,
-          nextKey
-        )
-        const currentRewrittenStory: EditorStory = renameAssetReferences(
-          storyRef.current,
-          selection.kind,
-          selection.key,
-          nextKey
-        )
-        beginStorySaveSessionRef.current(
-          loadedProject.previewInput.projectName,
-          persistedRewrittenStory
-        )
-        dispatchHistory({ type: 'load', story: persistedRewrittenStory })
-        if (!storiesEqual(currentRewrittenStory, persistedRewrittenStory)) {
-          dispatchHistory({ type: 'commit', story: currentRewrittenStory })
-        }
-        setSelectedAsset({ kind: selection.kind, key: nextKey })
-      })
+      await runProjectMutation(
+        (): Promise<ProjectAssets> =>
+          renameAssetAndSync(projectName, selection.kind, selection.key, nextKey)
+      )
     } catch (error: unknown) {
       setActionError(describeError(error, t('editor.renameAssetFailed')))
     }

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { selectionAfterRemoval, type EditorNode, type EditorStory } from '../editorDocument'
+import {
+  renameAssetReferences,
+  selectionAfterRemoval,
+  type EditorNode,
+  type EditorStory
+} from '../editorDocument'
 
 // Only ids and the Parallel nesting matter to the selection rules, so the snippets carry nothing else.
 function leaf(id: string): EditorNode {
@@ -14,6 +19,22 @@ function parallel(id: string, snippets: EditorNode[]): EditorNode {
 function storyOf(snippets: EditorNode[]): EditorStory {
   return { snippets } as unknown as EditorStory
 }
+
+test('renames asset references inside nested Parallel snippets', () => {
+  const talk: EditorNode = {
+    id: 'talk',
+    type: 'Talk',
+    data: { voice: 'old-voice', model: 'model', text: 'line' }
+  } as unknown as EditorNode
+  const story: EditorStory = storyOf([parallel('parallel', [talk])])
+
+  const renamed: EditorStory = renameAssetReferences(story, 'voices', 'old-voice', 'new-voice')
+  const nestedTalk = (renamed.snippets[0] as unknown as { snippets: EditorNode[] }).snippets[0] as
+    | { data: { voice: string } }
+    | undefined
+
+  assert.equal(nestedTalk?.data.voice, 'new-voice')
+})
 
 test('moves to the next sibling when the selected snippet is removed', () => {
   const story: EditorStory = storyOf([leaf('a'), leaf('b'), leaf('c')])

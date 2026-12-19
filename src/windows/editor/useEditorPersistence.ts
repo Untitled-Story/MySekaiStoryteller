@@ -50,6 +50,7 @@ type EditorPersistence = {
   runProjectMutation<TResult>(mutation: () => Promise<TResult>): Promise<TResult>
   flushEditorWrites(): Promise<boolean>
   setAssetsSnapshot(assets: ProjectAssets): void
+  adoptExternalAssets(projectName: string, assets: ProjectAssets): void
   scheduleAssetWrite(projectName: string, assets: ProjectAssets): void
   getLastPersistedStory(): EditorStory | null
   invalidateSaveSession(): void
@@ -89,6 +90,7 @@ export function useEditorPersistence({
   >((): Promise<boolean> => Promise.resolve(false))
   const queuedAssetWriteRef = useRef<Promise<boolean> | null>(null)
   const pendingAssetWriteRef = useRef<PendingAssetWrite | null>(null)
+  const externalAssetRevisionRef = useRef<number>(0)
   const lastPersistedStoryRef = useRef<PersistedStorySnapshot | null>(null)
   const saveSessionRef = useRef<number>(0)
 
@@ -235,6 +237,7 @@ export function useEditorPersistence({
 
   function enqueueAssetWrite(write: PendingAssetWrite): Promise<boolean> {
     const session: number = saveSessionRef.current
+    const externalRevision: number = externalAssetRevisionRef.current
     const task: Promise<boolean> = projectWriteQueueRef.current.then(async (): Promise<boolean> => {
       if (session !== saveSessionRef.current) return false
       setSavingAssets(true)
@@ -246,7 +249,12 @@ export function useEditorPersistence({
         return true
       } catch (error: unknown) {
         if (session !== saveSessionRef.current) return false
-        if (!pendingAssetWriteRef.current) pendingAssetWriteRef.current = write
+        if (
+          !pendingAssetWriteRef.current &&
+          externalRevision === externalAssetRevisionRef.current
+        ) {
+          pendingAssetWriteRef.current = write
+        }
         setAssetWritePending(true)
         setActionError(describeError(error, t('editor.saveAssetsFailed')))
         logger.error('editor.assets_save_failed', {
@@ -396,6 +404,18 @@ export function useEditorPersistence({
     flushEditorWrites,
     setAssetsSnapshot(nextAssets: ProjectAssets): void {
       assetsRef.current = nextAssets
+    },
+    adoptExternalAssets(targetProjectName: string, nextAssets: ProjectAssets): void {
+      assetsRef.current = nextAssets
+      externalAssetRevisionRef.current += 1
+      const hadPendingWrite: boolean =
+        pendingAssetWriteRef.current?.projectName === targetProjectName
+      clearAssetWriteTimer()
+      pendingAssetWriteRef.current = null
+      setAssetWritePending(false)
+      if (hadPendingWrite || queuedAssetWriteRef.current !== null) {
+        void enqueueAssetWrite({ projectName: targetProjectName, assets: nextAssets })
+      }
     },
     scheduleAssetWrite,
     getLastPersistedStory(): EditorStory | null {

@@ -8,7 +8,23 @@ import {
 } from '../api'
 import type { ExtensionApi } from '../types'
 
-export function createNetworkApi(): ExtensionApi['net'] {
+type NetworkApiDependencies = {
+  listen: typeof listen
+  abortExtensionHttpRequest: typeof abortExtensionHttpRequest
+  extensionHttpFetch: typeof extensionHttpFetch
+  extensionHttpFetchStream: typeof extensionHttpFetchStream
+}
+
+const defaultDependencies: NetworkApiDependencies = {
+  listen,
+  abortExtensionHttpRequest,
+  extensionHttpFetch,
+  extensionHttpFetchStream
+}
+
+export function createNetworkApi(
+  dependencies: NetworkApiDependencies = defaultDependencies
+): ExtensionApi['net'] {
   return {
     fetch: async (url, init) => {
       if (init?.signal?.aborted) {
@@ -22,7 +38,7 @@ export function createNetworkApi(): ExtensionApi['net'] {
           : requestBody instanceof Uint8Array
             ? encodeBase64(requestBody)
             : undefined
-      const rawPromise = extensionHttpFetch({
+      const rawPromise = dependencies.extensionHttpFetch({
         url,
         method: init?.method,
         headers: init?.headers,
@@ -35,7 +51,7 @@ export function createNetworkApi(): ExtensionApi['net'] {
       const raw = init?.signal
         ? await new Promise<Awaited<typeof rawPromise>>((resolve, reject): void => {
             const onAbort = (): void => {
-              void abortExtensionHttpRequest(requestId).catch((): void => undefined)
+              void dependencies.abortExtensionHttpRequest(requestId).catch((): void => undefined)
               reject(new DOMException('Aborted', 'AbortError'))
             }
             init.signal?.addEventListener('abort', onAbort, { once: true })
@@ -85,86 +101,89 @@ export function createNetworkApi(): ExtensionApi['net'] {
       let settled = false
 
       await new Promise<void>((resolve, reject): void => {
-        const finish = (err?: unknown): void => {
+        const finish = (result?: { readonly error: unknown }): void => {
           if (settled) return
           settled = true
           unlisten?.()
           unlisten = null
           init?.signal?.removeEventListener('abort', onAbort)
-          if (err) reject(err)
+          if (result) reject(result.error)
           else resolve()
         }
 
         const onAbort = (): void => {
-          void abortExtensionHttpRequest(streamId).catch((): void => undefined)
-          finish(new DOMException('Aborted', 'AbortError'))
+          void dependencies.abortExtensionHttpRequest(streamId).catch((): void => undefined)
+          finish({ error: new DOMException('Aborted', 'AbortError') })
         }
         const fail = (error: unknown): void => {
-          void abortExtensionHttpRequest(streamId).catch((): void => undefined)
-          finish(error)
+          void dependencies.abortExtensionHttpRequest(streamId).catch((): void => undefined)
+          finish({ error })
         }
         init?.signal?.addEventListener('abort', onAbort, { once: true })
 
-        void listen<ExtensionHttpStreamPayload>(
-          EXTENSION_HTTP_STREAM_EVENT,
-          (event: TauriEvent<ExtensionHttpStreamPayload>): void => {
-            const payload = event.payload
-            if (payload.streamId !== streamId || settled) return
-            try {
-              if (payload.kind === 'headers') {
-                handlers.onHeaders?.({
-                  status: payload.status ?? 200,
-                  ok: Boolean(payload.ok),
-                  headers: payload.headers ?? {}
-                })
-              } else if (payload.kind === 'chunk') {
-                if (init?.responseType === 'bytes') {
-                  if (typeof payload.chunkBase64 !== 'string') {
-                    fail(new Error('Invalid binary stream chunk'))
+        void dependencies
+          .listen<ExtensionHttpStreamPayload>(
+            EXTENSION_HTTP_STREAM_EVENT,
+            (event: TauriEvent<ExtensionHttpStreamPayload>): void => {
+              const payload = event.payload
+              if (payload.streamId !== streamId || settled) return
+              try {
+                if (payload.kind === 'headers') {
+                  handlers.onHeaders?.({
+                    status: payload.status ?? 200,
+                    ok: Boolean(payload.ok),
+                    headers: payload.headers ?? {}
+                  })
+                } else if (payload.kind === 'chunk') {
+                  if (init?.responseType === 'bytes') {
+                    if (typeof payload.chunkBase64 !== 'string') {
+                      fail(new Error('Invalid binary stream chunk'))
+                      return
+                    }
+                    handlers.onBytes?.(decodeBase64(payload.chunkBase64))
+                  } else if (typeof payload.chunk === 'string') {
+                    handlers.onChunk?.(payload.chunk)
+                  } else {
+                    fail(new Error('Invalid text stream chunk'))
                     return
                   }
-                  handlers.onBytes?.(decodeBase64(payload.chunkBase64))
-                } else if (typeof payload.chunk === 'string') {
-                  handlers.onChunk?.(payload.chunk)
-                } else {
-                  fail(new Error('Invalid text stream chunk'))
-                  return
+                } else if (payload.kind === 'done') {
+                  finish()
+                } else if (payload.kind === 'error') {
+                  finish({ error: new Error(payload.error || 'Stream error') })
                 }
-              } else if (payload.kind === 'done') {
-                finish()
-              } else if (payload.kind === 'error') {
-                finish(new Error(payload.error || 'Stream error'))
+              } catch (error: unknown) {
+                fail(error)
               }
-            } catch (error: unknown) {
-              fail(error)
             }
-          }
-        )
+          )
           .then((dispose: UnlistenFn): void => {
             if (settled) {
               dispose()
               return
             }
             unlisten = dispose
-            void extensionHttpFetchStream(streamId, {
-              url,
-              method: init?.method,
-              headers: init?.headers,
-              body: typeof init?.body === 'string' ? init.body : undefined,
-              bodyBase64:
-                init?.body instanceof ArrayBuffer
-                  ? encodeBase64(new Uint8Array(init.body))
-                  : init?.body instanceof Uint8Array
-                    ? encodeBase64(init.body)
-                    : undefined,
-              responseType: init?.responseType,
-              timeoutMs: init?.timeoutMs
-            }).catch((err: unknown): void => {
-              finish(err)
-            })
+            void dependencies
+              .extensionHttpFetchStream(streamId, {
+                url,
+                method: init?.method,
+                headers: init?.headers,
+                body: typeof init?.body === 'string' ? init.body : undefined,
+                bodyBase64:
+                  init?.body instanceof ArrayBuffer
+                    ? encodeBase64(new Uint8Array(init.body))
+                    : init?.body instanceof Uint8Array
+                      ? encodeBase64(init.body)
+                      : undefined,
+                responseType: init?.responseType,
+                timeoutMs: init?.timeoutMs
+              })
+              .catch((err: unknown): void => {
+                finish({ error: err })
+              })
           })
           .catch((err: unknown): void => {
-            finish(err)
+            finish({ error: err })
           })
       })
     }

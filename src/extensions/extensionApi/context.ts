@@ -1,4 +1,5 @@
 import type { IdentifiedSnippetData, IdentifiedStoryData } from '@/story'
+import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
 import type {
   DisposeFn,
   ExtensionDialogOptions,
@@ -24,6 +25,14 @@ export type ExtensionEditorBridge = {
   }
   getSelectedSnippetIds?(): readonly string[]
   selectSnippets?(snippetIds: readonly string[]): void
+  flushWrites?(): Promise<boolean>
+  runProjectMutation?<TResult>(mutation: () => Promise<TResult>): Promise<TResult>
+  renameAsset?(
+    projectName: string,
+    kind: ProjectAssetKind,
+    oldKey: string,
+    newKey: string
+  ): Promise<ProjectAssets>
   playbackCommand?(command: 'play' | 'pause' | 'stop' | 'seek', snippetId?: string): void
   commitStory(nextStory: IdentifiedStoryData): void
   selectSnippet(snippetId: string | null): void

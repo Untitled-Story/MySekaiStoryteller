@@ -9,8 +9,10 @@ import {
   type ProjectAssets
 } from './assets'
 import {
+  ProjectMetadataEntrySchema,
   ProjectMetadataSchema,
   type ProjectExtensionRequirement,
+  type ProjectMetadataEntry,
   type ProjectMetadata
 } from './metadata'
 import { describeError, logger, runLoggedOperation } from '@/lib/logger'
@@ -19,15 +21,17 @@ export function getProjects(): Promise<string[]> {
   return invoke<string[]>('get_projects')
 }
 
-export async function getProjectsMetadata(): Promise<ProjectMetadata[]> {
+export async function getProjectsMetadata(): Promise<ProjectMetadataEntry[]> {
   const names: string[] = await getProjects()
   const settled = await Promise.allSettled(
     names.map((name: string): Promise<ProjectMetadata | null> => getProjectMetadata(name))
   )
-  const valid: ProjectMetadata[] = []
+  const valid: ProjectMetadataEntry[] = []
   settled.forEach((result, index: number): void => {
     if (result.status === 'fulfilled') {
-      if (result.value) valid.push(result.value)
+      if (result.value) {
+        valid.push(ProjectMetadataEntrySchema.parse({ ...result.value, projectName: names[index] }))
+      }
     } else {
       logger.warn('project.metadata_invalid', {
         projectName: names[index],
