@@ -91,7 +91,7 @@ export default function activate(api) {
 | `version`     |  是  | `string`                             | 标准 SemVer（`MAJOR.MINOR.PATCH`，支持 prerelease）                                 |
 | `apiVersion`  |  是  | `number`                             | 目标宿主 API 版本：当前为 `2`，仍兼容 `1`；v1 扩展继续按 v1 API 契约运行            |
 | `name`        |  否  | `string`                             | 展示名称（缺省回退为 `id`）                                                         |
-| `description` |  否  | `string`                             | 简w短描述                                                                           |
+| `description` |  否  | `string`                             | 简短描述                                                                            |
 | `author`      |  否  | `string`                             | 作者信息（安装信任弹窗中展示）                                                      |
 | `homepage`    |  否  | `string`                             | 主页 URL                                                                            |
 | `match`       |  否  | `("main" \| "editor" \| "player")[]` | 注入到哪些窗口，默认全部三端                                                        |
