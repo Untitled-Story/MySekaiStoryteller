@@ -1271,10 +1271,14 @@ export default function App({
     if (!currentProject || currentProject.previewInput.projectName !== projectName) {
       throw new Error('The active project changed before the asset could be renamed')
     }
+    const session: number = saveSessionRef.current
     const persistedBeforeRename: EditorStory =
       lastPersistedStoryRef.current?.story ?? storyRef.current
     const nextAssets: ProjectAssets = await renameProjectAsset(projectName, kind, oldKey, newKey)
-    if (loadedProjectRef.current === currentProject) {
+    if (
+      loadedProjectRef.current?.previewInput.projectName === projectName &&
+      saveSessionRef.current === session
+    ) {
       const persistedRewrittenStory: EditorStory = renameAssetReferences(
         persistedBeforeRename,
         kind,
