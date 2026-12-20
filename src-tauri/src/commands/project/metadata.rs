@@ -38,25 +38,42 @@ fn replace_metadata_file(temp_path: &Path, metadata_path: &Path) -> Result<(), S
 
         use std::os::windows::ffi::OsStrExt;
 
+        let backup_path = sibling_temp_path(metadata_path, ".bak")?;
+
         let metadata_path_wide: Vec<u16> = metadata_path
             .as_os_str()
             .encode_wide()
             .chain(Some(0))
             .collect();
         let temp_path_wide: Vec<u16> = temp_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let backup_path_wide: Vec<u16> = backup_path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
         let replaced = unsafe {
             windows_sys::Win32::Storage::FileSystem::ReplaceFileW(
                 metadata_path_wide.as_ptr(),
                 temp_path_wide.as_ptr(),
-                std::ptr::null(),
+                backup_path_wide.as_ptr(),
                 0,
                 std::ptr::null(),
                 std::ptr::null(),
             )
         };
         if replaced == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
+            let error = std::io::Error::last_os_error().to_string();
+            if !metadata_path.exists() && backup_path.exists() {
+                if let Err(restore_error) = fs::rename(&backup_path, metadata_path) {
+                    return Err(format!(
+                        "{error}; 恢复项目元数据失败，备份保留于 {}: {restore_error}",
+                        backup_path.display()
+                    ));
+                }
+            }
+            return Err(error);
         }
+        let _ = fs::remove_file(backup_path);
         Ok(())
     }
 }
@@ -167,6 +184,7 @@ fn apply_extension_metadata_patch(
                     .as_str()
                     .filter(|title| !title.trim().is_empty())
                     .ok_or_else(|| "项目标题不能为空且必须是字符串".to_string())?;
+                super::validate_project_name(title)?;
                 object.insert(key, Value::String(title.to_string()));
             }
             "pinned" => {
@@ -263,6 +281,18 @@ mod tests {
         apply_extension_metadata_patch(&mut metadata, patch).unwrap();
 
         assert!(metadata.get("requires").is_none());
+    }
+
+    #[test]
+    fn metadata_patch_rejects_titles_that_cannot_be_used_as_archive_project_names() {
+        for title in ["A:B", "name/other", "CON", "trailing."] {
+            let mut metadata = json!({ "title": "Project" });
+            let patch = Map::from_iter([("title".to_string(), Value::String(title.into()))]);
+            assert!(
+                apply_extension_metadata_patch(&mut metadata, patch).is_err(),
+                "invalid archive title {title:?} should be rejected"
+            );
+        }
     }
 
     #[test]
