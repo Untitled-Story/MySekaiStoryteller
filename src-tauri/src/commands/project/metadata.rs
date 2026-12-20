@@ -39,7 +39,6 @@ fn replace_metadata_file(temp_path: &Path, metadata_path: &Path) -> Result<(), S
         use std::os::windows::ffi::OsStrExt;
 
         let backup_path = sibling_temp_path(metadata_path, ".bak")?;
-
         let metadata_path_wide: Vec<u16> = metadata_path
             .as_os_str()
             .encode_wide()

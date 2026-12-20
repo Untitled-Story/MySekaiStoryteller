@@ -1276,6 +1276,7 @@ export default function App({
       lastPersistedStoryRef.current?.story ?? storyRef.current
     const nextAssets: ProjectAssets = await renameProjectAsset(projectName, kind, oldKey, newKey)
     if (
+      loadedProjectRef.current === currentProject &&
       loadedProjectRef.current?.previewInput.projectName === projectName &&
       saveSessionRef.current === session
     ) {
