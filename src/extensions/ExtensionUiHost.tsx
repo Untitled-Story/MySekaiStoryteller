@@ -349,10 +349,12 @@ function matchesExtensionShortcut(event: KeyboardEvent, shortcut: string): boole
   const expectsAlt: boolean = parts.includes('alt') || parts.includes('option')
   const expectsShift: boolean = parts.includes('shift')
   if (!expectsPrimary && !expectsCtrl && !expectsMeta && !expectsAlt) return false
-  const ctrl: boolean = expectsPrimary ? event.ctrlKey || event.metaKey : event.ctrlKey
-  const meta: boolean = expectsPrimary ? event.ctrlKey || event.metaKey : event.metaKey
-  const ctrlMatches: boolean = expectsPrimary || ctrl === expectsCtrl
-  const metaMatches: boolean = expectsPrimary || meta === expectsMeta
+  const ctrlMatches: boolean = expectsPrimary
+    ? event.ctrlKey || event.metaKey
+    : event.ctrlKey === expectsCtrl
+  const metaMatches: boolean = expectsPrimary
+    ? event.ctrlKey || event.metaKey
+    : event.metaKey === expectsMeta
   return (
     ctrlMatches &&
     metaMatches &&
