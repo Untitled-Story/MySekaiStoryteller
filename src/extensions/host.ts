@@ -1208,6 +1208,7 @@ export class ExtensionHost {
           if (this.currentProject?.name === name) {
             this.currentProject = { ...this.currentProject, metadata }
           }
+          await this.notifyProjectsChanged()
           this.emit('project:metadata:change', { projectName: name, metadata })
           return metadata
         },
@@ -1216,6 +1217,7 @@ export class ExtensionHost {
           if (this.currentProject?.name === name) {
             this.currentProject = { ...this.currentProject, metadata }
           }
+          await this.notifyProjectsChanged()
           this.emit('project:metadata:change', { projectName: name, metadata })
         }
       },
