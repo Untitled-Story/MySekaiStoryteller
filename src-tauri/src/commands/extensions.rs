@@ -11,7 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use zip::ZipArchive;
 
-pub const CURRENT_EXTENSION_API_VERSION: u32 = 1;
+pub const CURRENT_EXTENSION_API_VERSION: u32 = 2;
+pub const MINIMUM_EXTENSION_API_VERSION: u32 = 1;
 pub const EXTENSIONS_CHANGED_EVENT: &str = "extensions-changed";
 pub const EXTENSION_STORAGE_CHANGED_EVENT: &str = "extension-storage-changed";
 pub const EXTENSION_HTTP_STREAM_EVENT: &str = "extension-http-stream";
@@ -28,6 +29,7 @@ const MAX_SINGLE_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TOTAL_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_STORAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_HTTP_STREAM_BYTES: usize = 64 * 1024 * 1024;
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static STORAGE_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
@@ -343,10 +345,13 @@ fn validate_storage_scope(project_name: &str) -> Result<String, String> {
 fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), String> {
     validate_extension_id(&manifest.id)?;
     validate_semver(&manifest.version)?;
-    if manifest.api_version != CURRENT_EXTENSION_API_VERSION {
+    if !(MINIMUM_EXTENSION_API_VERSION..=CURRENT_EXTENSION_API_VERSION).contains(&manifest.api_version) {
         return Err(format!(
-            "扩展 {} 需要 apiVersion {}，当前宿主仅支持 {}",
-            manifest.id, manifest.api_version, CURRENT_EXTENSION_API_VERSION
+            "扩展 {} 需要 apiVersion {}，当前宿主支持 {} 到 {}",
+            manifest.id,
+            manifest.api_version,
+            MINIMUM_EXTENSION_API_VERSION,
+            CURRENT_EXTENSION_API_VERSION
         ));
     }
     if manifest.match_targets.is_empty() {
@@ -1008,6 +1013,10 @@ pub struct ExtensionHttpRequest {
     #[serde(default)]
     pub body: Option<String>,
     #[serde(default)]
+    pub body_base64: Option<String>,
+    #[serde(default)]
+    pub response_type: Option<String>,
+    #[serde(default)]
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub request_id: Option<String>,
@@ -1020,6 +1029,8 @@ pub struct ExtensionHttpResponse {
     pub ok: bool,
     pub headers: HashMap<String, String>,
     pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_base64: Option<String>,
 }
 
 const DEFAULT_HTTP_TIMEOUT_MS: u64 = 120_000;
@@ -1077,6 +1088,16 @@ pub async fn extension_http_fetch(
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("仅支持 http:// 或 https:// 请求地址".into());
     }
+    if request
+        .response_type
+        .as_deref()
+        .is_some_and(|value| value != "text" && value != "bytes")
+    {
+        return Err("responseType 仅支持 text 或 bytes".into());
+    }
+    if request.body.is_some() && request.body_base64.is_some() {
+        return Err("body 与 bodyBase64 不能同时提供".into());
+    }
 
     let method_str = request
         .method
@@ -1104,6 +1125,8 @@ pub async fn extension_http_fetch(
     };
     let headers_map = request.headers;
     let body_opt = request.body;
+    let body_base64 = request.body_base64;
+    let response_type = request.response_type;
 
     let (tx, mut rx) = tauri::async_runtime::channel::<Result<ExtensionHttpResponse, String>>(1);
     let handle = tauri::async_runtime::spawn(async move {
@@ -1117,7 +1140,13 @@ pub async fn extension_http_fetch(
             for (key, value) in &headers_map {
                 builder = builder.header(key.as_str(), value.as_str());
             }
-            if let Some(body) = body_opt {
+            if let Some(encoded) = body_base64 {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .map_err(|_| "无效的 Base64 请求正文".to_string())?;
+                builder = builder.body(bytes);
+            } else if let Some(body) = body_opt {
                 builder = builder.body(body);
             }
 
@@ -1153,6 +1182,12 @@ pub async fn extension_http_fetch(
                 ok,
                 headers,
                 body,
+                body_base64: if response_type.as_deref() == Some("bytes") {
+                    use base64::Engine;
+                    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+                } else {
+                    None
+                },
             })
         }
         .await;
@@ -1189,6 +1224,8 @@ struct ExtensionHttpStreamEventPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     chunk: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    chunk_base64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
@@ -1205,6 +1242,16 @@ pub async fn extension_http_fetch_stream(
     }
     if stream_id.trim().is_empty() || stream_id.len() > 128 {
         return Err("无效的 streamId".into());
+    }
+    if request
+        .response_type
+        .as_deref()
+        .is_some_and(|value| value != "text" && value != "bytes")
+    {
+        return Err("responseType 仅支持 text 或 bytes".into());
+    }
+    if request.body.is_some() && request.body_base64.is_some() {
+        return Err("body 与 bodyBase64 不能同时提供".into());
     }
 
     let method_str = request
@@ -1223,6 +1270,8 @@ pub async fn extension_http_fetch_stream(
 
     let headers_map = request.headers;
     let body_opt = request.body;
+    let body_base64 = request.body_base64;
+    let response_type = request.response_type;
     let stream_id_for_task = stream_id.clone();
     let app_for_task = app.clone();
 
@@ -1238,7 +1287,13 @@ pub async fn extension_http_fetch_stream(
             for (key, value) in &headers_map {
                 builder = builder.header(key.as_str(), value.as_str());
             }
-            if let Some(body) = body_opt {
+            if let Some(encoded) = body_base64 {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .map_err(|_| "无效的 Base64 请求正文".to_string())?;
+                builder = builder.body(bytes);
+            } else if let Some(body) = body_opt {
                 builder = builder.body(body);
             }
 
@@ -1265,14 +1320,34 @@ pub async fn extension_http_fetch_stream(
                     ok: Some(ok),
                     headers: Some(headers),
                     chunk: None,
+                    chunk_base64: None,
                     error: None,
                 },
             );
 
             let mut pending_utf8: Vec<u8> = Vec::new();
+            let mut total_bytes: usize = 0;
             loop {
                 match response.chunk().await {
                     Ok(Some(bytes)) => {
+                        total_bytes = total_bytes.saturating_add(bytes.len());
+                        if total_bytes > MAX_HTTP_STREAM_BYTES {
+                            let message = "流式响应超过 64MB 上限".to_string();
+                            let _ = app_for_task.emit(EXTENSION_HTTP_STREAM_EVENT, ExtensionHttpStreamEventPayload {
+                                stream_id: stream_id_for_task.clone(), kind: "error", status: None, ok: None,
+                                headers: None, chunk: None, chunk_base64: None, error: Some(message.clone()),
+                            });
+                            return Err(message);
+                        }
+                        if response_type.as_deref() == Some("bytes") {
+                            use base64::Engine;
+                            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                            let _ = app_for_task.emit(EXTENSION_HTTP_STREAM_EVENT, ExtensionHttpStreamEventPayload {
+                                stream_id: stream_id_for_task.clone(), kind: "chunk", status: None, ok: None,
+                                headers: None, chunk: None, chunk_base64: Some(encoded), error: None,
+                            });
+                            continue;
+                        }
                         let text = decode_utf8_stream_chunk(&mut pending_utf8, &bytes);
                         if !text.is_empty() {
                             let _ = app_for_task.emit(
@@ -1284,6 +1359,7 @@ pub async fn extension_http_fetch_stream(
                                     ok: None,
                                     headers: None,
                                     chunk: Some(text),
+                                    chunk_base64: None,
                                     error: None,
                                 },
                             );
@@ -1303,6 +1379,7 @@ pub async fn extension_http_fetch_stream(
                                         ok: None,
                                         headers: None,
                                         chunk: Some(trailing),
+                                        chunk_base64: None,
                                         error: None,
                                     },
                                 );
@@ -1317,6 +1394,7 @@ pub async fn extension_http_fetch_stream(
                                 ok: None,
                                 headers: None,
                                 chunk: None,
+                                chunk_base64: None,
                                 error: None,
                             },
                         );
@@ -1333,6 +1411,7 @@ pub async fn extension_http_fetch_stream(
                                 ok: None,
                                 headers: None,
                                 chunk: None,
+                                chunk_base64: None,
                                 error: Some(message.clone()),
                             },
                         );
@@ -1499,6 +1578,20 @@ mod tests {
     #[test]
     fn rejects_invalid_packages() {
         let dir = make_temp_dir("invalid");
+
+        // API v1 remains compatible, while v2 is accepted for new extensions.
+        let main_js = b"export default () => {}";
+        for api_version in [1, 2] {
+            let path = dir.join(format!("api-{api_version}.mssx"));
+            write_mssx(
+                &path,
+                &[
+                    ("manifest.json", sample_manifest("1.0.0", api_version, main_js).as_bytes()),
+                    ("main.js", main_js),
+                ],
+            );
+            assert!(validate_mssx_package(&path).is_ok());
+        }
 
         // Unsupported apiVersion
         let bad_api = dir.join("bad-api.mssx");

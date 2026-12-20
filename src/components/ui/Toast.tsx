@@ -1,9 +1,9 @@
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
-import { CheckCircle2, X, XCircle, type LucideIcon } from 'lucide-react'
+import { CheckCircle2, Info, X, XCircle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/style'
 
-type ToastVariant = 'success' | 'error'
+type ToastVariant = 'success' | 'error' | 'info'
 
 type ToastProps = {
   message: string
@@ -33,21 +33,30 @@ export function Toast({
     return (): void => window.clearTimeout(dismissTimer)
   }, [closing, onDismiss])
 
-  const Icon: LucideIcon = variant === 'success' ? CheckCircle2 : XCircle
+  const Icon: LucideIcon =
+    variant === 'success' ? CheckCircle2 : variant === 'error' ? XCircle : Info
 
   return (
     <div
       role={variant === 'error' ? 'alert' : 'status'}
       className={cn(
         'fixed right-6 bottom-[max(var(--toast-bottom,1.5rem),var(--update-notice-top,0px))] z-[100] flex w-[min(24rem,calc(100vw-3rem))] items-start gap-3 rounded-md border bg-popover px-4 py-3 text-popover-foreground shadow-lg transition-all duration-200 motion-reduce:transition-none',
-        variant === 'success' ? 'border-emerald-500/35' : 'border-destructive/35',
+        variant === 'success'
+          ? 'border-emerald-500/35'
+          : variant === 'error'
+            ? 'border-destructive/35'
+            : 'border-blue-500/35',
         closing ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100'
       )}
     >
       <Icon
         className={cn(
           'mt-0.5 size-4 shrink-0',
-          variant === 'success' ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'
+          variant === 'success'
+            ? 'text-emerald-600 dark:text-emerald-400'
+            : variant === 'error'
+              ? 'text-destructive'
+              : 'text-blue-600 dark:text-blue-400'
         )}
       />
       <p className="min-w-0 flex-1 text-sm leading-5 break-words">{message}</p>

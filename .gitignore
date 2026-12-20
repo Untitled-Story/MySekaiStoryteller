@@ -294,3 +294,6 @@ tests/
 
 # Internal design notes
 docs/internal/
+
+# Local extension development projects
+/extensions/

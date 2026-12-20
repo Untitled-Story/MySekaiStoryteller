@@ -2,7 +2,7 @@ import { Card } from '@/components/ui/Card'
 import { Clock, Edit3, Play, Trash2, FileEdit, MoreHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { timeAgo } from '@/windows/main/utils/time'
-import type { ProjectMetadata } from '@/project/metadata'
+import type { ProjectMetadataEntry } from '@/project/metadata'
 import { deleteProject, renameProject } from '@/project/api'
 import { openEditorWindow, openPlayerWindow } from '@/windows/api'
 import { useState, type JSX } from 'react'
@@ -34,7 +34,7 @@ import { Input } from '@/components/ui/Input'
 import { useTranslation } from 'react-i18next'
 
 interface ProjectCardProps {
-  metadata: ProjectMetadata
+  metadata: ProjectMetadataEntry
   onDelete?: () => void
   onRename?: () => void
 }
@@ -58,7 +58,7 @@ export function ProjectCard({ metadata, onDelete, onRename }: ProjectCardProps):
   const handleDelete = async () => {
     setIsDeleting(true)
     try {
-      await deleteProject(metadata.title)
+      await deleteProject(metadata.projectName)
       onDelete?.()
     } catch (error) {
       alert(
@@ -73,14 +73,14 @@ export function ProjectCard({ metadata, onDelete, onRename }: ProjectCardProps):
   }
 
   const handleRename = async () => {
-    if (newName.trim() === metadata.title) {
+    if (newName.trim() === metadata.projectName) {
       setShowRenameDialog(false)
       return
     }
 
     setIsRenaming(true)
     try {
-      await renameProject(metadata.title, newName.trim())
+      await renameProject(metadata.projectName, newName.trim())
       onRename?.()
     } catch (error) {
       alert(
@@ -98,7 +98,7 @@ export function ProjectCard({ metadata, onDelete, onRename }: ProjectCardProps):
     if (openingEditor) return
     setOpeningEditor(true)
     try {
-      await openEditorWindow(metadata.title)
+      await openEditorWindow(metadata.projectName)
     } catch (error) {
       alert(
         t('project.openEditorFailed', {
@@ -114,7 +114,7 @@ export function ProjectCard({ metadata, onDelete, onRename }: ProjectCardProps):
     if (openingPlayer) return
     setOpeningPlayer(true)
     try {
-      await openPlayerWindow(metadata.title)
+      await openPlayerWindow(metadata.projectName)
     } catch (error) {
       alert(
         t('project.openPlayerFailed', {

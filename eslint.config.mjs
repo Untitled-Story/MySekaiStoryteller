@@ -13,7 +13,8 @@ export default tseslint.config(
       '**/src-tauri',
       'public/live2d-core/*.js',
       'public/live2d-core/*.js.map',
-      'tests'
+      'tests',
+      'extensions/**'
     ]
   },
   js.configs.recommended,
