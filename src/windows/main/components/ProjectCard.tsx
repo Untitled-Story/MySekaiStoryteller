@@ -73,7 +73,7 @@ export function ProjectCard({ metadata, onDelete, onRename }: ProjectCardProps):
   }
 
   const handleRename = async () => {
-    if (newName.trim() === metadata.projectName) {
+    if (newName.trim() === metadata.title) {
       setShowRenameDialog(false)
       return
     }

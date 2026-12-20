@@ -186,7 +186,10 @@ export default function ProjectsPage(): JSX.Element {
 
   const handleRename = async (): Promise<void> => {
     if (!renameTarget || !newName.trim()) return
-    if (newName.trim() === renameTarget) {
+    const originalTitle: string | undefined = projects.find(
+      (project: ProjectMetadataEntry): boolean => project.projectName === renameTarget
+    )?.title
+    if (newName.trim() === originalTitle) {
       setRenameTarget(null)
       return
     }
