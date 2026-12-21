@@ -295,6 +295,7 @@ export default function App({
   const pendingAssetWriteRef = useRef<PendingAssetWrite | null>(null)
   const lastPersistedStoryRef = useRef<PersistedStorySnapshot | null>(null)
   const saveSessionRef = useRef<number>(0)
+  const backgroundInspectAbortRef = useRef<AbortController | null>(null)
   const allowWindowCloseRef = useRef<boolean>(false)
   const beginStorySaveSessionRef = useRef<(projectName: string, savedStory: EditorStory) => void>(
     (): void => undefined
@@ -488,6 +489,8 @@ export default function App({
       }
       clearStorySaveTimer()
       clearAssetWriteTimer()
+      backgroundInspectAbortRef.current?.abort()
+      backgroundInspectAbortRef.current = null
       saveSessionRef.current += 1
     }
   }, [])
@@ -723,6 +726,8 @@ export default function App({
 
   function beginStorySaveSession(projectName: string, savedStory: EditorStory): void {
     clearStorySaveTimer()
+    backgroundInspectAbortRef.current?.abort()
+    backgroundInspectAbortRef.current = null
     clearAssetWriteTimer()
     saveSessionRef.current += 1
     queuedStorySaveRef.current = null
@@ -1191,10 +1196,21 @@ export default function App({
   }
 
   async function warnIfBackgroundLarge(projectPath: string, relativePath: string): Promise<void> {
-    const metrics: BackgroundImageMetrics | null = await inspectBackgroundImageMetrics(
-      projectAssetUrl(projectPath, relativePath)
-    )
-    if (!metrics?.isLarge) return
+    backgroundInspectAbortRef.current?.abort()
+    const controller: AbortController = new AbortController()
+    backgroundInspectAbortRef.current = controller
+
+    let url: string
+    try {
+      url = projectAssetUrl(projectPath, relativePath)
+    } catch {
+      return
+    }
+
+    const metrics: BackgroundImageMetrics | null = await inspectBackgroundImageMetrics(url, {
+      signal: controller.signal
+    })
+    if (controller.signal.aborted || !metrics?.isLarge) return
 
     const message: string =
       metrics.dimensions && metrics.sizeBytes !== null
@@ -1215,12 +1231,15 @@ export default function App({
             : ''
     if (!message) return
 
-    setEditorNotice({
+    const nextNotice: EditorNotice = {
       id: Date.now(),
       message,
       variant: 'warning',
       duration: 7000
-    })
+    }
+    setEditorNotice((current: EditorNotice | null): EditorNotice | null =>
+      current?.variant === 'error' ? current : nextNotice
+    )
   }
 
   function replaceAssets(nextAssets: ProjectAssets): void {

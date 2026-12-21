@@ -4,6 +4,10 @@ export const DEFAULT_RANGE_CHUNK_BYTES: number = 8 * 1024 * 1024
 /** Header prefix size fetched to read PNG / JPEG / WebP dimensions without downloading the whole file. */
 const HEADER_PROBE_BYTES: number = 64 * 1024
 
+/** Maximum extra targeted Range hops when skipping oversized JPEG metadata segments (EXIF / ICC / XMP). */
+const MAX_JPEG_PROBE_HOPS: number = 4
+const MAX_JPEG_PROBE_OFFSET: number = 2 * 1024 * 1024
+
 /** Background images above either threshold trigger a non-blocking performance warning on import. */
 export const LARGE_BACKGROUND_WARN_BYTES: number = 10 * 1024 * 1024
 export const LARGE_BACKGROUND_WARN_DIMENSION: number = 4096
@@ -37,6 +41,17 @@ export type InspectBackgroundImageOptions = {
   fetchImpl?: FetchLike
   signal?: AbortSignal
 }
+
+type ContentRangeInfo = {
+  start: number
+  end: number
+  total: number | null
+}
+
+type JpegScanResult =
+  | { status: 'found'; dimensions: ImageDimensions }
+  | { status: 'skip'; nextOffset: number }
+  | { status: 'invalid' }
 
 export function isMssProtocolUrl(url: string): boolean {
   try {
@@ -86,6 +101,7 @@ export async function fetchProjectAssetBlob(
 
   const chunks: ArrayBuffer[] = []
   let offset: number = 0
+  let receivedWholeResponse: boolean = false
 
   while (offset < totalLength) {
     const end: number = Math.min(offset + chunkBytes - 1, totalLength - 1)
@@ -99,17 +115,45 @@ export async function fetchProjectAssetBlob(
       throw new Error(`Range GET ${url} (${offset}-${end}) failed with HTTP ${response.status}`)
     }
 
+    if (response.status === 206) {
+      const contentRange: ContentRangeInfo | null = parseContentRange(
+        response.headers.get('content-range')
+      )
+      if (contentRange) {
+        if (contentRange.start !== offset) {
+          throw new Error(
+            `Range GET ${url} returned unexpected start offset ${contentRange.start} (expected ${offset})`
+          )
+        }
+        if (contentRange.total !== null && contentRange.total !== totalLength) {
+          throw new Error(
+            `Range GET ${url} total size changed from ${totalLength} to ${contentRange.total}`
+          )
+        }
+      }
+    }
+
     const buffer: ArrayBuffer = await response.arrayBuffer()
     if (buffer.byteLength === 0) {
       throw new Error(`Range GET ${url} (${offset}-${end}) returned an empty body`)
     }
 
-    chunks.push(buffer)
-    offset += buffer.byteLength
-
     if (response.status === 200) {
+      // Server ignored Range and returned the whole resource; discard earlier partial chunks so
+      // we never concatenate a full body onto a partial prefix.
+      chunks.length = 0
+      chunks.push(buffer)
+      offset = buffer.byteLength
+      receivedWholeResponse = true
       break
     }
+
+    chunks.push(buffer)
+    offset += buffer.byteLength
+  }
+
+  if (!receivedWholeResponse && offset !== totalLength) {
+    throw new Error(`Range GET ${url} assembled ${offset} bytes, expected ${totalLength} bytes`)
   }
 
   const blob: Blob = new Blob(chunks, { type: contentType })
@@ -138,7 +182,8 @@ export function isLargeBackgroundMetrics(
 
 /**
  * Inspects a background asset's byte size and pixel dimensions using a `HEAD` request plus a small
- * `Range` header probe (64 KiB) so large files are never downloaded in full just to check warnings.
+ * `Range` header probe (64 KiB, with bounded hops for large JPEG metadata) so large files are
+ * never downloaded in full just to check warnings.
  */
 export async function inspectBackgroundImageMetrics(
   url: string,
@@ -150,28 +195,25 @@ export async function inspectBackgroundImageMetrics(
   let sizeBytes: number | null = null
   try {
     const headResponse: Response = await fetchImpl(url, { method: 'HEAD', signal })
-    if (headResponse.ok) {
-      sizeBytes = parseContentLength(headResponse.headers.get('content-length'))
+    if (!headResponse.ok) {
+      return null
     }
+    sizeBytes = parseContentLength(headResponse.headers.get('content-length'))
   } catch {
     return null
   }
 
+  if (sizeBytes === 0) {
+    return {
+      sizeBytes: 0,
+      dimensions: null,
+      isLarge: false
+    }
+  }
+
   let dimensions: ImageDimensions | null = null
   try {
-    const probeEnd: number =
-      sizeBytes !== null && sizeBytes > 0
-        ? Math.min(HEADER_PROBE_BYTES - 1, sizeBytes - 1)
-        : HEADER_PROBE_BYTES - 1
-    const probeResponse: Response = await fetchImpl(url, {
-      method: 'GET',
-      headers: { Range: `bytes=0-${probeEnd}` },
-      signal
-    })
-    if (probeResponse.status === 206 || probeResponse.status === 200) {
-      const buffer: ArrayBuffer = await probeResponse.arrayBuffer()
-      dimensions = parseImageDimensionsFromHeader(new Uint8Array(buffer))
-    }
+    dimensions = await probeImageDimensions(url, sizeBytes, fetchImpl, signal)
   } catch {
     // Dimensions are optional; size alone is still enough to warn on oversized files.
   }
@@ -189,9 +231,77 @@ export async function inspectBackgroundImageMetrics(
 
 /** Parses width and height from PNG, JPEG, or WebP header bytes. */
 export function parseImageDimensionsFromHeader(bytes: Uint8Array): ImageDimensions | null {
-  return (
-    parsePngDimensions(bytes) ?? parseWebpDimensions(bytes) ?? parseJpegDimensions(bytes) ?? null
-  )
+  const png: ImageDimensions | null = parsePngDimensions(bytes)
+  if (png) return png
+  const webp: ImageDimensions | null = parseWebpDimensions(bytes)
+  if (webp) return webp
+  const jpeg: JpegScanResult = scanJpegDimensions(bytes, 0)
+  return jpeg.status === 'found' ? jpeg.dimensions : null
+}
+
+async function probeImageDimensions(
+  url: string,
+  sizeBytes: number | null,
+  fetchImpl: FetchLike,
+  signal: AbortSignal | undefined
+): Promise<ImageDimensions | null> {
+  const firstSlice: Uint8Array | null = await fetchHeaderSlice(url, 0, sizeBytes, fetchImpl, signal)
+  if (!firstSlice) return null
+
+  const png: ImageDimensions | null = parsePngDimensions(firstSlice)
+  if (png) return png
+  const webp: ImageDimensions | null = parseWebpDimensions(firstSlice)
+  if (webp) return webp
+
+  let scan: JpegScanResult = scanJpegDimensions(firstSlice, 0)
+  let hops: number = 0
+  while (
+    scan.status === 'skip' &&
+    hops < MAX_JPEG_PROBE_HOPS &&
+    scan.nextOffset < MAX_JPEG_PROBE_OFFSET &&
+    (sizeBytes === null || scan.nextOffset < sizeBytes)
+  ) {
+    hops += 1
+    const nextOffset: number = scan.nextOffset
+    const slice: Uint8Array | null = await fetchHeaderSlice(
+      url,
+      nextOffset,
+      sizeBytes,
+      fetchImpl,
+      signal
+    )
+    if (!slice || slice.length === 0) return null
+    scan = scanJpegDimensions(slice, nextOffset)
+  }
+
+  return scan.status === 'found' ? scan.dimensions : null
+}
+
+async function fetchHeaderSlice(
+  url: string,
+  startOffset: number,
+  sizeBytes: number | null,
+  fetchImpl: FetchLike,
+  signal: AbortSignal | undefined
+): Promise<Uint8Array | null> {
+  const probeEnd: number =
+    sizeBytes !== null && sizeBytes > 0
+      ? Math.min(startOffset + HEADER_PROBE_BYTES - 1, sizeBytes - 1)
+      : startOffset + HEADER_PROBE_BYTES - 1
+  if (probeEnd < startOffset) return null
+
+  const response: Response = await fetchImpl(url, {
+    method: 'GET',
+    headers: { Range: `bytes=${startOffset}-${probeEnd}` },
+    signal
+  })
+  if (response.status !== 206 && response.status !== 200) return null
+  if (startOffset > 0 && response.status === 200) {
+    // Server ignored Range and returned from byte 0; do not parse it as if it began at startOffset.
+    return null
+  }
+  const buffer: ArrayBuffer = await response.arrayBuffer()
+  return new Uint8Array(buffer)
 }
 
 function parseContentLength(header: string | null): number | null {
@@ -199,6 +309,18 @@ function parseContentLength(header: string | null): number | null {
   const parsed: number = Number.parseInt(header.trim(), 10)
   if (!Number.isFinite(parsed) || parsed < 0) return null
   return parsed
+}
+
+function parseContentRange(header: string | null): ContentRangeInfo | null {
+  if (!header) return null
+  const match: RegExpMatchArray | null = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(header.trim())
+  if (!match) return null
+  const start: number = Number.parseInt(match[1], 10)
+  const end: number = Number.parseInt(match[2], 10)
+  const total: number | null = match[3] === '*' ? null : Number.parseInt(match[3], 10)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null
+  if (total !== null && !Number.isFinite(total)) return null
+  return { start, end, total }
 }
 
 function readUint16BE(bytes: Uint8Array, offset: number): number {
@@ -247,7 +369,7 @@ function parsePngDimensions(bytes: Uint8Array): ImageDimensions | null {
 }
 
 function parseWebpDimensions(bytes: Uint8Array): ImageDimensions | null {
-  if (bytes.length < 30) return null
+  if (bytes.length < 25) return null
   // "RIFF" .... "WEBP"
   if (
     bytes[0] !== 0x52 ||
@@ -268,7 +390,7 @@ function parseWebpDimensions(bytes: Uint8Array): ImageDimensions | null {
     return width > 0 && height > 0 ? { width, height } : null
   }
   if (chunkFourCc === 'VP8 ' && bytes.length >= 30) {
-    // Keyframe start code 0x9d 0x01 0x2a at bytes 23..26
+    // Keyframe start code 0x9d 0x01 0x2a at bytes 23..25
     if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null
     const width: number = readUint16LE(bytes, 26) & 0x3fff
     const height: number = readUint16LE(bytes, 28) & 0x3fff
@@ -287,15 +409,21 @@ function parseWebpDimensions(bytes: Uint8Array): ImageDimensions | null {
   return null
 }
 
-function parseJpegDimensions(bytes: Uint8Array): ImageDimensions | null {
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null
-  let offset: number = 2
+function scanJpegDimensions(bytes: Uint8Array, baseOffset: number): JpegScanResult {
+  let offset: number = 0
+  if (baseOffset === 0) {
+    if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+      return { status: 'invalid' }
+    }
+    offset = 2
+  }
+
   while (offset + 1 < bytes.length) {
-    if (bytes[offset] !== 0xff) return null
+    if (bytes[offset] !== 0xff) return { status: 'invalid' }
     while (offset < bytes.length && bytes[offset] === 0xff) {
       offset += 1
     }
-    if (offset >= bytes.length) return null
+    if (offset >= bytes.length) return { status: 'invalid' }
     const marker: number = bytes[offset]
     offset += 1
 
@@ -309,11 +437,13 @@ function parseJpegDimensions(bytes: Uint8Array): ImageDimensions | null {
       continue
     }
     // Start of Scan: image data begins, no more SOF headers in this stream
-    if (marker === 0xda) return null
-    if (offset + 1 >= bytes.length) return null
+    if (marker === 0xda) return { status: 'invalid' }
+    if (offset + 1 >= bytes.length) {
+      return { status: 'skip', nextOffset: baseOffset + offset - 2 }
+    }
 
     const segmentLength: number = readUint16BE(bytes, offset)
-    if (segmentLength < 2) return null
+    if (segmentLength < 2) return { status: 'invalid' }
 
     const isSofMarker: boolean =
       (marker >= 0xc0 && marker <= 0xc3) ||
@@ -321,13 +451,23 @@ function parseJpegDimensions(bytes: Uint8Array): ImageDimensions | null {
       (marker >= 0xc9 && marker <= 0xcb) ||
       (marker >= 0xcd && marker <= 0xcf)
     if (isSofMarker) {
-      if (offset + 7 > bytes.length) return null
+      if (segmentLength < 7) return { status: 'invalid' }
+      if (offset + 7 > bytes.length) {
+        return { status: 'skip', nextOffset: baseOffset + offset - 2 }
+      }
       const height: number = readUint16BE(bytes, offset + 3)
       const width: number = readUint16BE(bytes, offset + 5)
-      return width > 0 && height > 0 ? { width, height } : null
+      return width > 0 && height > 0
+        ? { status: 'found', dimensions: { width, height } }
+        : { status: 'invalid' }
     }
 
-    offset += segmentLength
+    const nextInSlice: number = offset + segmentLength
+    if (nextInSlice >= bytes.length) {
+      return { status: 'skip', nextOffset: baseOffset + nextInSlice }
+    }
+    offset = nextInSlice
   }
-  return null
+
+  return { status: 'invalid' }
 }

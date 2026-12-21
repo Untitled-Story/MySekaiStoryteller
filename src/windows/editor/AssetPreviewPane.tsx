@@ -3,7 +3,11 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronLeft, Image as ImageIcon, LoaderCircle, Play, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
-import { fetchProjectAssetBlob, isMssProtocolUrl } from '@/lib/projectAssetMedia'
+import {
+  fetchProjectAssetBlob,
+  isMssProtocolUrl,
+  type FetchedProjectAssetBlob
+} from '@/lib/projectAssetMedia'
 import { projectAssetUrl } from '@/lib/projectAssetUrl'
 import { cn } from '@/lib/style'
 import type { BackgroundAsset, ModelAsset } from '@/project/assets'
@@ -84,7 +88,7 @@ export function AssetPreviewPane({
       )}
       {backgroundAsset ? (
         <BackgroundImagePreview
-          key={selection.key}
+          key={`${input.projectPath}:${selection.key}:${backgroundAsset.path}`}
           projectPath={input.projectPath}
           asset={backgroundAsset}
           name={title}
@@ -138,7 +142,7 @@ function BackgroundImagePreview({
     let objectUrl: string | null = null
 
     void fetchProjectAssetBlob(url, { signal: controller.signal })
-      .then((fetched): void => {
+      .then((fetched: FetchedProjectAssetBlob): void => {
         if (controller.signal.aborted) return
         objectUrl = URL.createObjectURL(fetched.blob)
         setFallbackUrl(objectUrl)
