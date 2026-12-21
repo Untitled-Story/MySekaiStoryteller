@@ -62,7 +62,10 @@ import {
   type RegisteredSnippetTemplate
 } from '@/extensions'
 import { isMobileRuntime } from '@/lib/platform'
+import { inspectBackgroundImageMetrics, type BackgroundImageMetrics } from '@/lib/projectAssetMedia'
+import { projectAssetUrl } from '@/lib/projectAssetUrl'
 import { describeError as describeLogError, logger } from '@/lib/logger'
+import { formatFileSize } from '@/components/videoExport/helpers'
 import { ModelSourcePicker, type ModelSource } from '@/components/ModelSourcePicker'
 import type { ImportedModelResult, ModelRegistry } from '@/modelRegistry/schema'
 import { getModelRegistry, importGlobalModel } from '@/modelRegistry/api'
@@ -174,6 +177,7 @@ type EditorNotice = {
   id: number
   message: string
   variant: ToastVariant
+  duration?: number
 }
 
 type PersistedStorySnapshot = {
@@ -291,6 +295,7 @@ export default function App({
   const pendingAssetWriteRef = useRef<PendingAssetWrite | null>(null)
   const lastPersistedStoryRef = useRef<PersistedStorySnapshot | null>(null)
   const saveSessionRef = useRef<number>(0)
+  const backgroundInspectAbortRef = useRef<AbortController | null>(null)
   const allowWindowCloseRef = useRef<boolean>(false)
   const beginStorySaveSessionRef = useRef<(projectName: string, savedStory: EditorStory) => void>(
     (): void => undefined
@@ -484,6 +489,8 @@ export default function App({
       }
       clearStorySaveTimer()
       clearAssetWriteTimer()
+      backgroundInspectAbortRef.current?.abort()
+      backgroundInspectAbortRef.current = null
       saveSessionRef.current += 1
     }
   }, [])
@@ -719,6 +726,8 @@ export default function App({
 
   function beginStorySaveSession(projectName: string, savedStory: EditorStory): void {
     clearStorySaveTimer()
+    backgroundInspectAbortRef.current?.abort()
+    backgroundInspectAbortRef.current = null
     clearAssetWriteTimer()
     saveSessionRef.current += 1
     queuedStorySaveRef.current = null
@@ -1159,6 +1168,7 @@ export default function App({
     try {
       const saved: boolean = await flushEditorWrites()
       if (!saved) return
+      let importedBackgroundPath: string | null = null
       await runProjectMutation(async (): Promise<void> => {
         const result: ProjectAssetMutationResult = await importProjectAsset(
           loadedProject.previewInput.projectName,
@@ -1168,7 +1178,13 @@ export default function App({
         replaceAssets(result.assets)
         setSelectedAsset({ kind, key: result.key })
         setActivePanel('assets')
+        if (kind === 'backgrounds') {
+          importedBackgroundPath = result.assets.backgrounds[result.key]?.path ?? null
+        }
       })
+      if (importedBackgroundPath) {
+        void warnIfBackgroundLarge(loadedProject.previewInput.projectPath, importedBackgroundPath)
+      }
     } catch (error: unknown) {
       const message: string = describeError(
         error,
@@ -1177,6 +1193,53 @@ export default function App({
       setActionError(message)
       setEditorNotice({ id: Date.now(), message, variant: 'error' })
     }
+  }
+
+  async function warnIfBackgroundLarge(projectPath: string, relativePath: string): Promise<void> {
+    backgroundInspectAbortRef.current?.abort()
+    const controller: AbortController = new AbortController()
+    backgroundInspectAbortRef.current = controller
+
+    let url: string
+    try {
+      url = projectAssetUrl(projectPath, relativePath)
+    } catch {
+      return
+    }
+
+    const metrics: BackgroundImageMetrics | null = await inspectBackgroundImageMetrics(url, {
+      signal: controller.signal
+    })
+    if (controller.signal.aborted || !metrics?.isLarge) return
+
+    const message: string =
+      metrics.dimensions && metrics.sizeBytes !== null
+        ? t('editor.largeBackgroundWarning', {
+            width: metrics.dimensions.width,
+            height: metrics.dimensions.height,
+            size: formatFileSize(metrics.sizeBytes)
+          })
+        : metrics.sizeBytes !== null
+          ? t('editor.largeBackgroundSizeWarning', {
+              size: formatFileSize(metrics.sizeBytes)
+            })
+          : metrics.dimensions
+            ? t('editor.largeBackgroundDimensionWarning', {
+                width: metrics.dimensions.width,
+                height: metrics.dimensions.height
+              })
+            : ''
+    if (!message) return
+
+    const nextNotice: EditorNotice = {
+      id: Date.now(),
+      message,
+      variant: 'warning',
+      duration: 7000
+    }
+    setEditorNotice((current: EditorNotice | null): EditorNotice | null =>
+      current?.variant === 'error' ? current : nextNotice
+    )
   }
 
   function replaceAssets(nextAssets: ProjectAssets): void {
@@ -1975,6 +2038,7 @@ export default function App({
           key={editorNotice.id}
           message={editorNotice.message}
           variant={editorNotice.variant}
+          duration={editorNotice.duration}
           closeLabel={t('common.close')}
           onDismiss={(): void => setEditorNotice(null)}
         />

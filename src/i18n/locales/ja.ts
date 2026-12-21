@@ -640,6 +640,12 @@ export const ja: typeof en = {
     addSnippetFailed: 'スニペットを追加できませんでした',
     importAssetTitle: '{{kind}}をインポート',
     importAssetFailed: '{{kind}}をインポートできませんでした',
+    largeBackgroundWarning:
+      '背景画像が大きすぎます（{{width}}×{{height}}、{{size}}）。プレビューや書き出しの性能低下、または一部端末で表示できない原因になる場合があります。4096px・10 MB 以内への圧縮をおすすめします。',
+    largeBackgroundSizeWarning:
+      '背景画像のファイルサイズが大きすぎます（{{size}}）。プレビューや書き出しの性能低下、または一部端末で表示できない原因になる場合があります。4096px・10 MB 以内への圧縮をおすすめします。',
+    largeBackgroundDimensionWarning:
+      '背景画像の解像度が高すぎます（{{width}}×{{height}}）。プレビューや書き出しの性能低下、または一部端末で表示できない原因になる場合があります。4096px 以内への縮小をおすすめします。',
     renameAssetFailed: 'リソースキーを変更できませんでした',
     memoryStoryReference: 'メモリ上のstory · {{id}}',
     inspectReferencesFailed: 'リソース参照を確認できませんでした',

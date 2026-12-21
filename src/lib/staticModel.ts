@@ -1,4 +1,5 @@
-import { Assets, Sprite, type Texture } from 'pixi.js'
+import { Sprite, type Texture } from 'pixi.js'
+import { loadProjectTexture } from '@/lib/projectImageLoader'
 
 /** The slice of a Live2D internal model that layout and visual effects read. */
 export type StaticModelBounds = {
@@ -28,6 +29,6 @@ export class StaticModelSprite extends Sprite {
 }
 
 export async function loadStaticModel(imageUrl: string): Promise<StaticModelSprite> {
-  const texture: Texture = await Assets.load<Texture>(imageUrl)
+  const texture: Texture = await loadProjectTexture(imageUrl)
   return new StaticModelSprite(texture)
 }
