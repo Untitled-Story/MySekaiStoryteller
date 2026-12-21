@@ -36,6 +36,7 @@ import {
   type PositionData
 } from './schema'
 import { playSekaiSound, type SekaiLive2DModel } from '@/lib/live2d'
+import { loadProjectTexture } from '@/lib/projectImageLoader'
 import { StaticModelSprite } from '@/lib/staticModel'
 import type { StoryPlaybackClock } from './playbackClock'
 import {
@@ -517,7 +518,7 @@ export function createStoryScene({
     },
     async setBackground(backgroundKey: string): Promise<void> {
       const resolved: ResolvedAsset<BackgroundAsset> = resolveBackgroundUrl(backgroundKey)
-      const texture: Texture = await Assets.load<Texture>(resolved.url)
+      const texture: Texture = await loadProjectTexture(resolved.url)
 
       if (!backgroundSprite) {
         backgroundSprite = new Sprite({ texture })

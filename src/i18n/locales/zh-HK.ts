@@ -613,6 +613,12 @@ export const zhHK: LocaleShape = {
     addSnippetFailed: '加入片段失敗',
     importAssetTitle: '匯入{{kind}}',
     importAssetFailed: '匯入{{kind}}失敗',
+    largeBackgroundWarning:
+      '背景圖較大（{{width}}×{{height}}，{{size}}），可能會影響預覽和匯出效能，或在部分裝置上無法正常顯示。建議壓縮至 4096px、10 MB 以內。',
+    largeBackgroundSizeWarning:
+      '背景圖體積較大（{{size}}），可能會影響預覽和匯出效能，或在部分裝置上無法正常顯示。建議壓縮至 4096px、10 MB 以內。',
+    largeBackgroundDimensionWarning:
+      '背景圖解析度較高（{{width}}×{{height}}），可能會影響預覽和匯出效能，或在部分裝置上無法正常顯示。建議縮放至 4096px 以內。',
     renameAssetFailed: '重新命名資源鍵失敗',
     memoryStoryReference: '目前記憶體 story · {{id}}',
     inspectReferencesFailed: '檢查資源引用失敗',

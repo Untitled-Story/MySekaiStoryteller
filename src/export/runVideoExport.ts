@@ -1,4 +1,4 @@
-import { Application, Assets, RenderTexture } from 'pixi.js'
+import { Application, RenderTexture } from 'pixi.js'
 import type { ModelRegistry } from '@/modelRegistry/schema'
 import type { ProjectAssets } from '@/project/assets'
 import { loadPlaybackFontFamily } from '@/settings/fonts'
@@ -19,6 +19,7 @@ import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { logger } from '@/lib/logger'
 import { isMobileRuntime } from '@/lib/platform'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
+import { loadProjectTexture } from '@/lib/projectImageLoader'
 import { suspendInteractivePixiTickers } from '@/lib/pixiTickerControl'
 import type { SnippetData, StoryData } from '@/story/schema'
 import {
@@ -767,7 +768,7 @@ async function preloadReferencedBackgrounds(
     [...bgKeys].map(async (key: string): Promise<void> => {
       if (!assets.backgrounds[key]) return
       const resolved = resolveBackgroundUrl(projectPath, assets, key)
-      await Assets.load(resolved.url)
+      await loadProjectTexture(resolved.url)
     })
   )
 }

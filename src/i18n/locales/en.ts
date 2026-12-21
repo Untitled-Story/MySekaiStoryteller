@@ -644,6 +644,12 @@ export const en: LocaleShape = {
     addSnippetFailed: 'Could not add snippet',
     importAssetTitle: 'Import {{kind}}',
     importAssetFailed: 'Could not import {{kind}}',
+    largeBackgroundWarning:
+      'This background image is large ({{width}}×{{height}}, {{size}}). It may slow down preview and export or fail to display on some devices. Consider resizing it to within 4096px and 10 MB.',
+    largeBackgroundSizeWarning:
+      'This background image is large ({{size}}). It may slow down preview and export or fail to display on some devices. Consider resizing it to within 4096px and 10 MB.',
+    largeBackgroundDimensionWarning:
+      'This background image has a very high resolution ({{width}}×{{height}}). It may slow down preview and export or fail to display on some devices. Consider resizing it to within 4096px.',
     renameAssetFailed: 'Could not rename asset key',
     memoryStoryReference: 'In-memory story · {{id}}',
     inspectReferencesFailed: 'Could not inspect asset references',

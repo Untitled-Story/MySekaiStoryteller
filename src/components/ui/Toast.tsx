@@ -1,9 +1,9 @@
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
-import { CheckCircle2, Info, X, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Info, X, XCircle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/style'
 
-type ToastVariant = 'success' | 'error' | 'info'
+type ToastVariant = 'success' | 'error' | 'info' | 'warning'
 
 type ToastProps = {
   message: string
@@ -34,7 +34,13 @@ export function Toast({
   }, [closing, onDismiss])
 
   const Icon: LucideIcon =
-    variant === 'success' ? CheckCircle2 : variant === 'error' ? XCircle : Info
+    variant === 'success'
+      ? CheckCircle2
+      : variant === 'error'
+        ? XCircle
+        : variant === 'warning'
+          ? AlertTriangle
+          : Info
 
   return (
     <div
@@ -45,7 +51,9 @@ export function Toast({
           ? 'border-emerald-500/35'
           : variant === 'error'
             ? 'border-destructive/35'
-            : 'border-blue-500/35',
+            : variant === 'warning'
+              ? 'border-amber-500/40'
+              : 'border-blue-500/35',
         closing ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100'
       )}
     >
@@ -56,7 +64,9 @@ export function Toast({
             ? 'text-emerald-600 dark:text-emerald-400'
             : variant === 'error'
               ? 'text-destructive'
-              : 'text-blue-600 dark:text-blue-400'
+              : variant === 'warning'
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-blue-600 dark:text-blue-400'
         )}
       />
       <p className="min-w-0 flex-1 text-sm leading-5 break-words">{message}</p>

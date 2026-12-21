@@ -611,6 +611,12 @@ export const zhCN = {
     addSnippetFailed: '添加片段失败',
     importAssetTitle: '导入{{kind}}',
     importAssetFailed: '导入{{kind}}失败',
+    largeBackgroundWarning:
+      '背景图较大（{{width}}×{{height}}，{{size}}），可能会影响预览和导出性能，或在部分设备上无法正常显示。建议压缩至 4096px、10 MB 以内。',
+    largeBackgroundSizeWarning:
+      '背景图体积较大（{{size}}），可能会影响预览和导出性能，或在部分设备上无法正常显示。建议压缩至 4096px、10 MB 以内。',
+    largeBackgroundDimensionWarning:
+      '背景图分辨率较高（{{width}}×{{height}}），可能会影响预览和导出性能，或在部分设备上无法正常显示。建议缩放至 4096px 以内。',
     renameAssetFailed: '重命名资源键失败',
     memoryStoryReference: '当前内存 story · {{id}}',
     inspectReferencesFailed: '检查资源引用失败',

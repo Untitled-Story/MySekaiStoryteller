@@ -1,8 +1,9 @@
 import type { ChangeEvent, CSSProperties, JSX, ReactNode } from 'react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronLeft, Image as ImageIcon, LoaderCircle, Play, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
+import { fetchProjectAssetBlob, isMssProtocolUrl } from '@/lib/projectAssetMedia'
 import { projectAssetUrl } from '@/lib/projectAssetUrl'
 import { cn } from '@/lib/style'
 import type { BackgroundAsset, ModelAsset } from '@/project/assets'
@@ -127,7 +128,44 @@ function BackgroundImagePreview({
 }): JSX.Element {
   const { t } = useTranslation()
   const [loadError, setLoadError] = useState<boolean>(false)
+  const [fallbackRequested, setFallbackRequested] = useState<boolean>(false)
+  const [fallbackUrl, setFallbackUrl] = useState<string | null>(null)
   const url: string = projectAssetUrl(projectPath, asset.path)
+
+  useEffect((): (() => void) | undefined => {
+    if (!fallbackRequested) return undefined
+    const controller: AbortController = new AbortController()
+    let objectUrl: string | null = null
+
+    void fetchProjectAssetBlob(url, { signal: controller.signal })
+      .then((fetched): void => {
+        if (controller.signal.aborted) return
+        objectUrl = URL.createObjectURL(fetched.blob)
+        setFallbackUrl(objectUrl)
+      })
+      .catch((): void => {
+        if (controller.signal.aborted) return
+        setLoadError(true)
+      })
+
+    return (): void => {
+      controller.abort()
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+  }, [fallbackRequested, url])
+
+  function handleImageError(): void {
+    if (!fallbackRequested && isMssProtocolUrl(url)) {
+      setFallbackRequested(true)
+      return
+    }
+    setLoadError(true)
+  }
+
+  const imageSrc: string = fallbackUrl ?? url
+  const loadingFallback: boolean = fallbackRequested && fallbackUrl === null && !loadError
 
   if (compact) {
     // The story crops backgrounds to cover the stage, so the frame shows the same crop.
@@ -138,12 +176,16 @@ function BackgroundImagePreview({
             <ImageIcon className="size-8 stroke-[1.5]" />
             <span className="text-xs">{t('editor.failedToLoadImage')}</span>
           </div>
+        ) : loadingFallback ? (
+          <div className="absolute inset-0 flex items-center justify-center text-white/55">
+            <LoaderCircle className="size-6 animate-spin motion-reduce:animate-none" />
+          </div>
         ) : (
           <img
-            src={url}
+            src={imageSrc}
             alt={name}
             className="size-full object-cover"
-            onError={(): void => setLoadError(true)}
+            onError={handleImageError}
           />
         )}
       </StageFrame>
@@ -168,12 +210,16 @@ function BackgroundImagePreview({
           <ImageIcon className="size-10 stroke-[1.5]" />
           <span className="text-xs">{t('editor.failedToLoadImage')}</span>
         </div>
+      ) : loadingFallback ? (
+        <div className="relative z-10 flex items-center justify-center text-muted-foreground">
+          <LoaderCircle className="size-6 animate-spin motion-reduce:animate-none" />
+        </div>
       ) : (
         <img
-          src={url}
+          src={imageSrc}
           alt={name}
           className="relative z-10 max-h-full max-w-full rounded object-contain shadow-sm"
-          onError={(): void => setLoadError(true)}
+          onError={handleImageError}
         />
       )}
     </div>
