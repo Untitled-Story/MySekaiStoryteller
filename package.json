@@ -23,7 +23,7 @@
     "lint": "eslint --cache .",
     "typecheck": "tsc --noEmit",
     "licenses:generate": "node scripts/generate-third-party-licenses.mjs",
-    "test": "node --import ./scripts/ts-test-hooks.mjs --test src/export/__tests__/export.test.ts src/lib/__tests__/live2dEyeBlink.test.ts src/lib/__tests__/lipSync.test.ts src/lib/__tests__/projectAssetMedia.test.ts src/lib/__tests__/projectImageLoader.test.ts src/story/__tests__/textLipSync.test.ts src/lib/__tests__/voiceLipSync.test.ts src/story/__tests__/voiceLipSync.test.ts src/windows/editor/__tests__/selectionAfterRemoval.test.ts src/windows/editor/__tests__/editorSelection.test.ts src/windows/editor/__tests__/multiSelectTree.test.ts src/settings/__tests__/clickModifiers.test.ts",
+    "test": "node --import ./scripts/ts-test-hooks.mjs --test src/export/__tests__/export.test.ts src/lib/__tests__/live2dEyeBlink.test.ts src/lib/__tests__/lipSync.test.ts src/lib/__tests__/projectAssetMedia.test.ts src/lib/__tests__/projectImageLoader.test.ts src/story/__tests__/textLipSync.test.ts src/lib/__tests__/voiceLipSync.test.ts src/story/__tests__/voiceLipSync.test.ts src/windows/editor/__tests__/selectionAfterRemoval.test.ts src/windows/editor/__tests__/editorSelection.test.ts src/windows/editor/__tests__/multiSelectTree.test.ts src/windows/main/pages/__tests__/aboutEasterEgg.test.ts src/settings/__tests__/clickModifiers.test.ts",
     "android:init": "tauri android init",
     "android:dev": "tauri android dev",
     "android:build": "tauri android build"

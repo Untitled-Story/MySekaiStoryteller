@@ -314,6 +314,7 @@ export const ja: typeof en = {
     licensesSearch: 'パッケージまたはライセンスを検索',
     licensesCount: '{{count}}件のパッケージ',
     licensesEmpty: '一致するパッケージはありません',
+    easterEggDismissHint: 'Escキーまたは画面クリックで閉じる',
     licensesLoading: '読み込み中…',
     licensesLoadFailed: 'ライセンス一覧を読み込めませんでした',
     licensesNoFile:
