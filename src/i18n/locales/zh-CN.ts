@@ -299,6 +299,7 @@ export const zhCN = {
     licensesSearch: '搜索软件包或许可证',
     licensesCount: '共 {{count}} 个软件包',
     licensesEmpty: '没有匹配的软件包',
+    easterEggDismissHint: '按 Esc 或点击任意处退出',
     licensesLoading: '正在加载…',
     licensesLoadFailed: '无法加载许可证列表',
     licensesNoFile: '未在该软件包中找到许可证文本，请查看其项目主页了解条款。',

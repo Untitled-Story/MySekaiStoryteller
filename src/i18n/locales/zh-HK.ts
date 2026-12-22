@@ -303,6 +303,7 @@ export const zhHK: LocaleShape = {
     licensesSearch: '搜尋軟件包或授權',
     licensesCount: '共 {{count}} 個軟件包',
     licensesEmpty: '沒有符合的軟件包',
+    easterEggDismissHint: '按 Esc 或點擊任意處退出',
     licensesLoading: '正在載入…',
     licensesLoadFailed: '無法載入授權列表',
     licensesNoFile: '未在此軟件包中找到授權文本，請查看其專案主頁了解條款。',

@@ -320,6 +320,7 @@ export const en: LocaleShape = {
     licensesSearch: 'Search packages or licenses',
     licensesCount: '{{count}} packages',
     licensesEmpty: 'No matching packages',
+    easterEggDismissHint: 'Press Esc or click anywhere to exit',
     licensesLoading: 'Loading…',
     licensesLoadFailed: 'Could not load the license list',
     licensesNoFile:
