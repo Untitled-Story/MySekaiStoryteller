@@ -2,6 +2,7 @@ import type { Application } from 'pixi.js'
 import type { ModelRegistry } from '@/modelRegistry/schema'
 import type { BackgroundAsset, ModelAsset, ProjectAssets, VoiceAsset } from '@/project/assets'
 import { localAssetUrl, projectAssetUrl } from '@/lib/projectAssetUrl'
+import type { OfflineVideoFrameReader } from './backgroundMedia'
 import { createStoryScene } from './scene'
 import { StoryPlaybackClock } from './playbackClock'
 import type {
@@ -27,6 +28,7 @@ export type CreateStoryRuntimeOptions = {
   visualEffects?: StoryVisualEffectRegistry
   fontFamily?: string
   offlineMode?: boolean
+  createOfflineVideo?: (url: string, signal: AbortSignal) => Promise<OfflineVideoFrameReader>
   random?: () => number
   speakModel?: StorySpeakHandler
   idleFloat?: boolean
@@ -44,6 +46,7 @@ export function createStoryRuntime({
   visualEffects,
   fontFamily,
   offlineMode = false,
+  createOfflineVideo,
   random,
   speakModel,
   idleFloat,
@@ -73,6 +76,7 @@ export function createStoryRuntime({
     visualEffects: resolvedVisualEffects,
     fontFamily,
     offlineMode,
+    createOfflineVideo,
     random,
     speakModel,
     idleFloat,

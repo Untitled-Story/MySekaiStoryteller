@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Film,
   Pencil,
   FolderPlus,
   GripVertical,
@@ -55,6 +56,7 @@ import {
   type StoryAssetKind
 } from '@/story'
 import type { ProjectAssetKind, ProjectAssets } from '@/project/assets'
+import { isVideoBackgroundPath } from '@/lib/projectAssetMedia'
 import { projectAssetUrl } from '@/lib/projectAssetUrl'
 import { isDesktopRuntime } from '@/lib/platform'
 import { cn } from '@/lib/style'
@@ -1468,6 +1470,19 @@ function AssetThumbnail({
 
   if (kind === 'backgrounds' && path && !loadError) {
     const url: string = projectAssetUrl(projectPath, path)
+    if (isVideoBackgroundPath(path)) {
+      return (
+        <span
+          aria-label={name}
+          className={cn(
+            'flex size-6 shrink-0 items-center justify-center rounded-sm',
+            TONE_CLASS_NAMES.scene
+          )}
+        >
+          <Film className="size-3.5" />
+        </span>
+      )
+    }
     return (
       <span className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-sm border bg-muted/40">
         <img

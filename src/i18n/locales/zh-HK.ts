@@ -550,6 +550,7 @@ export const zhHK: LocaleShape = {
     anchor: '錨點',
     projectPath: '專案內路徑',
     failedToLoadImage: '圖片載入失敗',
+    failedToLoadVideo: '影片載入失敗',
     backToStagePreview: '返回畫面預覽',
     modelPreviewLoading: '正在載入模型',
     modelPreviewFailed: '模型載入失敗',
@@ -669,7 +670,7 @@ export const zhHK: LocaleShape = {
   },
   snippetDescriptions: {
     ChangeLayoutMode: '切換角色配置方式',
-    ChangeBackgroundImage: '切換目前背景圖像',
+    ChangeBackground: '切換目前背景',
     Parallel: '同時啟動一組子片段',
     LayoutAppear: '讓模型在指定位置出現並播放初始動作',
     LayoutClear: '讓模型在目前位置消失',
@@ -687,7 +688,7 @@ export const zhHK: LocaleShape = {
   },
   snippetFields: {
     layoutMode: '配置模式',
-    backgroundImage: '背景圖像',
+    background: '背景',
     model: '模型',
     speaker: '說話者',
     text: '文字',

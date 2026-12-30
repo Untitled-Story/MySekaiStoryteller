@@ -22,6 +22,7 @@ import {
   destroyStoryRuntime,
   preloadStoryEffects,
   preloadStoryModels,
+  StoryBackgroundVideoLoadError,
   StoryDispatcher,
   StoryEffectPreloadError,
   StoryModelPreloadError,
@@ -684,13 +685,22 @@ function describeStoryPlaybackError(error: unknown): string {
   }
 
   if (error instanceof StorySnippetError) {
-    const cause = error.cause instanceof Error ? `: ${error.cause.message}` : ''
+    const cause: string =
+      error.cause instanceof StoryBackgroundVideoLoadError
+        ? `: ${i18n.t('editor.failedToLoadVideo')}`
+        : error.cause instanceof Error
+          ? `: ${error.cause.message}`
+          : ''
 
     return i18n.t('player.snippetFailed', {
       path: error.path.join('.'),
       type: error.snippet.type,
       cause
     })
+  }
+
+  if (error instanceof StoryBackgroundVideoLoadError) {
+    return i18n.t('editor.failedToLoadVideo')
   }
 
   return error instanceof Error ? error.message : i18n.t('player.playbackFailed')

@@ -8,6 +8,37 @@ const HEADER_PROBE_BYTES: number = 64 * 1024
 const MAX_JPEG_PROBE_HOPS: number = 4
 const MAX_JPEG_PROBE_OFFSET: number = 2 * 1024 * 1024
 
+/** Supported file extensions for static and video background assets. */
+export const VIDEO_BACKGROUND_EXTENSIONS: readonly string[] = ['mp4', 'webm']
+export const BACKGROUND_FILE_EXTENSIONS: readonly string[] = [
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  ...VIDEO_BACKGROUND_EXTENSIONS
+]
+
+/** Returns true when a project path or URL points to a supported video background file. */
+export function isVideoBackgroundPath(pathOrUrl: string): boolean {
+  const trimmed: string = pathOrUrl.trim()
+  if (!trimmed) return false
+
+  let pathname: string = trimmed
+  try {
+    pathname = new URL(trimmed).pathname
+  } catch {
+    // Plain relative or filesystem paths may legally contain `#` or `?` in filenames.
+    pathname = trimmed
+  }
+
+  const lastSegment: string = pathname.split(/[\\/]/).pop() ?? ''
+  const dotIndex: number = lastSegment.lastIndexOf('.')
+  if (dotIndex < 0 || dotIndex === lastSegment.length - 1) return false
+
+  const extension: string = lastSegment.slice(dotIndex + 1).toLowerCase()
+  return VIDEO_BACKGROUND_EXTENSIONS.includes(extension)
+}
+
 /** Background images above either threshold trigger a non-blocking performance warning on import. */
 export const LARGE_BACKGROUND_WARN_BYTES: number = 10 * 1024 * 1024
 export const LARGE_BACKGROUND_WARN_DIMENSION: number = 4096
@@ -189,6 +220,9 @@ export async function inspectBackgroundImageMetrics(
   url: string,
   options: InspectBackgroundImageOptions = {}
 ): Promise<BackgroundImageMetrics | null> {
+  if (isVideoBackgroundPath(url)) {
+    return null
+  }
   const fetchImpl: FetchLike = options.fetchImpl ?? fetch
   const signal: AbortSignal | undefined = options.signal
 

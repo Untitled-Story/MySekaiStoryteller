@@ -8,7 +8,7 @@ import type {
 } from '@/story/schema'
 import type { ProjectAssets } from '@/project/assets'
 import { Curves, LayoutModes, MoveSpeed, Sides } from '@/story/schema'
-import ChangeBackgroundImageSnippet from './builtin/ChangeBackgroundImageSnippet'
+import ChangeBackgroundSnippet from './builtin/ChangeBackgroundSnippet'
 import ChangeLayoutModeSnippet from './builtin/ChangeLayoutModeSnippet'
 import DoParamSnippet from './builtin/DoParamSnippet'
 import HideTalkSnippet from './builtin/HideTalkSnippet'
@@ -28,7 +28,7 @@ import type { StorySnippetReducer } from '@/story/state'
 import { richTextPlainText } from '@/story/richTextMarkup'
 import {
   reduceApplyEffect,
-  reduceChangeBackgroundImage,
+  reduceChangeBackground,
   reduceChangeLayoutMode,
   reduceDoParam,
   reduceExtensionSnippet,
@@ -192,28 +192,28 @@ export const builtinSnippetDefinitions = [
     runtime: { type: 'ChangeLayoutMode', constructor: ChangeLayoutModeSnippet }
   },
   {
-    type: 'ChangeBackgroundImage',
-    label: 'ChangeBackgroundImage',
+    type: 'ChangeBackground',
+    label: 'ChangeBackground',
     category: '场景',
-    description: '切换当前背景图像',
+    description: '切换当前背景',
     fields: [
       {
         kind: 'asset',
         path: ['data', 'background'],
-        label: '背景图像',
+        label: '背景',
         assetKind: 'backgrounds'
       }
     ],
     create: (id: string, assets: ProjectAssets): SnippetData => ({
       id,
-      type: 'ChangeBackgroundImage',
+      type: 'ChangeBackground',
       delay: 0,
       data: { background: requireAssetKey(assets, 'backgrounds') }
     }),
     summary: (snippet: SnippetData): string =>
-      snippet.type === 'ChangeBackgroundImage' ? snippet.data.background || '未选择背景' : '',
-    reduce: reduceChangeBackgroundImage,
-    runtime: { type: 'ChangeBackgroundImage', constructor: ChangeBackgroundImageSnippet }
+      snippet.type === 'ChangeBackground' ? snippet.data.background || '未选择背景' : '',
+    reduce: reduceChangeBackground,
+    runtime: { type: 'ChangeBackground', constructor: ChangeBackgroundSnippet }
   },
   {
     type: 'Parallel',

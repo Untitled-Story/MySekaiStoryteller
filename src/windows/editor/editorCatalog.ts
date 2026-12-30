@@ -48,7 +48,7 @@ export type EditorAssetItem = EditorAssetSelection & {
 
 export const NODE_PRESENTATIONS: Record<EditorNode['type'], NodePresentation> = {
   ChangeLayoutMode: { icon: Layers3, tone: 'scene' },
-  ChangeBackgroundImage: { icon: ImageIcon, tone: 'scene' },
+  ChangeBackground: { icon: ImageIcon, tone: 'scene' },
   Parallel: { icon: AlignJustify, tone: 'parallel' },
   LayoutAppear: { icon: UserRound, tone: 'model' },
   LayoutClear: { icon: EyeOff, tone: 'model' },

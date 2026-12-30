@@ -1,6 +1,6 @@
 import { Application, RenderTexture } from 'pixi.js'
 import type { ModelRegistry } from '@/modelRegistry/schema'
-import type { ProjectAssets } from '@/project/assets'
+import type { BackgroundAsset, ProjectAssets } from '@/project/assets'
 import { loadPlaybackFontFamily } from '@/settings/fonts'
 import type { AppSettings } from '@/settings/types'
 import {
@@ -11,6 +11,7 @@ import {
   preloadStoryModels,
   destroyStoryRuntime,
   resolveBackgroundUrl,
+  type ResolvedAsset,
   type StoryEffectLibrary,
   type StoryModelInstance,
   type StoryRuntime
@@ -19,6 +20,7 @@ import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { logger } from '@/lib/logger'
 import { isMobileRuntime } from '@/lib/platform'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
+import { isVideoBackgroundPath } from '@/lib/projectAssetMedia'
 import { loadProjectTexture } from '@/lib/projectImageLoader'
 import { suspendInteractivePixiTickers } from '@/lib/pixiTickerControl'
 import type { SnippetData, StoryData } from '@/story/schema'
@@ -31,6 +33,7 @@ import { buildTextMouthTrack } from '@/story/textLipSync'
 import { estimateStoryDurationMs } from './durationEstimator'
 import { probeFfmpegCapabilities } from './exportApi'
 import { createFfmpegPipeline, type FfmpegPipeline } from './ffmpegBackend'
+import { createOfflineVideoFrameReader } from './offlineBackgroundVideo'
 import { computeStageFitLayout, splitSubStepDeltas, type StageFitLayout } from './presets'
 import {
   createWebCodecsPipeline,
@@ -261,6 +264,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       effects: effectLibrary ?? undefined,
       fontFamily,
       offlineMode: true,
+      createOfflineVideo: createOfflineVideoFrameReader,
       random: createMulberry32(0x1f2e3d4c),
       speakModel: (speakCtx) =>
         speechCoordinator ? speechCoordinator.speak(speakCtx) : Promise.resolve(),
@@ -386,7 +390,8 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       : null
 
     await settleDispatcher(hasPendingTimeTasks, isFinished, yieldScheduler, signal)
-    await scene.waitForVisualEffectsReady()
+    await awaitReadyWithAbort(scene.waitForVisualEffectsReady(), signal)
+    await scene.syncBackgroundFrame(signal)
     stepAttachedModels(attachedModels, 0)
 
     if (storyError) throw storyError
@@ -396,6 +401,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       throwIfAborted(signal)
       if (storyError) throw storyError
 
+      await scene.syncBackgroundFrame(signal)
       if (renderOptions) {
         app.renderer.render(renderOptions)
       } else {
@@ -457,7 +463,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         }
 
         const vfxReady: Promise<void> | void = scene.waitForVisualEffectsReady()
-        if (vfxReady) await vfxReady
+        if (vfxReady) await awaitReadyWithAbort(vfxReady, signal)
         scene.stepVisualEffects(subMs)
         stepAttachedModels(attachedModels, subMs)
       }
@@ -757,7 +763,7 @@ async function preloadReferencedBackgrounds(
     for (const snippet of snippets) {
       if (snippet.type === 'Parallel') {
         walk(snippet.snippets)
-      } else if (snippet.type === 'ChangeBackgroundImage') {
+      } else if (snippet.type === 'ChangeBackground') {
         bgKeys.add(snippet.data.background)
       }
     }
@@ -767,7 +773,12 @@ async function preloadReferencedBackgrounds(
   await Promise.all(
     [...bgKeys].map(async (key: string): Promise<void> => {
       if (!assets.backgrounds[key]) return
-      const resolved = resolveBackgroundUrl(projectPath, assets, key)
+      const resolved: ResolvedAsset<BackgroundAsset> = resolveBackgroundUrl(
+        projectPath,
+        assets,
+        key
+      )
+      if (isVideoBackgroundPath(resolved.url)) return
       await loadProjectTexture(resolved.url)
     })
   )
@@ -1074,6 +1085,34 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new StoryAbortError('Video export aborted')
   }
+}
+
+function awaitReadyWithAbort(ready: Promise<void> | void, signal?: AbortSignal): Promise<void> {
+  if (!ready) {
+    return signal?.aborted
+      ? Promise.reject(new StoryAbortError('Video export aborted'))
+      : Promise.resolve()
+  }
+  if (!signal) return ready
+  if (signal.aborted) {
+    return Promise.reject(new StoryAbortError('Video export aborted'))
+  }
+  return new Promise<void>((resolve: () => void, reject: (reason?: unknown) => void): void => {
+    const handleAbort = (): void => {
+      reject(new StoryAbortError('Video export aborted'))
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+    ready.then(
+      (): void => {
+        signal.removeEventListener('abort', handleAbort)
+        resolve()
+      },
+      (error: unknown): void => {
+        signal.removeEventListener('abort', handleAbort)
+        reject(error)
+      }
+    )
+  })
 }
 
 async function acquireScreenWakeLock(): Promise<() => Promise<void>> {

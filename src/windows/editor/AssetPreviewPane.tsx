@@ -1,11 +1,20 @@
 import type { ChangeEvent, CSSProperties, JSX, ReactNode } from 'react'
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronLeft, Image as ImageIcon, LoaderCircle, Play, X } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronLeft,
+  Film,
+  Image as ImageIcon,
+  LoaderCircle,
+  Play,
+  X
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
 import {
   fetchProjectAssetBlob,
   isMssProtocolUrl,
+  isVideoBackgroundPath,
   type FetchedProjectAssetBlob
 } from '@/lib/projectAssetMedia'
 import { projectAssetUrl } from '@/lib/projectAssetUrl'
@@ -87,7 +96,7 @@ export function AssetPreviewPane({
         </div>
       )}
       {backgroundAsset ? (
-        <BackgroundImagePreview
+        <BackgroundAssetPreview
           key={`${input.projectPath}:${selection.key}:${backgroundAsset.path}`}
           projectPath={input.projectPath}
           asset={backgroundAsset}
@@ -119,7 +128,7 @@ function StageFrame({ children }: { children: ReactNode }): JSX.Element {
   )
 }
 
-function BackgroundImagePreview({
+function BackgroundAssetPreview({
   projectPath,
   asset,
   name,
@@ -135,6 +144,7 @@ function BackgroundImagePreview({
   const [fallbackRequested, setFallbackRequested] = useState<boolean>(false)
   const [fallbackUrl, setFallbackUrl] = useState<string | null>(null)
   const url: string = projectAssetUrl(projectPath, asset.path)
+  const isVideo: boolean = isVideoBackgroundPath(asset.path)
 
   useEffect((): (() => void) | undefined => {
     if (!fallbackRequested) return undefined
@@ -160,7 +170,7 @@ function BackgroundImagePreview({
     }
   }, [fallbackRequested, url])
 
-  function handleImageError(): void {
+  function handleMediaError(): void {
     if (!fallbackRequested && isMssProtocolUrl(url)) {
       setFallbackRequested(true)
       return
@@ -168,8 +178,9 @@ function BackgroundImagePreview({
     setLoadError(true)
   }
 
-  const imageSrc: string = fallbackUrl ?? url
+  const mediaSrc: string = fallbackUrl ?? url
   const loadingFallback: boolean = fallbackRequested && fallbackUrl === null && !loadError
+  const errorLabel: string = isVideo ? t('editor.failedToLoadVideo') : t('editor.failedToLoadImage')
 
   if (compact) {
     // The story crops backgrounds to cover the stage, so the frame shows the same crop.
@@ -177,19 +188,35 @@ function BackgroundImagePreview({
       <StageFrame>
         {loadError ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/55">
-            <ImageIcon className="size-8 stroke-[1.5]" />
-            <span className="text-xs">{t('editor.failedToLoadImage')}</span>
+            {isVideo ? (
+              <Film className="size-8 stroke-[1.5]" />
+            ) : (
+              <ImageIcon className="size-8 stroke-[1.5]" />
+            )}
+            <span className="text-xs">{errorLabel}</span>
           </div>
         ) : loadingFallback ? (
           <div className="absolute inset-0 flex items-center justify-center text-white/55">
             <LoaderCircle className="size-6 animate-spin motion-reduce:animate-none" />
           </div>
+        ) : isVideo ? (
+          <video
+            src={mediaSrc}
+            aria-label={name}
+            muted
+            loop
+            playsInline
+            autoPlay
+            controls
+            className="size-full object-cover"
+            onError={handleMediaError}
+          />
         ) : (
           <img
-            src={imageSrc}
+            src={mediaSrc}
             alt={name}
             className="size-full object-cover"
-            onError={handleImageError}
+            onError={handleMediaError}
           />
         )}
       </StageFrame>
@@ -211,19 +238,35 @@ function BackgroundImagePreview({
       />
       {loadError ? (
         <div className="relative z-10 flex flex-col items-center gap-2 text-muted-foreground">
-          <ImageIcon className="size-10 stroke-[1.5]" />
-          <span className="text-xs">{t('editor.failedToLoadImage')}</span>
+          {isVideo ? (
+            <Film className="size-10 stroke-[1.5]" />
+          ) : (
+            <ImageIcon className="size-10 stroke-[1.5]" />
+          )}
+          <span className="text-xs">{errorLabel}</span>
         </div>
       ) : loadingFallback ? (
         <div className="relative z-10 flex items-center justify-center text-muted-foreground">
           <LoaderCircle className="size-6 animate-spin motion-reduce:animate-none" />
         </div>
+      ) : isVideo ? (
+        <video
+          src={mediaSrc}
+          aria-label={name}
+          muted
+          loop
+          playsInline
+          autoPlay
+          controls
+          className="relative z-10 max-h-full max-w-full rounded object-contain shadow-sm"
+          onError={handleMediaError}
+        />
       ) : (
         <img
-          src={imageSrc}
+          src={mediaSrc}
           alt={name}
           className="relative z-10 max-h-full max-w-full rounded object-contain shadow-sm"
-          onError={handleImageError}
+          onError={handleMediaError}
         />
       )}
     </div>

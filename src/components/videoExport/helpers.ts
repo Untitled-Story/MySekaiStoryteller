@@ -9,6 +9,7 @@ import {
   type VideoContainerFormat,
   type VideoExportProgress
 } from '@/export'
+import { StoryBackgroundVideoLoadError, StorySnippetError } from '@/story'
 import type { SnippetData, StoryData } from '@/story/schema'
 
 export type ExportStatus =
@@ -164,6 +165,14 @@ export function formatExportError(
       case 'WEBCODECS_UNAVAILABLE':
         return t('videoExport.engineUnavailableWebCodecs')
     }
+  }
+  if (
+    error instanceof StoryBackgroundVideoLoadError ||
+    (error instanceof StorySnippetError && error.cause instanceof StoryBackgroundVideoLoadError)
+  ) {
+    return t('videoExport.exportFailed', {
+      error: t('editor.failedToLoadVideo')
+    })
   }
   return t('videoExport.exportFailed', {
     error: error instanceof Error ? error.message : String(error)
