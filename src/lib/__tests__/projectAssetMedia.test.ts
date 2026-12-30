@@ -450,6 +450,7 @@ test('isLargeBackgroundMetrics enforces byte size and dimension thresholds', ():
 
 test('isVideoBackgroundPath recognizes mp4 and webm paths and URLs', (): void => {
   assert.equal(isVideoBackgroundPath('assets/backgrounds/stage.mp4'), true)
+  assert.equal(isVideoBackgroundPath('assets/backgrounds/scene#1.mp4'), true)
   assert.equal(isVideoBackgroundPath('assets/backgrounds/stage.WEBM'), true)
   assert.equal(isVideoBackgroundPath('mss://localhost/project/assets/backgrounds/bg.mp4?v=1'), true)
   assert.equal(isVideoBackgroundPath('http://mss.localhost/D%3A/bg.webm#t=0'), true)

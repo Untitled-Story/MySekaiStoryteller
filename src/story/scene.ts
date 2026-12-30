@@ -381,8 +381,8 @@ export function createStoryScene({
       }
       return vfxReady ?? backgroundReady
     },
-    syncBackgroundFrame(): Promise<void> {
-      return backgroundMedia.syncOfflineFrame()
+    syncBackgroundFrame(signal?: AbortSignal): Promise<void> {
+      return backgroundMedia.syncOfflineFrame(signal)
     },
     async restoreState(state: StorySceneState): Promise<void> {
       dialogueEpoch += 1

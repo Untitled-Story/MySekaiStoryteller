@@ -389,7 +389,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
 
     await settleDispatcher(hasPendingTimeTasks, isFinished, yieldScheduler, signal)
     await scene.waitForVisualEffectsReady()
-    await scene.syncBackgroundFrame()
+    await scene.syncBackgroundFrame(signal)
     stepAttachedModels(attachedModels, 0)
 
     if (storyError) throw storyError
@@ -399,7 +399,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       throwIfAborted(signal)
       if (storyError) throw storyError
 
-      await scene.syncBackgroundFrame()
+      await scene.syncBackgroundFrame(signal)
       if (renderOptions) {
         app.renderer.render(renderOptions)
       } else {

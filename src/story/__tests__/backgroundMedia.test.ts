@@ -9,6 +9,7 @@ import {
   type OfflineVideoFrameReader,
   type RealtimeVideoHandle
 } from '../backgroundMedia'
+import { StoryAbortError } from '../types'
 
 type Deferred<T> = {
   promise: Promise<T>
@@ -261,4 +262,155 @@ test('offline video waits for pending load and renders frames deterministically 
 
   controller.destroy()
   assert.equal(destroyed, true)
+})
+
+test('superseded setBackground silently exits on AbortError while active errors still reject', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const secondHandle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  const sprites: BackgroundSpriteLike[] = []
+  let callIndex: number = 0
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: false,
+    deps: {
+      createRealtimeVideo: (_url: string, signal: AbortSignal): Promise<RealtimeVideoHandle> => {
+        callIndex += 1
+        if (callIndex === 1) {
+          return new Promise<RealtimeVideoHandle>(
+            (
+              _resolve: (value: RealtimeVideoHandle) => void,
+              reject: (reason?: unknown) => void
+            ): void => {
+              signal.addEventListener('abort', (): void => {
+                reject(new DOMException('Background video load aborted', 'AbortError'))
+              })
+            }
+          )
+        }
+        if (callIndex === 2) {
+          return Promise.resolve(secondHandle)
+        }
+        return Promise.reject(new Error('decoder unavailable'))
+      },
+      createSprite: (texture: Texture): BackgroundSpriteLike => {
+        const created: BackgroundSpriteLike = createFakeSprite(texture)
+        sprites.push(created)
+        return created
+      }
+    }
+  })
+
+  const firstLoad: Promise<void> = controller.setBackground(
+    'bg-a',
+    'mss://localhost/assets/backgrounds/a.mp4'
+  )
+  const secondLoad: Promise<void> = controller.setBackground(
+    'bg-b',
+    'mss://localhost/assets/backgrounds/b.mp4'
+  )
+
+  // First load was superseded and aborted; it must resolve cleanly instead of failing Parallel.
+  await Promise.all([firstLoad, secondLoad])
+  assert.equal(sprites[0]?.texture, secondHandle.texture)
+
+  // A genuine error on the active load must still reject.
+  await assert.rejects(
+    controller.setBackground('bg-c', 'mss://localhost/assets/backgrounds/c.mp4'),
+    /decoder unavailable/
+  )
+
+  controller.destroy()
+})
+
+test('pausePlayback aborts in-flight background load while preserving visible frame', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const firstHandle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  const lateDeferred: Deferred<RealtimeVideoHandle> = createDeferred<RealtimeVideoHandle>()
+  const lateHandle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  const sprites: BackgroundSpriteLike[] = []
+  let secondAborted: boolean = false
+  let callIndex: number = 0
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: false,
+    deps: {
+      createRealtimeVideo: (_url: string, signal: AbortSignal): Promise<RealtimeVideoHandle> => {
+        callIndex += 1
+        if (callIndex === 1) return Promise.resolve(firstHandle)
+        signal.addEventListener('abort', (): void => {
+          secondAborted = true
+        })
+        return lateDeferred.promise
+      },
+      createSprite: (texture: Texture): BackgroundSpriteLike => {
+        const created: BackgroundSpriteLike = createFakeSprite(texture)
+        sprites.push(created)
+        return created
+      }
+    }
+  })
+
+  await controller.setBackground('bg-a', 'mss://localhost/assets/backgrounds/a.mp4')
+  const pending: Promise<void> = controller.setBackground(
+    'bg-b',
+    'mss://localhost/assets/backgrounds/b.mp4'
+  )
+
+  controller.pausePlayback()
+  assert.equal(secondAborted, true)
+  assert.equal(sprites[0]?.visible, true)
+  assert.equal(firstHandle.pauseCount, 1)
+
+  lateDeferred.resolve(lateHandle)
+  await pending
+  assert.equal(lateHandle.playCount, 0)
+  assert.equal(lateHandle.destroyedCount, 1)
+  assert.equal(sprites[0]?.texture, firstHandle.texture)
+
+  controller.destroy()
+})
+
+test('syncOfflineFrame rejects promptly when export AbortSignal aborts during render', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const texture: Texture = createFakeTexture(1920, 1080)
+  let renderCalls: number = 0
+  const reader: OfflineVideoFrameReader = {
+    texture,
+    renderAt(_elapsedSec: number, signal?: AbortSignal): Promise<void> {
+      renderCalls += 1
+      if (renderCalls === 1) return Promise.resolve()
+      return new Promise<void>((_resolve: () => void, reject: (reason?: unknown) => void): void => {
+        signal?.addEventListener('abort', (): void => {
+          reject(new StoryAbortError('Video export cancelled'))
+        })
+      })
+    },
+    async destroy(): Promise<void> {
+      return undefined
+    }
+  }
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: true,
+    deps: {
+      createOfflineVideo: (): Promise<OfflineVideoFrameReader> => Promise.resolve(reader),
+      createSprite: (nextTexture: Texture): BackgroundSpriteLike => createFakeSprite(nextTexture)
+    }
+  })
+
+  await controller.setBackground('loop', 'mss://localhost/assets/backgrounds/loop.mp4')
+  controller.advanceOfflineTime(33)
+
+  const exportAbort: AbortController = new AbortController()
+  const syncPromise: Promise<void> = controller.syncOfflineFrame(exportAbort.signal)
+  exportAbort.abort()
+
+  await assert.rejects(syncPromise, StoryAbortError)
+  controller.destroy()
 })

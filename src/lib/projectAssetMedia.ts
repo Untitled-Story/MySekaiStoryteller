@@ -27,7 +27,8 @@ export function isVideoBackgroundPath(pathOrUrl: string): boolean {
   try {
     pathname = new URL(trimmed).pathname
   } catch {
-    pathname = trimmed.split(/[?#]/, 1)[0] ?? trimmed
+    // Plain relative or filesystem paths may legally contain `#` or `?` in filenames.
+    pathname = trimmed
   }
 
   const lastSegment: string = pathname.split(/[\\/]/).pop() ?? ''

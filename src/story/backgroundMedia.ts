@@ -10,6 +10,19 @@ import {
   type FetchedProjectAssetBlob
 } from '@/lib/projectAssetMedia'
 import { loadProjectTexture } from '@/lib/projectImageLoader'
+import { StoryAbortError } from './types'
+
+export class StoryBackgroundVideoLoadError extends Error {
+  readonly url: string
+  readonly cause?: unknown
+
+  constructor(url: string, detail: string, cause?: unknown) {
+    super(`Failed to load background video ${url}: ${detail}`)
+    this.name = 'StoryBackgroundVideoLoadError'
+    this.url = url
+    this.cause = cause
+  }
+}
 
 export type RealtimeVideoHandle = {
   readonly texture: Texture
@@ -20,7 +33,7 @@ export type RealtimeVideoHandle = {
 
 export type OfflineVideoFrameReader = {
   readonly texture: Texture
-  renderAt(elapsedSec: number): Promise<void>
+  renderAt(elapsedSec: number, signal?: AbortSignal): Promise<void>
   destroy(): Promise<void>
 }
 
@@ -69,7 +82,7 @@ export type BackgroundMediaController = {
   setPaused(paused: boolean): void
   waitUntilReady(): Promise<void> | void
   advanceOfflineTime(deltaMs: number): void
-  syncOfflineFrame(): Promise<void>
+  syncOfflineFrame(signal?: AbortSignal): Promise<void>
   destroy(): void
 }
 
@@ -147,44 +160,51 @@ export function createBackgroundMediaController({
       activeLoadController = controller
 
       const task: Promise<void> = (async (): Promise<void> => {
-        const next: ActiveBackground = isVideoBackgroundPath(url)
-          ? offlineMode
-            ? await createOfflineVideoBackground(
-                backgroundKey,
-                url,
-                controller.signal,
-                createOfflineVideo
-              )
-            : await createRealtimeVideoBackground(
-                backgroundKey,
-                url,
-                controller.signal,
-                createRealtimeVideo
-              )
-          : await createImageBackground(backgroundKey, url, loadImageTexture)
+        try {
+          const next: ActiveBackground = isVideoBackgroundPath(url)
+            ? offlineMode
+              ? await createOfflineVideoBackground(
+                  backgroundKey,
+                  url,
+                  controller.signal,
+                  createOfflineVideo
+                )
+              : await createRealtimeVideoBackground(
+                  backgroundKey,
+                  url,
+                  controller.signal,
+                  createRealtimeVideo
+                )
+            : await createImageBackground(backgroundKey, url, loadImageTexture)
 
-        if (destroyed || token !== loadToken || controller.signal.aborted) {
-          disposeActiveBackground(next)
-          return
-        }
+          if (destroyed || token !== loadToken || controller.signal.aborted) {
+            disposeActiveBackground(next)
+            return
+          }
 
-        const previous: ActiveBackground | null = active
-        active = next
+          const previous: ActiveBackground | null = active
+          active = next
 
-        if (!sprite) {
-          sprite = createSprite(next.texture)
-        } else {
-          sprite.texture = next.texture
-        }
-        sprite.visible = true
-        layoutBackgroundSprite(sprite, next.texture, app)
+          if (!sprite) {
+            sprite = createSprite(next.texture)
+          } else {
+            sprite.texture = next.texture
+          }
+          sprite.visible = true
+          layoutBackgroundSprite(sprite, next.texture, app)
 
-        if (next.kind === 'realtime-video') {
-          applyRealtimePlaybackState(next.handle, paused)
-        }
+          if (next.kind === 'realtime-video') {
+            applyRealtimePlaybackState(next.handle, paused)
+          }
 
-        if (previous) {
-          disposeActiveBackground(previous)
+          if (previous) {
+            disposeActiveBackground(previous)
+          }
+        } catch (error: unknown) {
+          if (destroyed || token !== loadToken || controller.signal.aborted) {
+            return
+          }
+          throw error
         }
       })().finally((): void => {
         if (activeLoadController === controller) {
@@ -210,7 +230,11 @@ export function createBackgroundMediaController({
       }
     },
     pausePlayback(): void {
-      if (destroyed || offlineMode) return
+      if (destroyed) return
+      loadToken += 1
+      abortActiveLoad()
+      pendingLoad = null
+      if (offlineMode) return
       if (active?.kind === 'realtime-video') {
         active.handle.pause()
       }
@@ -236,16 +260,19 @@ export function createBackgroundMediaController({
       active.elapsedMs += clamped
       active.dirty = true
     },
-    async syncOfflineFrame(): Promise<void> {
+    async syncOfflineFrame(signal?: AbortSignal): Promise<void> {
       if (!offlineMode || destroyed) return
+      throwIfExportAborted(signal)
       if (pendingLoad) {
-        await pendingLoad
+        await awaitWithAbort(pendingLoad, signal)
       }
+      throwIfExportAborted(signal)
       if (destroyed || active?.kind !== 'offline-video' || !active.dirty) return
       const target: ActiveBackground = active
       const elapsedSec: number = target.elapsedMs / 1000
       target.dirty = false
-      await target.reader.renderAt(elapsedSec)
+      await target.reader.renderAt(elapsedSec, signal)
+      throwIfExportAborted(signal)
       if (destroyed || active !== target || !sprite || target.texture.destroyed) return
       layoutBackgroundSprite(sprite, target.texture, app)
     },
@@ -416,8 +443,15 @@ async function loadHtmlVideoWithFallback(
     const video: HTMLVideoElement = await createAndLoadHtmlVideo(url, signal)
     return { video, objectUrl: null }
   } catch (primaryError: unknown) {
-    if (signal.aborted || !isMssProtocolUrl(url)) {
+    if (signal.aborted) {
       throw primaryError
+    }
+    if (!isMssProtocolUrl(url)) {
+      logger.error('asset.video_load_failed', {
+        url,
+        error: describeError(primaryError)
+      })
+      throw new StoryBackgroundVideoLoadError(url, formatErrorMessage(primaryError), primaryError)
     }
 
     logger.warn('asset.video_range_fallback', {
@@ -425,7 +459,24 @@ async function loadHtmlVideoWithFallback(
       primaryError: describeError(primaryError)
     })
 
-    const fetched: FetchedProjectAssetBlob = await fetchProjectAssetBlob(url, { signal })
+    let fetched: FetchedProjectAssetBlob
+    try {
+      fetched = await fetchProjectAssetBlob(url, { signal })
+    } catch (fetchError: unknown) {
+      if (signal.aborted) {
+        throw fetchError
+      }
+      logger.error('asset.video_load_failed', {
+        url,
+        primaryError: describeError(primaryError),
+        fallbackError: describeError(fetchError)
+      })
+      throw new StoryBackgroundVideoLoadError(
+        url,
+        `${formatErrorMessage(primaryError)} (range fallback: ${formatErrorMessage(fetchError)})`,
+        fetchError
+      )
+    }
     throwIfAborted(signal)
     const objectUrl: string = URL.createObjectURL(fetched.blob)
     try {
@@ -436,8 +487,15 @@ async function loadHtmlVideoWithFallback(
       if (signal.aborted) {
         throw fallbackError
       }
-      throw new Error(
-        `Failed to load background video ${url}: ${formatErrorMessage(primaryError)} (range fallback: ${formatErrorMessage(fallbackError)})`
+      logger.error('asset.video_load_failed', {
+        url,
+        primaryError: describeError(primaryError),
+        fallbackError: describeError(fallbackError)
+      })
+      throw new StoryBackgroundVideoLoadError(
+        url,
+        `${formatErrorMessage(primaryError)} (range fallback: ${formatErrorMessage(fallbackError)})`,
+        fallbackError
       )
     }
   }
@@ -691,8 +749,9 @@ async function createMediabunnyFrameReader(
 
     return {
       texture,
-      async renderAt(elapsedSec: number): Promise<void> {
+      async renderAt(elapsedSec: number, renderSignal?: AbortSignal): Promise<void> {
         if (readerDestroyed) return
+        throwIfExportAborted(renderSignal)
         const targetSec: number =
           loopDuration > 0
             ? firstTimestamp + (((elapsedSec % loopDuration) + loopDuration) % loopDuration)
@@ -703,9 +762,10 @@ async function createMediabunnyFrameReader(
           !currentFrame ||
           targetSec + FRAME_TIMESTAMP_EPSILON_SEC < currentFrame.timestamp
         ) {
-          await openIteratorFromStart()
+          await awaitWithAbort(openIteratorFromStart(), renderSignal)
         }
         if (readerDestroyed) return
+        throwIfExportAborted(renderSignal)
 
         while (
           !readerDestroyed &&
@@ -715,7 +775,10 @@ async function createMediabunnyFrameReader(
         ) {
           const activeIterator: AsyncGenerator<WrappedCanvas, void, unknown> = iterator
           currentFrame = peekFrame
-          const nextResult: IteratorResult<WrappedCanvas, void> = await activeIterator.next()
+          const nextResult: IteratorResult<WrappedCanvas, void> = await awaitWithAbort(
+            activeIterator.next(),
+            renderSignal
+          )
           if (readerDestroyed || iterator !== activeIterator) {
             return
           }
@@ -775,14 +838,16 @@ async function createHtmlVideoSeekFrameReader(
 
   return {
     texture,
-    async renderAt(elapsedSec: number): Promise<void> {
+    async renderAt(elapsedSec: number, renderSignal?: AbortSignal): Promise<void> {
       if (readerDestroyed) return
+      throwIfExportAborted(renderSignal)
       const targetSec: number = duration > 0 ? ((elapsedSec % duration) + duration) % duration : 0
 
       if (!hasDrawnFrame || Math.abs(video.currentTime - targetSec) > VIDEO_SEEK_EPSILON_SEC) {
-        await seekHtmlVideo(video, targetSec)
+        await seekHtmlVideo(video, targetSec, renderSignal)
       }
       if (readerDestroyed || source.destroyed) return
+      throwIfExportAborted(renderSignal)
 
       ctx.clearRect(0, 0, width, height)
       ctx.drawImage(video, 0, 0, width, height)
@@ -800,13 +865,19 @@ async function createHtmlVideoSeekFrameReader(
   }
 }
 
-function seekHtmlVideo(video: HTMLVideoElement, targetSec: number): Promise<void> {
+function seekHtmlVideo(
+  video: HTMLVideoElement,
+  targetSec: number,
+  signal?: AbortSignal
+): Promise<void> {
+  throwIfExportAborted(signal)
   if (Math.abs(video.currentTime - targetSec) <= VIDEO_SEEK_EPSILON_SEC && video.readyState >= 2) {
     return Promise.resolve()
   }
 
   return new Promise<void>((resolve: () => void, reject: (reason?: unknown) => void): void => {
     const cleanup = (): void => {
+      signal?.removeEventListener('abort', handleSignalAbort)
       video.removeEventListener('seeked', handleSeeked)
       video.removeEventListener('error', handleError)
       video.removeEventListener('abort', handleAbort)
@@ -823,10 +894,44 @@ function seekHtmlVideo(video: HTMLVideoElement, targetSec: number): Promise<void
       cleanup()
       reject(new DOMException('Background video seek aborted', 'AbortError'))
     }
+    const handleSignalAbort = (): void => {
+      cleanup()
+      reject(new StoryAbortError('Video export cancelled'))
+    }
+    signal?.addEventListener('abort', handleSignalAbort, { once: true })
     video.addEventListener('seeked', handleSeeked, { once: true })
     video.addEventListener('error', handleError, { once: true })
     video.addEventListener('abort', handleAbort, { once: true })
     video.currentTime = targetSec
+  })
+}
+
+function throwIfExportAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new StoryAbortError('Video export cancelled')
+  }
+}
+
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) {
+    return Promise.reject(new StoryAbortError('Video export cancelled'))
+  }
+  return new Promise<T>((resolve: (value: T) => void, reject: (reason?: unknown) => void): void => {
+    const handleAbort = (): void => {
+      reject(new StoryAbortError('Video export cancelled'))
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+    promise.then(
+      (value: T): void => {
+        signal.removeEventListener('abort', handleAbort)
+        resolve(value)
+      },
+      (error: unknown): void => {
+        signal.removeEventListener('abort', handleAbort)
+        reject(error)
+      }
+    )
   })
 }
 

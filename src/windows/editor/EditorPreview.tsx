@@ -29,6 +29,7 @@ import {
   type StoryModelInstance,
   type StoryRuntime
 } from '@/story'
+import { StoryBackgroundVideoLoadError } from '@/story/backgroundMedia'
 import type { EditorStory } from './editorDocument'
 import { resolveRenderPrecision } from './resolveRenderPrecision'
 import { useTranslation } from 'react-i18next'
@@ -611,12 +612,20 @@ function describePreviewError(error: unknown): string {
     return i18n.t('editor.effectLoadFailed', { effect: error.effectName, reason: error.reason })
   }
   if (error instanceof StorySnippetError) {
-    const reason: string = error.cause instanceof Error ? `：${error.cause.message}` : ''
+    const reason: string =
+      error.cause instanceof StoryBackgroundVideoLoadError
+        ? `：${i18n.t('editor.failedToLoadVideo')}`
+        : error.cause instanceof Error
+          ? `：${error.cause.message}`
+          : ''
     return i18n.t('editor.snippetExecutionFailed', {
       path: error.path.join('.'),
       type: error.snippet.type,
       reason
     })
+  }
+  if (error instanceof StoryBackgroundVideoLoadError) {
+    return i18n.t('editor.failedToLoadVideo')
   }
   return error instanceof Error ? error.message : i18n.t('editor.previewInitializationFailed')
 }
