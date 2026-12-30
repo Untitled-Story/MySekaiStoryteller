@@ -101,7 +101,8 @@ function createFakeRealtimeVideo(width: number = 1920, height: number = 1080): F
 test('layoutBackgroundSprite centers and cover-scales textures safely', (): void => {
   const app: Application = createFakeApp(1920, 1080)
   const wideTexture: Texture = createFakeTexture(3840, 1080)
-  const sprite = createFakeSprite(wideTexture)
+  const sprite: BackgroundSpriteLike & { scaleX: number; scaleY: number } =
+    createFakeSprite(wideTexture)
 
   layoutBackgroundSprite(sprite, wideTexture, app)
   assert.equal(sprite.x, 960)
@@ -412,5 +413,160 @@ test('syncOfflineFrame rejects promptly when export AbortSignal aborts during re
   exportAbort.abort()
 
   await assert.rejects(syncPromise, StoryAbortError)
+  controller.destroy()
+})
+
+test('realtime video reads live isPaused getter after pause and restart', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const handle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  let livePaused: boolean = true
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: false,
+    initialPaused: livePaused,
+    isPaused: (): boolean => livePaused,
+    deps: {
+      createRealtimeVideo: (): Promise<RealtimeVideoHandle> => Promise.resolve(handle),
+      createSprite: (texture: Texture): BackgroundSpriteLike => createFakeSprite(texture)
+    }
+  })
+
+  await controller.setBackground('bg-a', 'mss://localhost/assets/backgrounds/a.mp4')
+  assert.equal(handle.pauseCount, 1)
+  assert.equal(handle.playCount, 0)
+
+  // Simulate StoryDispatcher.cancel(): clock.interrupt() clears livePaused without emitting resume.
+  controller.pausePlayback()
+  livePaused = false
+  await controller.setBackground('bg-a', 'mss://localhost/assets/backgrounds/a.mp4')
+  assert.equal(handle.playCount, 1)
+
+  controller.destroy()
+})
+
+test('hide aborts in-flight loads, pauses video, and blocks unpause while hidden', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const firstHandle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  const deferred: Deferred<RealtimeVideoHandle> = createDeferred<RealtimeVideoHandle>()
+  const lateHandle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  const sprites: BackgroundSpriteLike[] = []
+  let aborted: boolean = false
+  let callIndex: number = 0
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: false,
+    deps: {
+      createRealtimeVideo: (_url: string, signal: AbortSignal): Promise<RealtimeVideoHandle> => {
+        callIndex += 1
+        if (callIndex === 1) return Promise.resolve(firstHandle)
+        signal.addEventListener('abort', (): void => {
+          aborted = true
+        })
+        return deferred.promise
+      },
+      createSprite: (texture: Texture): BackgroundSpriteLike => {
+        const created: BackgroundSpriteLike = createFakeSprite(texture)
+        sprites.push(created)
+        return created
+      }
+    }
+  })
+
+  await controller.setBackground('bg-a', 'mss://localhost/assets/backgrounds/a.mp4')
+  const pending: Promise<void> = controller.setBackground(
+    'bg-b',
+    'mss://localhost/assets/backgrounds/b.mp4'
+  )
+
+  controller.hide()
+  assert.equal(aborted, true)
+  assert.equal(sprites[0]?.visible, false)
+  assert.equal(firstHandle.pauseCount, 1)
+
+  // Unpausing while hidden must not resume playback.
+  controller.setPaused(false)
+  assert.equal(firstHandle.playCount, 1)
+
+  deferred.resolve(lateHandle)
+  await pending
+  assert.equal(lateHandle.destroyedCount, 1)
+  assert.equal(sprites[0]?.texture, firstHandle.texture)
+
+  controller.destroy()
+})
+
+test('switching between image and video preserves image texture and destroys video handle', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const imageTexture: Texture = createFakeTexture(1920, 1080)
+  const videoHandle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  const sprites: BackgroundSpriteLike[] = []
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: false,
+    deps: {
+      loadImageTexture: (): Promise<Texture> => Promise.resolve(imageTexture),
+      createRealtimeVideo: (): Promise<RealtimeVideoHandle> => Promise.resolve(videoHandle),
+      createSprite: (texture: Texture): BackgroundSpriteLike => {
+        const created: BackgroundSpriteLike = createFakeSprite(texture)
+        sprites.push(created)
+        return created
+      }
+    }
+  })
+
+  await controller.setBackground('bg-img', 'mss://localhost/assets/backgrounds/bg.png')
+  assert.equal(sprites[0]?.texture, imageTexture)
+
+  await controller.setBackground('bg-vid', 'mss://localhost/assets/backgrounds/bg.mp4')
+  assert.equal(imageTexture.destroyed, false)
+  assert.equal(sprites[0]?.texture, videoHandle.texture)
+
+  await controller.setBackground('bg-img-2', 'mss://localhost/assets/backgrounds/bg2.png')
+  assert.equal(videoHandle.destroyedCount, 1)
+  assert.equal(imageTexture.destroyed, false)
+  assert.equal(sprites[0]?.texture, imageTexture)
+
+  controller.destroy()
+})
+
+test('offline video forwards signal to renderAt(0) and destroys reader on initial render failure', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const texture: Texture = createFakeTexture(1920, 1080)
+  let receivedSignal: AbortSignal | undefined
+  let destroyed: boolean = false
+  const reader: OfflineVideoFrameReader = {
+    texture,
+    async renderAt(_elapsedSec: number, signal?: AbortSignal): Promise<void> {
+      receivedSignal = signal
+      throw new Error('initial decode failed')
+    },
+    async destroy(): Promise<void> {
+      destroyed = true
+    }
+  }
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: true,
+    deps: {
+      createOfflineVideo: (): Promise<OfflineVideoFrameReader> => Promise.resolve(reader),
+      createSprite: (nextTexture: Texture): BackgroundSpriteLike => createFakeSprite(nextTexture)
+    }
+  })
+
+  await assert.rejects(
+    controller.setBackground('loop', 'mss://localhost/assets/backgrounds/loop.mp4'),
+    /initial decode failed/
+  )
+  assert.ok(receivedSignal instanceof AbortSignal)
+  assert.equal(destroyed, true)
+
   controller.destroy()
 })

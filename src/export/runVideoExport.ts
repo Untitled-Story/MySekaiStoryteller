@@ -33,6 +33,7 @@ import { buildTextMouthTrack } from '@/story/textLipSync'
 import { estimateStoryDurationMs } from './durationEstimator'
 import { probeFfmpegCapabilities } from './exportApi'
 import { createFfmpegPipeline, type FfmpegPipeline } from './ffmpegBackend'
+import { createOfflineVideoFrameReader } from './offlineBackgroundVideo'
 import { computeStageFitLayout, splitSubStepDeltas, type StageFitLayout } from './presets'
 import {
   createWebCodecsPipeline,
@@ -263,6 +264,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       effects: effectLibrary ?? undefined,
       fontFamily,
       offlineMode: true,
+      createOfflineVideo: createOfflineVideoFrameReader,
       random: createMulberry32(0x1f2e3d4c),
       speakModel: (speakCtx) =>
         speechCoordinator ? speechCoordinator.speak(speakCtx) : Promise.resolve(),
@@ -388,7 +390,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       : null
 
     await settleDispatcher(hasPendingTimeTasks, isFinished, yieldScheduler, signal)
-    await scene.waitForVisualEffectsReady()
+    await awaitReadyWithAbort(scene.waitForVisualEffectsReady(), signal)
     await scene.syncBackgroundFrame(signal)
     stepAttachedModels(attachedModels, 0)
 
@@ -461,7 +463,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
         }
 
         const vfxReady: Promise<void> | void = scene.waitForVisualEffectsReady()
-        if (vfxReady) await vfxReady
+        if (vfxReady) await awaitReadyWithAbort(vfxReady, signal)
         scene.stepVisualEffects(subMs)
         stepAttachedModels(attachedModels, subMs)
       }
@@ -1083,6 +1085,34 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new StoryAbortError('Video export aborted')
   }
+}
+
+function awaitReadyWithAbort(ready: Promise<void> | void, signal?: AbortSignal): Promise<void> {
+  if (!ready) {
+    return signal?.aborted
+      ? Promise.reject(new StoryAbortError('Video export aborted'))
+      : Promise.resolve()
+  }
+  if (!signal) return ready
+  if (signal.aborted) {
+    return Promise.reject(new StoryAbortError('Video export aborted'))
+  }
+  return new Promise<void>((resolve: () => void, reject: (reason?: unknown) => void): void => {
+    const handleAbort = (): void => {
+      reject(new StoryAbortError('Video export aborted'))
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+    ready.then(
+      (): void => {
+        signal.removeEventListener('abort', handleAbort)
+        resolve()
+      },
+      (error: unknown): void => {
+        signal.removeEventListener('abort', handleAbort)
+        reject(error)
+      }
+    )
+  })
 }
 
 async function acquireScreenWakeLock(): Promise<() => Promise<void>> {

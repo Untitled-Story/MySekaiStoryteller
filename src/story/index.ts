@@ -146,6 +146,7 @@ export {
   type StorySnippetFieldDefinition,
   type StorySnippetFieldOption
 } from './snippets/definitions'
+export { StoryBackgroundVideoLoadError, type OfflineVideoFrameReader } from './backgroundMedia'
 export {
   StoryAbortError,
   StorySnippetError,

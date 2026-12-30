@@ -1,6 +1,4 @@
-import { ALL_FORMATS, BlobSource, CanvasSink, Input, UrlSource } from 'mediabunny'
-import type { InputVideoTrack, Source, WrappedCanvas } from 'mediabunny'
-import { CanvasSource, Sprite, Texture, VideoSource } from 'pixi.js'
+import { Sprite, Texture, VideoSource } from 'pixi.js'
 import type { Application, Container } from 'pixi.js'
 import { describeError, logger } from '@/lib/logger'
 import {
@@ -91,26 +89,27 @@ export type CreateBackgroundMediaControllerOptions = {
   layer: Container
   offlineMode: boolean
   initialPaused?: boolean
+  isPaused?: () => boolean
   deps?: BackgroundMediaDeps
 }
 
-const VIDEO_LOAD_TIMEOUT_MS: number = 15_000
-const VIDEO_SEEK_EPSILON_SEC: number = 0.004
-const FRAME_TIMESTAMP_EPSILON_SEC: number = 1e-4
+export const VIDEO_LOAD_TIMEOUT_MS: number = 15_000
 
 export function createBackgroundMediaController({
   app,
   layer,
   offlineMode,
   initialPaused = false,
+  isPaused,
   deps
 }: CreateBackgroundMediaControllerOptions): BackgroundMediaController {
   const loadImageTexture: (url: string) => Promise<Texture> =
     deps?.loadImageTexture ?? loadProjectTexture
   const createRealtimeVideo: (url: string, signal: AbortSignal) => Promise<RealtimeVideoHandle> =
     deps?.createRealtimeVideo ?? createRealtimeVideoHandle
-  const createOfflineVideo: (url: string, signal: AbortSignal) => Promise<OfflineVideoFrameReader> =
-    deps?.createOfflineVideo ?? createOfflineVideoFrameReader
+  const createOfflineVideo:
+    | ((url: string, signal: AbortSignal) => Promise<OfflineVideoFrameReader>)
+    | undefined = deps?.createOfflineVideo
   const createSprite: (texture: Texture) => BackgroundSpriteLike =
     deps?.createSprite ??
     ((texture: Texture): BackgroundSpriteLike => {
@@ -127,6 +126,13 @@ export function createBackgroundMediaController({
   let loadToken: number = 0
   let activeLoadController: AbortController | null = null
   let pendingLoad: Promise<void> | null = null
+
+  const readCurrentPaused = (): boolean => {
+    if (isPaused) {
+      paused = isPaused()
+    }
+    return paused
+  }
 
   const abortActiveLoad = (): void => {
     activeLoadController?.abort()
@@ -150,7 +156,7 @@ export function createBackgroundMediaController({
           sprite.visible = true
           layoutBackgroundSprite(sprite, active.texture, app)
         }
-        applyRealtimePlaybackState(active.handle, paused)
+        applyRealtimePlaybackState(active.handle, readCurrentPaused())
         return Promise.resolve()
       }
 
@@ -194,7 +200,7 @@ export function createBackgroundMediaController({
           layoutBackgroundSprite(sprite, next.texture, app)
 
           if (next.kind === 'realtime-video') {
-            applyRealtimePlaybackState(next.handle, paused)
+            applyRealtimePlaybackState(next.handle, readCurrentPaused())
           }
 
           if (previous) {
@@ -324,11 +330,19 @@ async function createOfflineVideoBackground(
   key: string,
   url: string,
   signal: AbortSignal,
-  createOfflineVideo: (url: string, signal: AbortSignal) => Promise<OfflineVideoFrameReader>
+  createOfflineVideo:
+    | ((url: string, signal: AbortSignal) => Promise<OfflineVideoFrameReader>)
+    | undefined
 ): Promise<ActiveBackground> {
+  if (!createOfflineVideo) {
+    throw new StoryBackgroundVideoLoadError(
+      url,
+      'No offline video background decoder was configured'
+    )
+  }
   const reader: OfflineVideoFrameReader = await createOfflineVideo(url, signal)
   try {
-    await reader.renderAt(0)
+    await reader.renderAt(0, signal)
   } catch (error: unknown) {
     void reader.destroy()
     throw error
@@ -434,7 +448,7 @@ async function createRealtimeVideoHandle(
   }
 }
 
-async function loadHtmlVideoWithFallback(
+export async function loadHtmlVideoWithFallback(
   url: string,
   signal: AbortSignal
 ): Promise<{ video: HTMLVideoElement; objectUrl: string | null }> {
@@ -585,7 +599,7 @@ function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function cleanupHtmlVideo(video: HTMLVideoElement, objectUrl: string | null): void {
+export function cleanupHtmlVideo(video: HTMLVideoElement, objectUrl: string | null): void {
   try {
     video.pause()
     video.removeAttribute('src')
@@ -602,308 +616,6 @@ function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) {
     throw new DOMException('Background video load aborted', 'AbortError')
   }
-}
-
-async function createOfflineVideoFrameReader(
-  url: string,
-  signal: AbortSignal
-): Promise<OfflineVideoFrameReader> {
-  throwIfAborted(signal)
-  try {
-    return await createMediabunnyFrameReader(url, signal)
-  } catch (error: unknown) {
-    if (signal.aborted) {
-      throw error
-    }
-    logger.warn('export.video_background_mediabunny_fallback', {
-      url,
-      error: describeError(error)
-    })
-    return await createHtmlVideoSeekFrameReader(url, signal)
-  }
-}
-
-async function openMediabunnyInputWithSource(source: Source): Promise<Input> {
-  const input: Input = new Input({
-    formats: ALL_FORMATS,
-    source
-  })
-  try {
-    const track: InputVideoTrack | null = await input.getPrimaryVideoTrack()
-    if (!track) {
-      input.dispose()
-      throw new Error('Video file has no video track')
-    }
-    return input
-  } catch (error: unknown) {
-    input.dispose()
-    throw error
-  }
-}
-
-async function openMediabunnyInput(url: string, signal: AbortSignal): Promise<Input> {
-  throwIfAborted(signal)
-  try {
-    return await openMediabunnyInputWithSource(new UrlSource(url))
-  } catch (primaryError: unknown) {
-    if (signal.aborted || !isMssProtocolUrl(url)) {
-      throw primaryError
-    }
-    const fetched: FetchedProjectAssetBlob = await fetchProjectAssetBlob(url, { signal })
-    throwIfAborted(signal)
-    return await openMediabunnyInputWithSource(new BlobSource(fetched.blob))
-  }
-}
-
-async function createMediabunnyFrameReader(
-  url: string,
-  signal: AbortSignal
-): Promise<OfflineVideoFrameReader> {
-  const input: Input = await openMediabunnyInput(url, signal)
-  try {
-    const videoTrack: InputVideoTrack | null = await input.getPrimaryVideoTrack()
-    if (!videoTrack) {
-      throw new Error('Video file has no video track')
-    }
-    const decodable: boolean = await videoTrack.canDecode()
-    if (!decodable) {
-      throw new Error('Video codec is not decodable via WebCodecs')
-    }
-    throwIfAborted(signal)
-
-    const firstTimestamp: number = await videoTrack.getFirstTimestamp()
-    const totalDuration: number = await videoTrack.computeDuration()
-    const loopDuration: number = Math.max(0, totalDuration - firstTimestamp)
-    const width: number = Math.max(1, videoTrack.displayWidth)
-    const height: number = Math.max(1, videoTrack.displayHeight)
-
-    const outputCanvas: HTMLCanvasElement = document.createElement('canvas')
-    outputCanvas.width = width
-    outputCanvas.height = height
-    const ctx: CanvasRenderingContext2D | null = outputCanvas.getContext('2d')
-    if (!ctx) {
-      throw new Error('Failed to create 2D canvas context for offline video background')
-    }
-
-    const source: CanvasSource = new CanvasSource({
-      resource: outputCanvas,
-      label: url
-    })
-    const texture: Texture = new Texture({ source, label: url })
-    const sink: CanvasSink = new CanvasSink(videoTrack, { poolSize: 4, alpha: true })
-
-    let iterator: AsyncGenerator<WrappedCanvas, void, unknown> | null = null
-    let currentFrame: WrappedCanvas | null = null
-    let peekFrame: WrappedCanvas | null = null
-    let lastDrawnTimestamp: number | null = null
-    let readerDestroyed: boolean = false
-
-    const closeIterator = async (
-      target: AsyncGenerator<WrappedCanvas, void, unknown> | null = iterator
-    ): Promise<void> => {
-      if (target === iterator) {
-        iterator = null
-        currentFrame = null
-        peekFrame = null
-      }
-      if (target) {
-        try {
-          await target.return()
-        } catch {
-          // Ignore teardown errors from an already-closed generator.
-        }
-      }
-    }
-
-    const openIteratorFromStart = async (): Promise<void> => {
-      await closeIterator()
-      if (readerDestroyed) return
-
-      const nextIterator: AsyncGenerator<WrappedCanvas, void, unknown> =
-        sink.canvases(firstTimestamp)
-      iterator = nextIterator
-      const firstResult: IteratorResult<WrappedCanvas, void> = await nextIterator.next()
-      if (readerDestroyed || iterator !== nextIterator) {
-        await closeIterator(nextIterator)
-        return
-      }
-      if (!firstResult.done) {
-        currentFrame = firstResult.value
-        const secondResult: IteratorResult<WrappedCanvas, void> = await nextIterator.next()
-        if (readerDestroyed || iterator !== nextIterator) {
-          await closeIterator(nextIterator)
-          return
-        }
-        peekFrame = secondResult.done ? null : secondResult.value
-      }
-    }
-
-    const drawFrame = (frame: WrappedCanvas): void => {
-      if (readerDestroyed || source.destroyed) return
-      if (lastDrawnTimestamp === frame.timestamp) return
-      ctx.clearRect(0, 0, width, height)
-      ctx.drawImage(frame.canvas, 0, 0, width, height)
-      source.update()
-      lastDrawnTimestamp = frame.timestamp
-    }
-
-    return {
-      texture,
-      async renderAt(elapsedSec: number, renderSignal?: AbortSignal): Promise<void> {
-        if (readerDestroyed) return
-        throwIfExportAborted(renderSignal)
-        const targetSec: number =
-          loopDuration > 0
-            ? firstTimestamp + (((elapsedSec % loopDuration) + loopDuration) % loopDuration)
-            : firstTimestamp
-
-        if (
-          !iterator ||
-          !currentFrame ||
-          targetSec + FRAME_TIMESTAMP_EPSILON_SEC < currentFrame.timestamp
-        ) {
-          await awaitWithAbort(openIteratorFromStart(), renderSignal)
-        }
-        if (readerDestroyed) return
-        throwIfExportAborted(renderSignal)
-
-        while (
-          !readerDestroyed &&
-          iterator &&
-          peekFrame &&
-          peekFrame.timestamp <= targetSec + FRAME_TIMESTAMP_EPSILON_SEC
-        ) {
-          const activeIterator: AsyncGenerator<WrappedCanvas, void, unknown> = iterator
-          currentFrame = peekFrame
-          const nextResult: IteratorResult<WrappedCanvas, void> = await awaitWithAbort(
-            activeIterator.next(),
-            renderSignal
-          )
-          if (readerDestroyed || iterator !== activeIterator) {
-            return
-          }
-          peekFrame = nextResult.done ? null : nextResult.value
-        }
-
-        if (!readerDestroyed && currentFrame) {
-          drawFrame(currentFrame)
-        }
-      },
-      async destroy(): Promise<void> {
-        if (readerDestroyed) return
-        readerDestroyed = true
-        await closeIterator()
-        if (!texture.destroyed) {
-          texture.destroy(true)
-        }
-        input.dispose()
-      }
-    }
-  } catch (error: unknown) {
-    input.dispose()
-    throw error
-  }
-}
-
-async function createHtmlVideoSeekFrameReader(
-  url: string,
-  signal: AbortSignal
-): Promise<OfflineVideoFrameReader> {
-  const loaded: { video: HTMLVideoElement; objectUrl: string | null } =
-    await loadHtmlVideoWithFallback(url, signal)
-  const video: HTMLVideoElement = loaded.video
-  const objectUrl: string | null = loaded.objectUrl
-  video.pause()
-
-  const width: number = Math.max(1, video.videoWidth)
-  const height: number = Math.max(1, video.videoHeight)
-  const outputCanvas: HTMLCanvasElement = document.createElement('canvas')
-  outputCanvas.width = width
-  outputCanvas.height = height
-  const ctx: CanvasRenderingContext2D | null = outputCanvas.getContext('2d')
-  if (!ctx) {
-    cleanupHtmlVideo(video, objectUrl)
-    throw new Error('Failed to create 2D canvas context for HTML video fallback')
-  }
-
-  const source: CanvasSource = new CanvasSource({
-    resource: outputCanvas,
-    label: url
-  })
-  const texture: Texture = new Texture({ source, label: url })
-  const duration: number =
-    Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
-  let readerDestroyed: boolean = false
-  let hasDrawnFrame: boolean = false
-
-  return {
-    texture,
-    async renderAt(elapsedSec: number, renderSignal?: AbortSignal): Promise<void> {
-      if (readerDestroyed) return
-      throwIfExportAborted(renderSignal)
-      const targetSec: number = duration > 0 ? ((elapsedSec % duration) + duration) % duration : 0
-
-      if (!hasDrawnFrame || Math.abs(video.currentTime - targetSec) > VIDEO_SEEK_EPSILON_SEC) {
-        await seekHtmlVideo(video, targetSec, renderSignal)
-      }
-      if (readerDestroyed || source.destroyed) return
-      throwIfExportAborted(renderSignal)
-
-      ctx.clearRect(0, 0, width, height)
-      ctx.drawImage(video, 0, 0, width, height)
-      source.update()
-      hasDrawnFrame = true
-    },
-    async destroy(): Promise<void> {
-      if (readerDestroyed) return
-      readerDestroyed = true
-      if (!texture.destroyed) {
-        texture.destroy(true)
-      }
-      cleanupHtmlVideo(video, objectUrl)
-    }
-  }
-}
-
-function seekHtmlVideo(
-  video: HTMLVideoElement,
-  targetSec: number,
-  signal?: AbortSignal
-): Promise<void> {
-  throwIfExportAborted(signal)
-  if (Math.abs(video.currentTime - targetSec) <= VIDEO_SEEK_EPSILON_SEC && video.readyState >= 2) {
-    return Promise.resolve()
-  }
-
-  return new Promise<void>((resolve: () => void, reject: (reason?: unknown) => void): void => {
-    const cleanup = (): void => {
-      signal?.removeEventListener('abort', handleSignalAbort)
-      video.removeEventListener('seeked', handleSeeked)
-      video.removeEventListener('error', handleError)
-      video.removeEventListener('abort', handleAbort)
-    }
-    const handleSeeked = (): void => {
-      cleanup()
-      resolve()
-    }
-    const handleError = (): void => {
-      cleanup()
-      reject(new Error(`Failed to seek background video to ${targetSec}s`))
-    }
-    const handleAbort = (): void => {
-      cleanup()
-      reject(new DOMException('Background video seek aborted', 'AbortError'))
-    }
-    const handleSignalAbort = (): void => {
-      cleanup()
-      reject(new StoryAbortError('Video export cancelled'))
-    }
-    signal?.addEventListener('abort', handleSignalAbort, { once: true })
-    video.addEventListener('seeked', handleSeeked, { once: true })
-    video.addEventListener('error', handleError, { once: true })
-    video.addEventListener('abort', handleAbort, { once: true })
-    video.currentTime = targetSec
-  })
 }
 
 function throwIfExportAborted(signal?: AbortSignal): void {

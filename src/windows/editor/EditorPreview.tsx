@@ -18,6 +18,7 @@ import {
   destroyStoryRuntime,
   preloadStoryEffects,
   preloadStoryModels,
+  StoryBackgroundVideoLoadError,
   StoryDispatcher,
   StoryEffectPreloadError,
   StoryModelPreloadError,
@@ -29,7 +30,6 @@ import {
   type StoryModelInstance,
   type StoryRuntime
 } from '@/story'
-import { StoryBackgroundVideoLoadError } from '@/story/backgroundMedia'
 import type { EditorStory } from './editorDocument'
 import { resolveRenderPrecision } from './resolveRenderPrecision'
 import { useTranslation } from 'react-i18next'

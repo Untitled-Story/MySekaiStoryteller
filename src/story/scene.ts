@@ -37,7 +37,11 @@ import {
 } from './schema'
 import { playSekaiSound, type SekaiLive2DModel } from '@/lib/live2d'
 import { StaticModelSprite } from '@/lib/staticModel'
-import { createBackgroundMediaController, type BackgroundMediaController } from './backgroundMedia'
+import {
+  createBackgroundMediaController,
+  type BackgroundMediaController,
+  type OfflineVideoFrameReader
+} from './backgroundMedia'
 import type { StoryPlaybackClock } from './playbackClock'
 import {
   createBuiltinVisualEffectRegistry,
@@ -72,6 +76,7 @@ export type CreateStorySceneOptions = {
   visualEffects?: StoryVisualEffectRegistry
   fontFamily?: string
   offlineMode?: boolean
+  createOfflineVideo?: (url: string, signal: AbortSignal) => Promise<OfflineVideoFrameReader>
   random?: () => number
   speakModel?: StorySpeakHandler
   /** Floats static portraits up and down. */
@@ -241,6 +246,7 @@ export function createStoryScene({
   visualEffects = createBuiltinVisualEffectRegistry(),
   fontFamily = DEFAULT_PLAYBACK_FONT_FAMILY,
   offlineMode = false,
+  createOfflineVideo,
   random,
   speakModel,
   idleFloat = false,
@@ -271,7 +277,9 @@ export function createStoryScene({
     app,
     layer: layers.background,
     offlineMode,
-    initialPaused: clock.isPaused
+    initialPaused: clock.isPaused,
+    isPaused: (): boolean => clock.isPaused,
+    deps: createOfflineVideo ? { createOfflineVideo } : undefined
   })
   disposers.add(clock.onPauseChange((paused: boolean): void => backgroundMedia.setPaused(paused)))
   disposers.add((): void => backgroundMedia.destroy())
