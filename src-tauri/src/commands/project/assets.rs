@@ -13,7 +13,7 @@ use super::{
 use crate::commands::project::model_registry::{get_model_registry, is_image_entry_name};
 use crate::commands::project::msfx::validate_msfx_file;
 
-const BACKGROUND_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
+const BACKGROUND_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "mp4", "webm"];
 const VOICE_EXTENSIONS: &[&str] = &["ogg", "mp3", "wav", "m4a"];
 const EFFECT_EXTENSIONS: &[&str] = &["msfx"];
 
@@ -713,7 +713,13 @@ fn detect_asset_extension(path: &Path) -> Result<String, String> {
         return Ok("mp3".into());
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
-        return Ok("m4a".into());
+        if matches!(&bytes[8..12], b"M4A " | b"M4B ") {
+            return Ok("m4a".into());
+        }
+        return Ok("mp4".into());
+    }
+    if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return Ok("webm".into());
     }
     if bytes.starts_with(b"PK\x03\x04") {
         return Ok("msfx".into());
@@ -801,7 +807,8 @@ fn snippet_references_asset(snippet: &Value, kind: ProjectAssetKind, key: &str) 
 
     match kind {
         ProjectAssetKind::Backgrounds => {
-            snippet_type == "ChangeBackgroundImage" && field_matches("background")
+            matches!(snippet_type, "ChangeBackground" | "ChangeBackgroundImage")
+                && field_matches("background")
         }
         ProjectAssetKind::Voices => snippet_type == "Talk" && field_matches("voice"),
         ProjectAssetKind::Effects => snippet_type == "ApplyEffect" && effect_asset_matches(),
@@ -859,7 +866,12 @@ fn rewrite_asset_references_in_list(
                 }
             }
             let field = match kind {
-                ProjectAssetKind::Backgrounds if snippet_type == "ChangeBackgroundImage" => {
+                ProjectAssetKind::Backgrounds
+                    if matches!(
+                        snippet_type.as_str(),
+                        "ChangeBackground" | "ChangeBackgroundImage"
+                    ) =>
+                {
                     Some("background")
                 }
                 ProjectAssetKind::Voices if snippet_type == "Talk" => Some("voice"),
@@ -1014,6 +1026,8 @@ mod tests {
             ("wav", b"RIFF\x04\0\0\0WAVE", "wav"),
             ("mp3", b"ID3\x04\0\0\0", "mp3"),
             ("m4a", b"\0\0\0\x18ftypM4A ", "m4a"),
+            ("mp4", b"\0\0\0\x18ftypisom", "mp4"),
+            ("webm", b"\x1a\x45\xdf\xa3\x93B\x82\x88webm", "webm"),
             ("msfx", b"PK\x03\x04", "msfx"),
         ];
 
@@ -1162,6 +1176,11 @@ mod tests {
                     "data": { "speaker": "A", "content": "B", "model": "miku", "voice": "miku" }
                 },
                 {
+                    "type": "ChangeBackground",
+                    "delay": 0,
+                    "data": { "background": "miku" }
+                },
+                {
                     "type": "ChangeBackgroundImage",
                     "delay": 0,
                     "data": { "background": "miku" }
@@ -1182,11 +1201,20 @@ mod tests {
         let model_references = find_asset_references(&story, ProjectAssetKind::Models, "miku");
         assert_eq!(model_references.len(), 2);
 
+        let background_references =
+            find_asset_references(&story, ProjectAssetKind::Backgrounds, "miku");
+        assert_eq!(background_references.len(), 2);
+
         rewrite_asset_references(&mut story, ProjectAssetKind::Models, "miku", "miku-2");
 
         assert_eq!(story["snippets"][0]["data"]["model"], "miku-2");
         assert_eq!(story["snippets"][0]["data"]["voice"], "miku");
         assert_eq!(story["snippets"][1]["data"]["background"], "miku");
-        assert_eq!(story["snippets"][2]["data"]["target"]["model"], "miku-2");
+        assert_eq!(story["snippets"][2]["data"]["background"], "miku");
+        assert_eq!(story["snippets"][3]["data"]["target"]["model"], "miku-2");
+
+        rewrite_asset_references(&mut story, ProjectAssetKind::Backgrounds, "miku", "stage-1");
+        assert_eq!(story["snippets"][1]["data"]["background"], "stage-1");
+        assert_eq!(story["snippets"][2]["data"]["background"], "stage-1");
     }
 }

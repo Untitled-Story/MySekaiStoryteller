@@ -62,7 +62,12 @@ import {
   type RegisteredSnippetTemplate
 } from '@/extensions'
 import { isMobileRuntime } from '@/lib/platform'
-import { inspectBackgroundImageMetrics, type BackgroundImageMetrics } from '@/lib/projectAssetMedia'
+import {
+  BACKGROUND_FILE_EXTENSIONS,
+  inspectBackgroundImageMetrics,
+  isVideoBackgroundPath,
+  type BackgroundImageMetrics
+} from '@/lib/projectAssetMedia'
 import { projectAssetUrl } from '@/lib/projectAssetUrl'
 import { describeError as describeLogError, logger } from '@/lib/logger'
 import { formatFileSize } from '@/components/videoExport/helpers'
@@ -1153,7 +1158,7 @@ export default function App({
   async function importAsset(kind: Exclude<ProjectAssetKind, 'models'>): Promise<void> {
     if (!loadedProject) return
     const extensions: readonly string[] = {
-      backgrounds: ['png', 'jpg', 'jpeg', 'webp'],
+      backgrounds: BACKGROUND_FILE_EXTENSIONS,
       voices: ['ogg', 'mp3', 'wav', 'm4a'],
       effects: ['msfx']
     }[kind]
@@ -1182,7 +1187,7 @@ export default function App({
           importedBackgroundPath = result.assets.backgrounds[result.key]?.path ?? null
         }
       })
-      if (importedBackgroundPath) {
+      if (importedBackgroundPath && !isVideoBackgroundPath(importedBackgroundPath)) {
         void warnIfBackgroundLarge(loadedProject.previewInput.projectPath, importedBackgroundPath)
       }
     } catch (error: unknown) {

@@ -151,8 +151,8 @@ export const ChangeLayoutModeSnippetSchema = SnippetBaseSchema.extend({
   })
 })
 
-export const ChangeBackgroundImageSnippetSchema = SnippetBaseSchema.extend({
-  type: z.literal('ChangeBackgroundImage'),
+export const ChangeBackgroundSnippetSchema = SnippetBaseSchema.extend({
+  type: z.literal('ChangeBackground'),
   data: z.object({
     background: AssetKeySchema
   })
@@ -282,7 +282,7 @@ export const ExtensionSnippetSchema = SnippetBaseSchema.extend({
 
 export const LeafSnippetSchemas = [
   ChangeLayoutModeSnippetSchema,
-  ChangeBackgroundImageSnippetSchema,
+  ChangeBackgroundSnippetSchema,
   LayoutAppearSnippetSchema,
   LayoutClearSnippetSchema,
   TalkSnippetSchema,
@@ -298,7 +298,30 @@ export const LeafSnippetSchemas = [
   ExtensionSnippetSchema
 ] as const
 
-export const LeafSnippetSchema = z.discriminatedUnion('type', LeafSnippetSchemas)
+const LeafSnippetUnionSchema = z.discriminatedUnion('type', LeafSnippetSchemas)
+
+/**
+ * Normalizes legacy snippet types idempotently (e.g. `ChangeBackgroundImage` -> `ChangeBackground`)
+ * before discriminated-union validation so older stories load cleanly and re-parsing is a no-op.
+ */
+function normalizeLegacySnippetInput(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return value
+  }
+  const record: Record<string, unknown> = value as Record<string, unknown>
+  if (record.type === 'ChangeBackgroundImage') {
+    return { ...record, type: 'ChangeBackground' }
+  }
+  return value
+}
+
+export const LeafSnippetSchema: z.ZodType<
+  z.output<typeof LeafSnippetUnionSchema>,
+  z.input<typeof LeafSnippetUnionSchema>
+> = z.preprocess(normalizeLegacySnippetInput, LeafSnippetUnionSchema) as unknown as z.ZodType<
+  z.output<typeof LeafSnippetUnionSchema>,
+  z.input<typeof LeafSnippetUnionSchema>
+>
 
 export type LayoutModeData = z.output<typeof LayoutModeSchema>
 export type SideData = z.output<typeof SideSchema>
@@ -342,7 +365,10 @@ export const SnippetSchema: z.ZodType<SnippetData, SnippetInput> = z.lazy(() => 
     snippets: z.array(SnippetSchema).default([])
   })
 
-  return z.discriminatedUnion('type', [...LeafSnippetSchemas, ParallelSnippetSchema])
+  return z.preprocess(
+    normalizeLegacySnippetInput,
+    z.discriminatedUnion('type', [...LeafSnippetSchemas, ParallelSnippetSchema])
+  ) as unknown as z.ZodType<SnippetData, SnippetInput>
 })
 
 export const StorySchema = z.object({

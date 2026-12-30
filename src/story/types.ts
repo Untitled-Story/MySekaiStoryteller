@@ -151,6 +151,7 @@ export type StorySceneApi = {
   waitForPendingActions(): Promise<void>
   stepVisualEffects(deltaMs: number): void
   waitForVisualEffectsReady(): Promise<void> | void
+  syncBackgroundFrame(): Promise<void>
   setLayoutMode(mode: LayoutModeData): Promise<void>
   setBackground(backgroundKey: string): Promise<void>
   showModel(options: StoryModelAppearOptions): Promise<void>

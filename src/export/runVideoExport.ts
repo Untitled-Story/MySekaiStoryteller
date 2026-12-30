@@ -19,6 +19,7 @@ import { destroyPixiApp } from '@/lib/destroyPixiApp'
 import { logger } from '@/lib/logger'
 import { isMobileRuntime } from '@/lib/platform'
 import { ensureSekaiLive2DReady } from '@/lib/live2d'
+import { isVideoBackgroundPath } from '@/lib/projectAssetMedia'
 import { loadProjectTexture } from '@/lib/projectImageLoader'
 import { suspendInteractivePixiTickers } from '@/lib/pixiTickerControl'
 import type { SnippetData, StoryData } from '@/story/schema'
@@ -387,6 +388,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
 
     await settleDispatcher(hasPendingTimeTasks, isFinished, yieldScheduler, signal)
     await scene.waitForVisualEffectsReady()
+    await scene.syncBackgroundFrame()
     stepAttachedModels(attachedModels, 0)
 
     if (storyError) throw storyError
@@ -396,6 +398,7 @@ export async function runVideoExport(params: RunVideoExportParams): Promise<Vide
       throwIfAborted(signal)
       if (storyError) throw storyError
 
+      await scene.syncBackgroundFrame()
       if (renderOptions) {
         app.renderer.render(renderOptions)
       } else {
@@ -757,7 +760,7 @@ async function preloadReferencedBackgrounds(
     for (const snippet of snippets) {
       if (snippet.type === 'Parallel') {
         walk(snippet.snippets)
-      } else if (snippet.type === 'ChangeBackgroundImage') {
+      } else if (snippet.type === 'ChangeBackground') {
         bgKeys.add(snippet.data.background)
       }
     }
@@ -768,6 +771,7 @@ async function preloadReferencedBackgrounds(
     [...bgKeys].map(async (key: string): Promise<void> => {
       if (!assets.backgrounds[key]) return
       const resolved = resolveBackgroundUrl(projectPath, assets, key)
+      if (isVideoBackgroundPath(resolved.url)) return
       await loadProjectTexture(resolved.url)
     })
   )

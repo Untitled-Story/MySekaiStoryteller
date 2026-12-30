@@ -5,6 +5,7 @@ import {
   inspectBackgroundImageMetrics,
   isLargeBackgroundMetrics,
   isMssProtocolUrl,
+  isVideoBackgroundPath,
   LARGE_BACKGROUND_WARN_BYTES,
   LARGE_BACKGROUND_WARN_DIMENSION,
   parseImageDimensionsFromHeader,
@@ -445,4 +446,28 @@ test('isLargeBackgroundMetrics enforces byte size and dimension thresholds', ():
     true
   )
   assert.equal(isLargeBackgroundMetrics(null, null), false)
+})
+
+test('isVideoBackgroundPath recognizes mp4 and webm paths and URLs', (): void => {
+  assert.equal(isVideoBackgroundPath('assets/backgrounds/stage.mp4'), true)
+  assert.equal(isVideoBackgroundPath('assets/backgrounds/stage.WEBM'), true)
+  assert.equal(isVideoBackgroundPath('mss://localhost/project/assets/backgrounds/bg.mp4?v=1'), true)
+  assert.equal(isVideoBackgroundPath('http://mss.localhost/D%3A/bg.webm#t=0'), true)
+  assert.equal(isVideoBackgroundPath('assets/backgrounds/stage.png'), false)
+  assert.equal(isVideoBackgroundPath('assets/backgrounds/stage.webp'), false)
+  assert.equal(isVideoBackgroundPath(''), false)
+})
+
+test('inspectBackgroundImageMetrics skips probing video backgrounds', async (): Promise<void> => {
+  let called: boolean = false
+  const spyFetch: FetchLike = async (): Promise<Response> => {
+    called = true
+    return new Response(null, { status: 200 })
+  }
+  const metrics: BackgroundImageMetrics | null = await inspectBackgroundImageMetrics(
+    'mss://localhost/project/assets/backgrounds/loop.mp4',
+    { fetchImpl: spyFetch }
+  )
+  assert.equal(metrics, null)
+  assert.equal(called, false)
 })

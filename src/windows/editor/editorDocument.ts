@@ -648,7 +648,7 @@ function visitNodes(nodes: readonly EditorNode[], visit: (node: EditorNode) => v
 
 function nodeReferencesAsset(node: EditorNode, assetKind: StoryAssetKind, key: string): boolean {
   if (assetKind === 'backgrounds') {
-    return node.type === 'ChangeBackgroundImage' && node.data.background === key
+    return node.type === 'ChangeBackground' && node.data.background === key
   }
 
   if (assetKind === 'voices') {
@@ -703,7 +703,7 @@ function renameNodeAssetReference(
   oldKey: string,
   newKey: string
 ): EditorNode {
-  if (assetKind === 'backgrounds' && node.type === 'ChangeBackgroundImage') {
+  if (assetKind === 'backgrounds' && node.type === 'ChangeBackground') {
     return node.data.background === oldKey
       ? { ...node, data: { ...node.data, background: newKey } }
       : node

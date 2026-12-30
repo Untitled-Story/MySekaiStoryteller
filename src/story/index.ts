@@ -3,7 +3,7 @@ export {
   AssetKeySchema,
   ApplyEffectSnippetSchema,
   BlurEffectSchema,
-  ChangeBackgroundImageSnippetSchema,
+  ChangeBackgroundSnippetSchema,
   ChangeLayoutModeSnippetSchema,
   CurveSchema,
   Curves,

@@ -578,6 +578,7 @@ export const en: LocaleShape = {
     anchor: 'Anchor',
     projectPath: 'Project path',
     failedToLoadImage: 'Failed to load image',
+    failedToLoadVideo: 'Failed to load video',
     backToStagePreview: 'Back to stage preview',
     modelPreviewLoading: 'Loading model',
     modelPreviewFailed: 'Failed to load model',
@@ -700,7 +701,7 @@ export const en: LocaleShape = {
   },
   snippetDescriptions: {
     ChangeLayoutMode: 'Switch the character layout',
-    ChangeBackgroundImage: 'Change the current background image',
+    ChangeBackground: 'Change the current background',
     Parallel: 'Start a group of child snippets simultaneously',
     LayoutAppear: 'Show a model at a chosen position and play its initial motion',
     LayoutClear: 'Hide a model',
@@ -718,7 +719,7 @@ export const en: LocaleShape = {
   },
   snippetFields: {
     layoutMode: 'Layout',
-    backgroundImage: 'Background image',
+    background: 'Background',
     model: 'Model',
     speaker: 'Speaker',
     text: 'Text',

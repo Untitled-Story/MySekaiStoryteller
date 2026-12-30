@@ -19,7 +19,7 @@ const CATEGORY_KEYS: Record<BuiltinSnippetDefinition['category'], string> = {
 
 const FIELD_KEYS: Readonly<Record<string, string>> = {
   布局模式: 'layoutMode',
-  背景图像: 'backgroundImage',
+  背景: 'background',
   模型: 'model',
   说话人: 'speaker',
   文本: 'text',
@@ -107,7 +107,7 @@ export function localizeSnippetSummary(snippet: SnippetData): string {
       return i18n.t(
         `snippetOptions.${snippet.data.mode === 'Three' ? 'threePersonLayout' : 'normalLayout'}`
       )
-    case 'ChangeBackgroundImage':
+    case 'ChangeBackground':
       return snippet.data.background || i18n.t('editor.noBackgroundSelected')
     case 'Parallel':
       return i18n.t('editor.parallelSnippetCount', { count: snippet.snippets.length })

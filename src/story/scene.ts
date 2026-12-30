@@ -36,8 +36,8 @@ import {
   type PositionData
 } from './schema'
 import { playSekaiSound, type SekaiLive2DModel } from '@/lib/live2d'
-import { loadProjectTexture } from '@/lib/projectImageLoader'
 import { StaticModelSprite } from '@/lib/staticModel'
+import { createBackgroundMediaController, type BackgroundMediaController } from './backgroundMedia'
 import type { StoryPlaybackClock } from './playbackClock'
 import {
   createBuiltinVisualEffectRegistry,
@@ -267,7 +267,14 @@ export function createStoryScene({
   const customLayers = new Map<string, Container>()
   const disposers = new Set<StoryDisposeCallback>()
   const pendingActions = new Set<Promise<void>>()
-  let backgroundSprite: Sprite | null = null
+  const backgroundMedia: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: layers.background,
+    offlineMode,
+    initialPaused: clock.isPaused
+  })
+  disposers.add(clock.onPauseChange((paused: boolean): void => backgroundMedia.setPaused(paused)))
+  disposers.add((): void => backgroundMedia.destroy())
   let dialogueUiPromise: Promise<DialogueUiState> | null = null
   let dialogueUi: DialogueUiState | null = null
   let fadeOverlay: Graphics | null = null
@@ -362,9 +369,13 @@ export function createStoryScene({
     stepVisualEffects(deltaMs: number): void {
       visualEffectManager.stepMs(deltaMs)
       advanceIdleFloat(deltaMs)
+      backgroundMedia.advanceOfflineTime(deltaMs)
     },
     waitForVisualEffectsReady(): Promise<void> | void {
       return visualEffectManager.waitUntilReady()
+    },
+    syncBackgroundFrame(): Promise<void> {
+      return backgroundMedia.syncOfflineFrame()
     },
     async restoreState(state: StorySceneState): Promise<void> {
       dialogueEpoch += 1
@@ -383,7 +394,7 @@ export function createStoryScene({
             instance.model.removeFromParent()
           }
           positionedModelKeys.clear()
-          if (backgroundSprite) backgroundSprite.visible = false
+          backgroundMedia.hide()
           if (dialogueUi || dialogueUiPromise) {
             await this.hideDialogue()
             resetTelopUi(await getDialogueUi(), alphaFilterResolution)
@@ -397,8 +408,8 @@ export function createStoryScene({
 
         if (state.backgroundKey !== previousState.backgroundKey && state.backgroundKey) {
           await this.setBackground(state.backgroundKey)
-        } else if (!state.backgroundKey && previousState.backgroundKey && backgroundSprite) {
-          backgroundSprite.visible = false
+        } else if (!state.backgroundKey && previousState.backgroundKey) {
+          backgroundMedia.hide()
         }
 
         const modelKeys: Set<string> = new Set([
@@ -518,17 +529,7 @@ export function createStoryScene({
     },
     async setBackground(backgroundKey: string): Promise<void> {
       const resolved: ResolvedAsset<BackgroundAsset> = resolveBackgroundUrl(backgroundKey)
-      const texture: Texture = await loadProjectTexture(resolved.url)
-
-      if (!backgroundSprite) {
-        backgroundSprite = new Sprite({ texture })
-        backgroundSprite.anchor.set(0.5)
-        layers.background.addChild(backgroundSprite)
-      }
-
-      backgroundSprite.texture = texture
-      backgroundSprite.visible = true
-      layoutBackgroundSprite(backgroundSprite, texture, app)
+      await backgroundMedia.setBackground(backgroundKey, resolved.url)
     },
     async showModel(options: StoryModelAppearOptions): Promise<void> {
       const { model } = attachModel(options.modelKey)
@@ -895,9 +896,7 @@ export function createStoryScene({
     const [nextWidth, nextHeight]: [number, number] = nextStageSize
     if (nextWidth <= 0 || nextHeight <= 0) return
 
-    if (backgroundSprite) {
-      layoutBackgroundSprite(backgroundSprite, backgroundSprite.texture, app)
-    }
+    backgroundMedia.relayout()
 
     for (const instance of models.values()) {
       const { model } = instance
@@ -1144,20 +1143,6 @@ function hideModelWithFade(
   return animateLinear((progress: number): void => {
     setAlphaFilterValue(alphaFilter, 1 - progress)
   }, timeMs)
-}
-
-function layoutBackgroundSprite(sprite: Sprite, texture: Texture, app: Application): void {
-  sprite.x = app.screen.width / 2
-  sprite.y = app.screen.height / 2
-  sprite.scale.set(calcBackgroundScale(texture, app))
-}
-
-function calcBackgroundScale(texture: Texture, app: Application): number {
-  if (texture.width / texture.height > app.screen.width / app.screen.height) {
-    return app.screen.height / texture.height
-  }
-
-  return app.screen.width / texture.width
 }
 
 async function createDialogueUi(

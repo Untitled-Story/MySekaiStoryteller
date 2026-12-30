@@ -16,13 +16,11 @@ export const reduceChangeLayoutMode: StorySnippetReducer = (
 ): StorySceneState =>
   snippet.type === 'ChangeLayoutMode' ? { ...state, layoutMode: snippet.data.mode } : state
 
-export const reduceChangeBackgroundImage: StorySnippetReducer = (
+export const reduceChangeBackground: StorySnippetReducer = (
   state: StorySceneState,
   snippet: SnippetData
 ): StorySceneState =>
-  snippet.type === 'ChangeBackgroundImage'
-    ? { ...state, backgroundKey: snippet.data.background }
-    : state
+  snippet.type === 'ChangeBackground' ? { ...state, backgroundKey: snippet.data.background } : state
 
 export const reduceParallel: StorySnippetReducer = (
   state: StorySceneState,

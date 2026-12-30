@@ -51,7 +51,7 @@ function estimateSnippetDurationMs(
 
   switch (snippet.type) {
     case 'ChangeLayoutMode':
-    case 'ChangeBackgroundImage':
+    case 'ChangeBackground':
       return delayMs
     case 'LayoutAppear':
       return delayMs + MODEL_SHOW_TIME_MS

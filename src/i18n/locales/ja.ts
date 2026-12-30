@@ -573,6 +573,7 @@ export const ja: typeof en = {
     anchor: 'アンカー',
     projectPath: 'プロジェクト内パス',
     failedToLoadImage: '画像の読み込みに失敗しました',
+    failedToLoadVideo: '動画の読み込みに失敗しました',
     backToStagePreview: 'ステージプレビューに戻る',
     modelPreviewLoading: 'モデルを読み込み中',
     modelPreviewFailed: 'モデルの読み込みに失敗しました',
@@ -696,7 +697,7 @@ export const ja: typeof en = {
   },
   snippetDescriptions: {
     ChangeLayoutMode: 'キャラクターの配置を切り替えます',
-    ChangeBackgroundImage: '現在の背景画像を変更します',
+    ChangeBackground: '現在の背景を変更します',
     Parallel: '複数の子スニペットを同時に開始します',
     LayoutAppear: '指定位置にモデルを表示して初期モーションを再生します',
     LayoutClear: 'モデルを非表示にします',
@@ -714,7 +715,7 @@ export const ja: typeof en = {
   },
   snippetFields: {
     layoutMode: 'レイアウト',
-    backgroundImage: '背景画像',
+    background: '背景',
     model: 'モデル',
     speaker: '話者',
     text: 'テキスト',

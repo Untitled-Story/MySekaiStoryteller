@@ -17,6 +17,7 @@ export class StoryPlaybackClock {
   private readonly tasks: Set<ClockTask> = new Set()
   private readonly taskScratch: ClockTask[] = []
   private readonly resumeWaiters: Set<() => void> = new Set()
+  private readonly pauseListeners: Set<(paused: boolean) => void> = new Set()
   private readonly tick = (ticker: Ticker): void => {
     this.advance(ticker.elapsedMS)
   }
@@ -45,10 +46,18 @@ export class StoryPlaybackClock {
     return this.tasks.size
   }
 
+  onPauseChange(listener: (paused: boolean) => void): () => void {
+    this.pauseListeners.add(listener)
+    return (): void => {
+      this.pauseListeners.delete(listener)
+    }
+  }
+
   pause(): void {
     if (this.destroyed || this.paused) return
 
     this.paused = true
+    this.emitPauseChange(true)
     if (this.offlineMode) return
 
     pauseSekaiLive2DSounds(this)
@@ -60,6 +69,7 @@ export class StoryPlaybackClock {
     if (this.destroyed || !this.paused) return
 
     this.paused = false
+    this.emitPauseChange(false)
     if (!this.offlineMode) {
       this.app.ticker.start()
       resumeSekaiLive2DSounds(this)
@@ -137,7 +147,11 @@ export class StoryPlaybackClock {
 
   interrupt(): void {
     if (this.destroyed) return
+    const wasPaused: boolean = this.paused
     this.paused = false
+    if (wasPaused) {
+      this.emitPauseChange(false)
+    }
     if (!this.offlineMode) {
       this.app.ticker.start()
       resumeSekaiLive2DSounds(this)
@@ -159,6 +173,7 @@ export class StoryPlaybackClock {
 
     this.interrupt()
     this.destroyed = true
+    this.pauseListeners.clear()
     if (!this.offlineMode) {
       this.app.ticker.remove(this.tick)
     }
@@ -230,6 +245,12 @@ export class StoryPlaybackClock {
       this.tasks.add(task)
       signal?.addEventListener('abort', abort, { once: true })
     })
+  }
+
+  private emitPauseChange(paused: boolean): void {
+    for (const listener of [...this.pauseListeners]) {
+      listener(paused)
+    }
   }
 
   private throwIfUnavailable(signal?: AbortSignal): void {

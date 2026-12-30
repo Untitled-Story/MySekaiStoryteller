@@ -547,6 +547,7 @@ export const zhCN = {
     anchor: '锚点',
     projectPath: '项目内路径',
     failedToLoadImage: '图片加载失败',
+    failedToLoadVideo: '视频加载失败',
     backToStagePreview: '返回画面预览',
     modelPreviewLoading: '正在加载模型',
     modelPreviewFailed: '模型加载失败',
@@ -667,7 +668,7 @@ export const zhCN = {
   },
   snippetDescriptions: {
     ChangeLayoutMode: '切换角色布局方式',
-    ChangeBackgroundImage: '切换当前背景图像',
+    ChangeBackground: '切换当前背景',
     Parallel: '同时启动一组子片段',
     LayoutAppear: '让模型在指定位置出现并播放初始动作',
     LayoutClear: '让模型在当前位置消失',
@@ -685,7 +686,7 @@ export const zhCN = {
   },
   snippetFields: {
     layoutMode: '布局模式',
-    backgroundImage: '背景图像',
+    background: '背景',
     model: '模型',
     speaker: '说话人',
     text: '文本',
