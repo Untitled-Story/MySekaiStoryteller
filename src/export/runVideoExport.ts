@@ -1,6 +1,6 @@
 import { Application, RenderTexture } from 'pixi.js'
 import type { ModelRegistry } from '@/modelRegistry/schema'
-import type { ProjectAssets } from '@/project/assets'
+import type { BackgroundAsset, ProjectAssets } from '@/project/assets'
 import { loadPlaybackFontFamily } from '@/settings/fonts'
 import type { AppSettings } from '@/settings/types'
 import {
@@ -11,6 +11,7 @@ import {
   preloadStoryModels,
   destroyStoryRuntime,
   resolveBackgroundUrl,
+  type ResolvedAsset,
   type StoryEffectLibrary,
   type StoryModelInstance,
   type StoryRuntime
@@ -770,7 +771,11 @@ async function preloadReferencedBackgrounds(
   await Promise.all(
     [...bgKeys].map(async (key: string): Promise<void> => {
       if (!assets.backgrounds[key]) return
-      const resolved = resolveBackgroundUrl(projectPath, assets, key)
+      const resolved: ResolvedAsset<BackgroundAsset> = resolveBackgroundUrl(
+        projectPath,
+        assets,
+        key
+      )
       if (isVideoBackgroundPath(resolved.url)) return
       await loadProjectTexture(resolved.url)
     })

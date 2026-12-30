@@ -147,11 +147,7 @@ export class StoryPlaybackClock {
 
   interrupt(): void {
     if (this.destroyed) return
-    const wasPaused: boolean = this.paused
     this.paused = false
-    if (wasPaused) {
-      this.emitPauseChange(false)
-    }
     if (!this.offlineMode) {
       this.app.ticker.start()
       resumeSekaiLive2DSounds(this)

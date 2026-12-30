@@ -13,9 +13,9 @@ use super::{
 use crate::commands::project::model_registry::{get_model_registry, is_image_entry_name};
 use crate::commands::project::msfx::validate_msfx_file;
 
-const BACKGROUND_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "mp4", "webm"];
-const VOICE_EXTENSIONS: &[&str] = &["ogg", "mp3", "wav", "m4a"];
-const EFFECT_EXTENSIONS: &[&str] = &["msfx"];
+pub(super) const BACKGROUND_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "mp4", "webm"];
+pub(super) const VOICE_EXTENSIONS: &[&str] = &["ogg", "mp3", "wav", "m4a"];
+pub(super) const EFFECT_EXTENSIONS: &[&str] = &["msfx"];
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -116,7 +116,7 @@ pub fn import_project_asset(
     }
 
     let extension = if materialized.copied {
-        detect_asset_extension(&source)?
+        detect_asset_extension(&source, asset_kind)?
     } else {
         file_extension(&source)?
     };
@@ -684,9 +684,9 @@ fn file_extension(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "文件没有扩展名".to_string())
 }
 
-fn detect_asset_extension(path: &Path) -> Result<String, String> {
+fn detect_asset_extension(path: &Path, asset_kind: ProjectAssetKind) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|error| format!("读取资源文件失败: {error}"))?;
-    let mut bytes = [0_u8; 32];
+    let mut bytes = [0_u8; 64];
     let read = file
         .read(&mut bytes)
         .map_err(|error| format!("读取资源文件失败: {error}"))?;
@@ -713,13 +713,36 @@ fn detect_asset_extension(path: &Path) -> Result<String, String> {
         return Ok("mp3".into());
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
-        if matches!(&bytes[8..12], b"M4A " | b"M4B ") {
+        let major_brand = &bytes[8..12];
+        if matches!(major_brand, b"M4A " | b"M4B ") {
             return Ok("m4a".into());
         }
-        return Ok("mp4".into());
+        if matches!(
+            major_brand,
+            b"isom"
+                | b"iso2"
+                | b"iso5"
+                | b"iso6"
+                | b"mp41"
+                | b"mp42"
+                | b"avc1"
+                | b"M4V "
+                | b"dash"
+                | b"mp71"
+        ) {
+            return Ok(if asset_kind == ProjectAssetKind::Voices {
+                "m4a".into()
+            } else {
+                "mp4".into()
+            });
+        }
+        return Err("不支持的 ISO 媒体容器格式".into());
     }
     if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-        return Ok("webm".into());
+        if bytes.windows(4).any(|window| window == b"webm") {
+            return Ok("webm".into());
+        }
+        return Err("仅支持 WebM 容器，不支持其他 Matroska/EBML 文件".into());
     }
     if bytes.starts_with(b"PK\x03\x04") {
         return Ok("msfx".into());
@@ -1018,28 +1041,37 @@ mod tests {
             super::super::unique_write_suffix()
         ));
         fs::create_dir_all(&root).expect("create signature test directory");
-        let cases: &[(&str, &[u8], &str)] = &[
-            ("png", b"\x89PNG\r\n\x1a\n", "png"),
-            ("jpeg", b"\xff\xd8\xff\xe0", "jpg"),
-            ("webp", b"RIFF\x04\0\0\0WEBP", "webp"),
-            ("ogg", b"OggS\0\0\0\0", "ogg"),
-            ("wav", b"RIFF\x04\0\0\0WAVE", "wav"),
-            ("mp3", b"ID3\x04\0\0\0", "mp3"),
-            ("m4a", b"\0\0\0\x18ftypM4A ", "m4a"),
-            ("mp4", b"\0\0\0\x18ftypisom", "mp4"),
-            ("webm", b"\x1a\x45\xdf\xa3\x93B\x82\x88webm", "webm"),
-            ("msfx", b"PK\x03\x04", "msfx"),
+        let cases: &[(&str, &[u8], ProjectAssetKind, &str)] = &[
+            ("png", b"\x89PNG\r\n\x1a\n", ProjectAssetKind::Backgrounds, "png"),
+            ("jpeg", b"\xff\xd8\xff\xe0", ProjectAssetKind::Backgrounds, "jpg"),
+            ("webp", b"RIFF\x04\0\0\0WEBP", ProjectAssetKind::Backgrounds, "webp"),
+            ("ogg", b"OggS\0\0\0\0", ProjectAssetKind::Voices, "ogg"),
+            ("wav", b"RIFF\x04\0\0\0WAVE", ProjectAssetKind::Voices, "wav"),
+            ("mp3", b"ID3\x04\0\0\0", ProjectAssetKind::Voices, "mp3"),
+            ("m4a", b"\0\0\0\x18ftypM4A ", ProjectAssetKind::Voices, "m4a"),
+            ("m4a-isom", b"\0\0\0\x18ftypisom", ProjectAssetKind::Voices, "m4a"),
+            ("mp4", b"\0\0\0\x18ftypisom", ProjectAssetKind::Backgrounds, "mp4"),
+            ("webm", b"\x1a\x45\xdf\xa3\x93B\x82\x84webm", ProjectAssetKind::Backgrounds, "webm"),
+            ("msfx", b"PK\x03\x04", ProjectAssetKind::Effects, "msfx"),
         ];
 
-        for (name, content, expected) in cases {
+        for (name, content, kind, expected) in cases {
             let path = root.join(name);
             fs::write(&path, content).expect("write signature fixture");
-            assert_eq!(detect_asset_extension(&path).as_deref(), Ok(*expected));
+            assert_eq!(detect_asset_extension(&path, *kind).as_deref(), Ok(*expected));
         }
 
-        let unknown = root.join("unknown");
-        fs::write(&unknown, b"not a supported asset").expect("write unknown fixture");
-        assert!(detect_asset_extension(&unknown).is_err());
+        for (name, content, kind) in [
+            ("unknown", b"not a supported asset".as_slice(), ProjectAssetKind::Backgrounds),
+            ("heic", b"\0\0\0\x18ftypheic".as_slice(), ProjectAssetKind::Backgrounds),
+            ("avif", b"\0\0\0\x18ftypavif".as_slice(), ProjectAssetKind::Backgrounds),
+            ("mov", b"\0\0\0\x18ftypqt  ".as_slice(), ProjectAssetKind::Backgrounds),
+            ("mkv", b"\x1a\x45\xdf\xa3\x93B\x82\x88matroska".as_slice(), ProjectAssetKind::Backgrounds),
+        ] {
+            let path = root.join(name);
+            fs::write(&path, content).expect("write rejected signature fixture");
+            assert!(detect_asset_extension(&path, kind).is_err(), "expected {name} to fail");
+        }
         fs::remove_dir_all(root).expect("remove signature test directory");
     }
 
@@ -1055,7 +1087,8 @@ mod tests {
 
         let source = root.join("1000023035");
         fs::write(&source, b"\xff\xd8\xff\xe0").expect("write extensionless JPEG fixture");
-        let extension = detect_asset_extension(&source).expect("detect JPEG content");
+        let extension = detect_asset_extension(&source, ProjectAssetKind::Backgrounds)
+            .expect("detect JPEG content");
         let assets = default_assets_json();
 
         let key = next_import_key(

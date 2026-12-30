@@ -1162,7 +1162,7 @@ export default function App({
       voices: ['ogg', 'mp3', 'wav', 'm4a'],
       effects: ['msfx']
     }[kind]
-    const sourcePath = await openFileDialog({
+    const sourcePath: string | string[] | null = await openFileDialog({
       multiple: false,
       title: t('editor.importAssetTitle', { kind: localizeAssetKind(kind) }),
       filters: [{ name: localizeAssetKind(kind), extensions: [...extensions] }]

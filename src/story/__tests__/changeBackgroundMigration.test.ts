@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LeafSnippetSchema, StorySchema, type StoryData } from '../schema'
+import { LeafSnippetSchema, StorySchema, type LeafSnippetData, type StoryData } from '../schema'
 import { reduceStory } from '../reduceStory'
 import type { StorySceneState } from '../state'
 
 test('StorySchema idempotently migrates legacy ChangeBackgroundImage snippets to ChangeBackground', (): void => {
-  const legacyStory = {
+  const legacyStory: Record<string, unknown> = {
     version: 1,
     snippets: [
       {
@@ -52,7 +52,7 @@ test('StorySchema idempotently migrates legacy ChangeBackgroundImage snippets to
 })
 
 test('LeafSnippetSchema idempotently migrates ChangeBackgroundImage to ChangeBackground', (): void => {
-  const migrated = LeafSnippetSchema.parse({
+  const migrated: LeafSnippetData = LeafSnippetSchema.parse({
     type: 'ChangeBackgroundImage',
     delay: 0,
     data: { background: 'loop-video' }
@@ -62,6 +62,6 @@ test('LeafSnippetSchema idempotently migrates ChangeBackgroundImage to ChangeBac
     assert.equal(migrated.data.background, 'loop-video')
   }
 
-  const reParsed = LeafSnippetSchema.parse(migrated)
+  const reParsed: LeafSnippetData = LeafSnippetSchema.parse(migrated)
   assert.deepEqual(reParsed, migrated)
 })

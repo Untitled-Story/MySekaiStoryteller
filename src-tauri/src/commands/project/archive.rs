@@ -692,10 +692,10 @@ fn validate_staged_project(
         (
             "backgrounds",
             "backgrounds",
-            &["png", "jpg", "jpeg", "webp"][..],
+            super::assets::BACKGROUND_EXTENSIONS,
         ),
-        ("voices", "voices", &["ogg", "mp3", "wav", "m4a"][..]),
-        ("effects", "effects", &["msfx"][..]),
+        ("voices", "voices", super::assets::VOICE_EXTENSIONS),
+        ("effects", "effects", super::assets::EFFECT_EXTENSIONS),
     ] {
         let entries = match assets.get(collection) {
             Some(value) => value

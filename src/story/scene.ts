@@ -362,9 +362,11 @@ export function createStoryScene({
     },
     invalidateState(): void {
       restoredState = null
-      // The run was cancelled: a mouth that is still moving belongs to a line that will not finish.
+      // The run was cancelled: a mouth that is still moving belongs to a line that will not finish,
+      // and any active realtime video background should freeze in place until resumed or replaced.
       dialogueEpoch += 1
       stopTextLipSync()
+      backgroundMedia.pausePlayback()
     },
     stepVisualEffects(deltaMs: number): void {
       visualEffectManager.stepMs(deltaMs)
@@ -372,7 +374,12 @@ export function createStoryScene({
       backgroundMedia.advanceOfflineTime(deltaMs)
     },
     waitForVisualEffectsReady(): Promise<void> | void {
-      return visualEffectManager.waitUntilReady()
+      const vfxReady: Promise<void> | void = visualEffectManager.waitUntilReady()
+      const backgroundReady: Promise<void> | void = backgroundMedia.waitUntilReady()
+      if (vfxReady && backgroundReady) {
+        return Promise.all([vfxReady, backgroundReady]).then((): void => undefined)
+      }
+      return vfxReady ?? backgroundReady
     },
     syncBackgroundFrame(): Promise<void> {
       return backgroundMedia.syncOfflineFrame()

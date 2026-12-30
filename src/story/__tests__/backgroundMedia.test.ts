@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { Application, Container, Texture } from 'pixi.js'
+import {
+  createBackgroundMediaController,
+  layoutBackgroundSprite,
+  type BackgroundMediaController,
+  type BackgroundSpriteLike,
+  type OfflineVideoFrameReader,
+  type RealtimeVideoHandle
+} from '../backgroundMedia'
+
+type Deferred<T> = {
+  promise: Promise<T>
+  resolve(value: T): void
+  reject(error: unknown): void
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolveFn: (value: T) => void = (): void => undefined
+  let rejectFn: (error: unknown) => void = (): void => undefined
+  const promise: Promise<T> = new Promise<T>(
+    (resolve: (value: T) => void, reject: (error: unknown) => void): void => {
+      resolveFn = resolve
+      rejectFn = reject
+    }
+  )
+  return { promise, resolve: resolveFn, reject: rejectFn }
+}
+
+function createFakeTexture(width: number, height: number): Texture {
+  return {
+    width,
+    height,
+    destroyed: false
+  } as unknown as Texture
+}
+
+function createFakeApp(width: number, height: number): Application {
+  return {
+    screen: { width, height }
+  } as unknown as Application
+}
+
+function createFakeLayer(): Container {
+  return {} as unknown as Container
+}
+
+function createFakeSprite(texture: Texture): BackgroundSpriteLike & {
+  scaleX: number
+  scaleY: number
+} {
+  const sprite: BackgroundSpriteLike & { scaleX: number; scaleY: number } = {
+    texture,
+    visible: true,
+    x: 0,
+    y: 0,
+    scaleX: 1,
+    scaleY: 1,
+    anchor: {
+      set: (): void => undefined
+    },
+    scale: {
+      set: (x: number, y?: number): void => {
+        sprite.scaleX = x
+        sprite.scaleY = y ?? x
+      }
+    }
+  }
+  return sprite
+}
+
+type FakeRealtimeVideo = RealtimeVideoHandle & {
+  playCount: number
+  pauseCount: number
+  destroyedCount: number
+}
+
+function createFakeRealtimeVideo(width: number = 1920, height: number = 1080): FakeRealtimeVideo {
+  const texture: Texture = createFakeTexture(width, height)
+  const handle: FakeRealtimeVideo = {
+    texture,
+    playCount: 0,
+    pauseCount: 0,
+    destroyedCount: 0,
+    play(): void {
+      handle.playCount += 1
+    },
+    pause(): void {
+      handle.pauseCount += 1
+    },
+    destroy(): void {
+      handle.destroyedCount += 1
+      ;(texture as unknown as { destroyed: boolean }).destroyed = true
+    }
+  }
+  return handle
+}
+
+test('layoutBackgroundSprite centers and cover-scales textures safely', (): void => {
+  const app: Application = createFakeApp(1920, 1080)
+  const wideTexture: Texture = createFakeTexture(3840, 1080)
+  const sprite = createFakeSprite(wideTexture)
+
+  layoutBackgroundSprite(sprite, wideTexture, app)
+  assert.equal(sprite.x, 960)
+  assert.equal(sprite.y, 540)
+  assert.equal(sprite.scaleX, 1)
+
+  const tallTexture: Texture = createFakeTexture(960, 1080)
+  layoutBackgroundSprite(sprite, tallTexture, app)
+  assert.equal(sprite.scaleX, 2)
+
+  // Zero-sized textures must not produce NaN/Infinity scales.
+  const emptyTexture: Texture = createFakeTexture(0, 0)
+  layoutBackgroundSprite(sprite, emptyTexture, app)
+  assert.equal(sprite.scaleX, 2)
+})
+
+test('realtime video honors pause toggles that arrive during async load', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const deferred: Deferred<RealtimeVideoHandle> = createDeferred<RealtimeVideoHandle>()
+  const handle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  let createdSprite: (BackgroundSpriteLike & { scaleX: number; scaleY: number }) | null = null
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: false,
+    initialPaused: false,
+    deps: {
+      createRealtimeVideo: (): Promise<RealtimeVideoHandle> => deferred.promise,
+      createSprite: (texture: Texture): BackgroundSpriteLike => {
+        createdSprite = createFakeSprite(texture)
+        return createdSprite
+      }
+    }
+  })
+
+  const loadPromise: Promise<void> = controller.setBackground(
+    'bg-video',
+    'mss://localhost/assets/backgrounds/bg.mp4'
+  )
+  // User pauses while the video is still loading.
+  controller.setPaused(true)
+  deferred.resolve(handle)
+  await loadPromise
+
+  assert.equal(handle.playCount, 0)
+  assert.equal(handle.pauseCount, 1)
+  assert.equal(createdSprite !== null, true)
+
+  controller.setPaused(false)
+  assert.equal(handle.playCount, 1)
+
+  controller.pausePlayback()
+  assert.equal(handle.pauseCount, 2)
+
+  controller.destroy()
+  assert.equal(handle.destroyedCount, 1)
+})
+
+test('fast-path reuse cancels superseded in-flight load and prevents stale overwrite', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const firstHandle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  const secondDeferred: Deferred<RealtimeVideoHandle> = createDeferred<RealtimeVideoHandle>()
+  const secondHandle: FakeRealtimeVideo = createFakeRealtimeVideo()
+  let secondSignalAborted: boolean = false
+  let callCount: number = 0
+  const sprites: BackgroundSpriteLike[] = []
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: false,
+    deps: {
+      createRealtimeVideo: (_url: string, signal: AbortSignal): Promise<RealtimeVideoHandle> => {
+        callCount += 1
+        if (callCount === 1) {
+          return Promise.resolve(firstHandle)
+        }
+        signal.addEventListener('abort', (): void => {
+          secondSignalAborted = true
+        })
+        return secondDeferred.promise
+      },
+      createSprite: (texture: Texture): BackgroundSpriteLike => {
+        const created: BackgroundSpriteLike = createFakeSprite(texture)
+        sprites.push(created)
+        return created
+      }
+    }
+  })
+
+  await controller.setBackground('bg-a', 'mss://localhost/assets/backgrounds/a.mp4')
+  const staleLoad: Promise<void> = controller.setBackground(
+    'bg-b',
+    'mss://localhost/assets/backgrounds/b.mp4'
+  )
+  // Switch back to bg-a via fast-path before bg-b finishes loading.
+  await controller.setBackground('bg-a', 'mss://localhost/assets/backgrounds/a.mp4')
+  assert.equal(secondSignalAborted, true)
+
+  secondDeferred.resolve(secondHandle)
+  await staleLoad
+
+  assert.equal(secondHandle.destroyedCount, 1)
+  assert.equal(firstHandle.destroyedCount, 0)
+  assert.equal(sprites[0]?.texture, firstHandle.texture)
+
+  controller.destroy()
+})
+
+test('offline video waits for pending load and renders frames deterministically on sync', async (): Promise<void> => {
+  const app: Application = createFakeApp(1920, 1080)
+  const deferred: Deferred<OfflineVideoFrameReader> = createDeferred<OfflineVideoFrameReader>()
+  const renderedTimes: number[] = []
+  let destroyed: boolean = false
+  const texture: Texture = createFakeTexture(1920, 1080)
+  const reader: OfflineVideoFrameReader = {
+    texture,
+    async renderAt(elapsedSec: number): Promise<void> {
+      renderedTimes.push(elapsedSec)
+    },
+    async destroy(): Promise<void> {
+      destroyed = true
+    }
+  }
+
+  const controller: BackgroundMediaController = createBackgroundMediaController({
+    app,
+    layer: createFakeLayer(),
+    offlineMode: true,
+    deps: {
+      createOfflineVideo: (): Promise<OfflineVideoFrameReader> => deferred.promise,
+      createSprite: (nextTexture: Texture): BackgroundSpriteLike => createFakeSprite(nextTexture)
+    }
+  })
+
+  const setPromise: Promise<void> = controller.setBackground(
+    'loop',
+    'mss://localhost/assets/backgrounds/loop.mp4'
+  )
+  const readyWait: Promise<void> | void = controller.waitUntilReady()
+  assert.ok(readyWait instanceof Promise)
+
+  // Start syncing before the load finishes; syncOfflineFrame must await pendingLoad.
+  const syncBeforeReady: Promise<void> = controller.syncOfflineFrame()
+  deferred.resolve(reader)
+  await Promise.all([setPromise, readyWait, syncBeforeReady])
+
+  assert.deepEqual(renderedTimes, [0])
+
+  // Multiple sub-steps accumulate before a single render sync.
+  controller.advanceOfflineTime(10)
+  controller.advanceOfflineTime(23.3)
+  await controller.syncOfflineFrame()
+  await controller.syncOfflineFrame() // Clean frame should not re-render.
+  assert.equal(renderedTimes.length, 2)
+  assert.ok(Math.abs(renderedTimes[1] - 0.0333) < 1e-6)
+
+  controller.destroy()
+  assert.equal(destroyed, true)
+})

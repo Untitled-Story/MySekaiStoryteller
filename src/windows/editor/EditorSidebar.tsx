@@ -1472,17 +1472,14 @@ function AssetThumbnail({
     const url: string = projectAssetUrl(projectPath, path)
     if (isVideoBackgroundPath(path)) {
       return (
-        <span className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-sm border bg-muted/40">
-          <video
-            src={url}
-            muted
-            playsInline
-            preload="metadata"
-            aria-label={name}
-            className="size-full object-cover"
-            onError={(): void => setLoadError(true)}
-          />
-          <Film className="pointer-events-none absolute right-0.5 bottom-0.5 size-2.5 text-white drop-shadow" />
+        <span
+          aria-label={name}
+          className={cn(
+            'flex size-6 shrink-0 items-center justify-center rounded-sm',
+            TONE_CLASS_NAMES.scene
+          )}
+        >
+          <Film className="size-3.5" />
         </span>
       )
     }
