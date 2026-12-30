@@ -437,7 +437,7 @@ async function loadHtmlVideoWithFallback(
         throw fallbackError
       }
       throw new Error(
-        `Failed to load background video ${url}: ${describeError(primaryError)} (range fallback: ${describeError(fallbackError)})`
+        `Failed to load background video ${url}: ${formatErrorMessage(primaryError)} (range fallback: ${formatErrorMessage(fallbackError)})`
       )
     }
   }
@@ -473,8 +473,6 @@ function createAndLoadHtmlVideo(
         video.removeEventListener('loadeddata', handleLoadedData)
         video.removeEventListener('canplay', handleCanPlay)
         video.removeEventListener('error', handleError)
-        video.removeEventListener('abort', handleMediaAbort)
-        video.removeEventListener('emptied', handleMediaAbort)
       }
 
       const fail = (error: unknown): void => {
@@ -511,10 +509,6 @@ function createAndLoadHtmlVideo(
         fail(new Error(`Video element failed to load (code=${code ?? 'unknown'})`))
       }
 
-      const handleMediaAbort = (): void => {
-        fail(new Error('Background video loading was aborted'))
-      }
-
       const handleSignalAbort = (): void => {
         fail(new DOMException('Background video load aborted', 'AbortError'))
       }
@@ -523,12 +517,14 @@ function createAndLoadHtmlVideo(
       video.addEventListener('loadeddata', handleLoadedData)
       video.addEventListener('canplay', handleCanPlay)
       video.addEventListener('error', handleError)
-      video.addEventListener('abort', handleMediaAbort)
-      video.addEventListener('emptied', handleMediaAbort)
       video.src = src
       video.load()
     }
   )
+}
+
+function formatErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function cleanupHtmlVideo(video: HTMLVideoElement, objectUrl: string | null): void {
