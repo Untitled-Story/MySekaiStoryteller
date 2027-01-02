@@ -826,6 +826,8 @@ pub(crate) fn motion_catalog_from_json(entry: &Value) -> (Vec<String>, Vec<Strin
     (motions, facials)
 }
 
+const MAX_MODEL_ID_LEN: usize = 128;
+
 fn normalize_model_id(value: &str) -> String {
     let mut normalized = String::new();
     let mut previous_separator = false;
@@ -843,10 +845,12 @@ fn normalize_model_id(value: &str) -> String {
     }
 
     let trimmed = normalized.trim_matches(['-', '_']);
-    if trimmed.is_empty() {
+    let truncated: String = trimmed.chars().take(MAX_MODEL_ID_LEN).collect();
+    let final_id = truncated.trim_end_matches(['-', '_']);
+    if final_id.is_empty() {
         "model".to_string()
     } else {
-        trimmed.chars().take(128).collect()
+        final_id.to_string()
     }
 }
 
@@ -856,7 +860,15 @@ fn next_model_id(models_dir: &Path, base: &str) -> String {
         let candidate = if index == 1 {
             base.to_string()
         } else {
-            format!("{base}-{index}")
+            let suffix = format!("-{index}");
+            let max_prefix_len = MAX_MODEL_ID_LEN.saturating_sub(suffix.len());
+            let prefix: String = base.chars().take(max_prefix_len).collect();
+            let prefix = prefix.trim_end_matches(['-', '_']);
+            if prefix.is_empty() {
+                format!("model{suffix}")
+            } else {
+                format!("{prefix}{suffix}")
+            }
         };
         if !models_dir.join(&candidate).exists() {
             return candidate;
@@ -1138,6 +1150,20 @@ mod tests {
         fs::create_dir_all(root.join("my-model")).expect("create test model directory");
         assert_eq!(normalize_model_id("My Model!"), "my-model");
         assert_eq!(next_model_id(&root, "my-model"), "my-model-2");
+
+        let long_trailing_sep = format!("{}_tail", "a".repeat(127));
+        let normalized_long = normalize_model_id(&long_trailing_sep);
+        assert_eq!(normalized_long.len(), 127);
+        assert!(!normalized_long.ends_with('_'));
+        assert_eq!(normalize_model_id(&normalized_long), normalized_long);
+
+        let max_base = format!("{}_a", "b".repeat(126));
+        fs::create_dir_all(root.join(&max_base)).expect("create max-length model directory");
+        let next = next_model_id(&root, &max_base);
+        assert!(next.len() <= 128);
+        assert!(next.ends_with("-2"));
+        assert_eq!(normalize_model_id(&next), next);
+
         fs::remove_dir_all(root).expect("remove test model directory");
     }
 
