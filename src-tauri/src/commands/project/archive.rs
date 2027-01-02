@@ -882,12 +882,12 @@ fn next_project_name(app: &AppHandle, title: &str) -> Result<String, String> {
 
 fn next_model_id(models_root: &Path, id: &str) -> String {
     for suffix in 2..=10_000 {
-        let candidate = format!("{id}-{suffix}");
+        let candidate = super::model_registry::suffixed_model_id(id, &suffix.to_string());
         if !models_root.join(&candidate).exists() {
             return candidate;
         }
     }
-    format!("{id}-{}", super::unique_write_suffix())
+    super::model_registry::suffixed_model_id(id, &super::unique_write_suffix().to_string())
 }
 
 fn directory_digest(directory: &Path) -> Result<String, String> {
@@ -1285,6 +1285,22 @@ mod tests {
             manifest.models[0].sha256
         );
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn archive_next_model_id_bounds_length_and_trims_trailing_separator() {
+        let root = std::env::temp_dir().join(format!(
+            "mss-archive-model-id-test-{}",
+            super::super::unique_write_suffix()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let max_id = format!("{}_a", "m".repeat(126));
+        assert_eq!(max_id.len(), 128);
+        let candidate = super::next_model_id(&root, &max_id);
+        assert!(candidate.len() <= 128);
+        assert!(candidate.ends_with("-2"));
+        assert!(!candidate.ends_with("_-2"));
         fs::remove_dir_all(root).unwrap();
     }
 }

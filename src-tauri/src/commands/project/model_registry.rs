@@ -854,21 +854,25 @@ fn normalize_model_id(value: &str) -> String {
     }
 }
 
+pub(super) fn suffixed_model_id(base: &str, suffix: &str) -> String {
+    let tagged_suffix = format!("-{suffix}");
+    let max_prefix_len = MAX_MODEL_ID_LEN.saturating_sub(tagged_suffix.len());
+    let prefix: String = base.chars().take(max_prefix_len).collect();
+    let prefix = prefix.trim_end_matches(['-', '_']);
+    if prefix.is_empty() {
+        format!("model{tagged_suffix}")
+    } else {
+        format!("{prefix}{tagged_suffix}")
+    }
+}
+
 fn next_model_id(models_dir: &Path, base: &str) -> String {
     let mut index: u32 = 1;
     loop {
         let candidate = if index == 1 {
             base.to_string()
         } else {
-            let suffix = format!("-{index}");
-            let max_prefix_len = MAX_MODEL_ID_LEN.saturating_sub(suffix.len());
-            let prefix: String = base.chars().take(max_prefix_len).collect();
-            let prefix = prefix.trim_end_matches(['-', '_']);
-            if prefix.is_empty() {
-                format!("model{suffix}")
-            } else {
-                format!("{prefix}{suffix}")
-            }
+            suffixed_model_id(base, &index.to_string())
         };
         if !models_dir.join(&candidate).exists() {
             return candidate;
