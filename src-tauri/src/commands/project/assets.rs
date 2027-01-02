@@ -547,12 +547,15 @@ fn validate_effect_placement(placement: Option<&Value>) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_ASSET_KEY_LEN: usize = 128;
+
 fn insert_asset(
     assets: &mut Value,
     kind: ProjectAssetKind,
     key: String,
     asset: Value,
 ) -> Result<(), String> {
+    validate_asset_key(&key)?;
     let collection = asset_collection_mut(assets, kind)?;
     if collection.contains_key(&key) {
         return Err("资源键已存在".into());
@@ -608,11 +611,7 @@ fn next_import_key(
     let collection = asset_collection(assets, kind)?;
     let mut index: u32 = 1;
     loop {
-        let key = if index == 1 {
-            base.clone()
-        } else {
-            format!("{base}-{index}")
-        };
+        let key = indexed_asset_key(&base, index);
         let path = project_path.join(format!(
             "assets/{}/{}.{}",
             kind.asset_folder().unwrap_or_default(),
@@ -630,15 +629,26 @@ fn next_key_for_base(assets: &Value, kind: ProjectAssetKind, base: &str) -> Stri
     let collection = asset_collection(assets, kind).expect("assets were validated");
     let mut index: u32 = 1;
     loop {
-        let key = if index == 1 {
-            base.to_string()
-        } else {
-            format!("{base}-{index}")
-        };
+        let key = indexed_asset_key(base, index);
         if !collection.contains_key(&key) {
             return key;
         }
         index = index.saturating_add(1);
+    }
+}
+
+fn indexed_asset_key(base: &str, index: u32) -> String {
+    if index == 1 {
+        return base.to_string();
+    }
+    let suffix = format!("-{index}");
+    let max_prefix_len = MAX_ASSET_KEY_LEN.saturating_sub(suffix.len());
+    let prefix: String = base.chars().take(max_prefix_len).collect();
+    let prefix = prefix.trim_end_matches(['-', '_']);
+    if prefix.is_empty() {
+        format!("asset{suffix}")
+    } else {
+        format!("{prefix}{suffix}")
     }
 }
 
@@ -658,16 +668,18 @@ fn normalize_asset_key(value: &str) -> String {
         }
     }
 
-    let normalized = normalized.trim_matches(['-', '_']);
-    if normalized.is_empty() {
+    let trimmed = normalized.trim_matches(['-', '_']);
+    let truncated: String = trimmed.chars().take(MAX_ASSET_KEY_LEN).collect();
+    let final_key = truncated.trim_end_matches(['-', '_']);
+    if final_key.is_empty() {
         "asset".to_string()
     } else {
-        normalized.chars().take(128).collect()
+        final_key.to_string()
     }
 }
 
 fn validate_asset_key(key: &str) -> Result<(), String> {
-    if key.is_empty() || key.len() > 128 {
+    if key.is_empty() || key.len() > MAX_ASSET_KEY_LEN {
         return Err("资源键长度必须在 1 到 128 个字符之间".into());
     }
     if normalize_asset_key(key) != key {
@@ -1032,6 +1044,32 @@ mod tests {
         assert_eq!(normalize_asset_key("中文背景"), "asset");
         assert!(validate_asset_key("bg_f001201").is_ok());
         assert!(validate_asset_key("Not Valid").is_err());
+
+        // Regression test: an Android content:// filename whose 128th character lands on `_`
+        // must trim trailing separators after truncation so the generated key remains valid.
+        let android_stem = "1798870680387-primary_3A_E3_80_82_E3_80_82_E3_80_82_2F_E8_83_8C_E6_99_AF_E5_9B_BE_E7_89_87_2FPJSK_E8_83_8C_E6_99_AF_E5_9B_BE_2F_E8_A1_97_E9_81_93_E5_AE_A4_E5_A4_96_2Fbg_a006401";
+        let normalized = normalize_asset_key(android_stem);
+        assert!(normalized.len() <= MAX_ASSET_KEY_LEN);
+        assert!(!normalized.ends_with('_'));
+        assert!(!normalized.ends_with('-'));
+        assert!(validate_asset_key(&normalized).is_ok());
+        assert_eq!(normalize_asset_key(&normalized), normalized);
+
+        // Collision suffixing on a max-length base must stay within 128 chars and stay valid.
+        let max_base = format!("{}_a", "a".repeat(MAX_ASSET_KEY_LEN - 2));
+        assert_eq!(max_base.len(), MAX_ASSET_KEY_LEN);
+        let mut assets = default_assets_json();
+        insert_asset(
+            &mut assets,
+            ProjectAssetKind::Backgrounds,
+            max_base.clone(),
+            json!({ "path": format!("assets/backgrounds/{max_base}.png") }),
+        )
+        .expect("insert max-length key");
+        let second_key = next_key_for_base(&assets, ProjectAssetKind::Backgrounds, &max_base);
+        assert!(second_key.len() <= MAX_ASSET_KEY_LEN);
+        assert!(second_key.ends_with("-2"));
+        assert!(validate_asset_key(&second_key).is_ok());
     }
 
     #[test]
